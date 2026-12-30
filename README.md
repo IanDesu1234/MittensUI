@@ -100,48 +100,13 @@ Element builders on `Tab`, `SubTab`, and `ModuleCard`:
 ## Repository layout
 
 ```
-MittensUI.luau              built single-file library (ship this)
-Example.luau                full API tour
-src/                        source fragments (source of truth)
-  00_header.luau
-  01a_services_themes.luau
-  01b_library_core.luau
-  01c_assets_icons.luau
-  01d_gui_notifications.luau
-  02_config.luau
-  03_layout.luau
-  04_elements.luau
-  04b_elements_stage4.luau
-  04c_overlays_stage4b.luau
-  05a_window.luau ... 05g_finish.luau
-  06_api.luau
-tools/build_lib.py          concatenates src/*.luau -> MittensUI.luau
-tools/compile_check.luau    Lune compile gate
-tests/                      live Roblox harnesses (Stage 2-6, V4, mini bar, notifications, themes)
-docs/DESIGN.md              visual spec (colour, type, spacing, components)
-docs/ARCHITECTURE.md        module-card architecture breakdown
-docs/TESTING.md             live harness coverage and how to run tests
-docs/IMPROVEMENT_PLAN.md    audit, roadmap, and verification log
-Assets/                     optional icon/plate pack
+MittensUI.luau   built single-file library (ship this)
+Example.luau     full API tour
+src/             source fragments (source of truth)
+Assets/          optional icon/plate pack
 ```
 
-## Build and verify
-
-Edit fragments in `src/`, never the generated `MittensUI.luau`, then rebuild and run the compile gate:
-
-```bash
-python tools/build_lib.py
-lune run tools/compile_check.luau -- MittensUI.luau Example.luau
-```
-
-Runtime harnesses live in `tests/` and run inside Roblox through Real; see [`docs/TESTING.md`](docs/TESTING.md) for the full coverage matrix and run steps.
-
-## Documentation
-
-- [`docs/DESIGN.md`](docs/DESIGN.md) — Sapphire Edition design spec.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — `ModuleCard`, `ColumnLayout`, `SubTab`, Favorites/Search, `FloatingPanel`, `ThemeEditor`, `ConfigManager`.
-- [`docs/TESTING.md`](docs/TESTING.md) — live harness coverage matrix and test runner steps.
-- [`docs/IMPROVEMENT_PLAN.md`](docs/IMPROVEMENT_PLAN.md) — audit, roadmap, and verification log.
+The single-file `MittensUI.luau` is generated from the ordered `src/` fragments; edit those and re-bundle rather than hand-editing the generated file.
 
 ## Credits
 

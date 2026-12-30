@@ -2,7 +2,7 @@
 --[[
     MittensUI / OllieUI — Oasis-inspired Modular UI Library (v3)
     Single-file Luau for Roblox client executors and Roblox Studio.
-    Built from src/ fragments by tools/build_lib.py — edit fragments, then build.
+    Built from the src/ fragments — edit those, never this generated file.
 
     Public surface (Rayfield-compatible, unchanged):
       Library:CreateWindow(options)        -> Window
