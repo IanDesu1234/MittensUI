@@ -1163,6 +1163,9 @@ function Library:_destroyWindow(win: any)
     table.clear(win._cardsById)
     table.clear(win._panels)
 
+    if type(win._closeOverlays) == "function" then
+        win:_closeOverlays()
+    end
     if win._maid then
         win._maid:Destroy()
     end
@@ -1211,6 +1214,23 @@ function Library:Destroy()
     end
     self._notifStack = nil
     self._notifLayer = nil
+    if self._notifActive then
+        table.clear(self._notifActive)
+    end
+    if self._notifQueue then
+        table.clear(self._notifQueue)
+    end
+    if self._notifById then
+        table.clear(self._notifById)
+    end
+    if self._notifHistory then
+        table.clear(self._notifHistory)
+    end
+    self._tooltipFrame = nil
+    self._tooltipLabel = nil
+    self._overlayLayers = nil
+    self._activeWindow = nil
+    self._pointer = nil
 
     table.clear(self._elementsByFlag)
     table.clear(self._themeBindings)

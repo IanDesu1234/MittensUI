@@ -28,7 +28,8 @@ Unchanged contracts:
 | Surface | Contract |
 |---|---|
 | `Library:CreateWindow(options)` | `Name, Icon, LoadingTitle, LoadingSubtitle, ToggleKeybind, Theme, SettingsTab, SecureMode, KeySystem, KeySettings, Discord, ConfigurationSaving` honoured; `Subtitle` added as an optional string |
-| `Library:Notify(options)` | `Title, Content, Duration, Image, Actions`; returns handle with `Dismiss`, `Close`, `Card`, `Holder` |
+| `Library:Notify(options)` | v2: `Title, Content, Duration` (nil → 5 s, `<= 0` persistent), `Type` (`info`/`success`/`warning`/`error`), `Icon`, `Image`, `Progress` (`0..1` or `true` indeterminate), `Id` (update in place), `Actions`, `OnDismiss`. Returns handle with `Holder`, `Card`, `Id`, `Type`, `Dismiss`, `Close`, `SetTitle`, `SetContent`, `SetProgress`, `SetType`. Active cap 5 with FIFO queue; hover pauses timer. `Library:GetNotificationHistory()` (newest-first, cap 50), `ClearNotificationHistory()`, `DismissAllNotifications()` |
+| `Window` overlays | `SetTooltip(target, text\|fn, delay?)` → `{Remove}`; `ShowContextMenu(items, position?)` / `CloseContextMenu()`; `Dialog(options)` / `Confirm(options)` → handle `{Frame, Closed, Result, Close, SetTitle, SetContent, SetValue, GetValue}`; `LoadingOverlay(options)` → `{Frame, Closed, Close, SetTitle, SetText, SetProgress(n\|true\|nil)}`; `RegisterCommand(options)` / `UnregisterCommand(name)` / `OpenCommandPalette(query?)` / `CloseCommandPalette()` / `ToggleCommandPalette()` / `IsCommandPaletteOpen()`; `SetKeybindOverlay(bool)` / `ToggleKeybindOverlay()` / `RefreshKeybindOverlay()`; `SetWatermark(options\|string\|false)` → `{Frame, Closed, Close, SetText, SetSubtext}` |
 | `Library:ChangeTheme(name\|table)` | built-in names `Default`, `Slate`, `Light`; custom tables merge onto `Themes.Default`; returns `boolean` |
 | `Library:GetTheme()` | active theme name |
 | `Library:SaveConfiguration(silent?)`, `Library:LoadConfiguration(silent?)` | schema version `3`; named profiles with flags, theme, layout, favorites, floating panels (see `docs/ARCHITECTURE.md`) |
@@ -282,7 +283,10 @@ Every interactive control has a hover state, a press state where it is a button/
 - Top-right of screen, above the UI; stacking order newest on top; slide-in from right `Quart Out 0.35 s`, slide-out `Quart In 0.22 s`.
 - Left icon: 30 px resolved icon or glyph, tinted per notification style/icon; title 13 px bold `Text`, content 12 px `SubText` wrapped, clamped height; toasts without content drop the content block and shrink to title + actions + padding; close tile 22×22 top-right with hover wash.
 - `Actions`: row of 24 px chips, `R_CHIP`, rest `Interactive`, hover tuned by surface lightness (light themes darken, dark themes lift to `Elevated`), 11 px `FONT_MED` label, padding 10; click runs callback and dismisses.
-- `Duration > 0` auto-dismisses; `Duration = 0` persists until closed/action.
+- `Duration > 0` auto-dismisses (default 5 s); `Duration <= 0` persists until closed/action. Hovering the card pauses the countdown.
+- `Type` maps to a semantic accent color and default glyph: `info` → `Accent`/`info`, `success` → `Success`/`check`, `warning` → `Warning`/`warning`, `error` → `Danger`/`alert`. The left icon follows the type color; `Icon` or `Image` overrides the glyph.
+- `Progress`: `0..1` renders a 3 px determinate bar in the reserved bottom strip; `true` renders an indeterminate looping fill; `nil`/`false` hides the strip. `SetProgress` updates live.
+- `Id`: re-calling `Notify` with the same `Id` updates the existing toast and history entry in place instead of spawning a duplicate. At most 5 toasts are active; further notifications queue FIFO and mount when a slot frees. Prompt dismissal slides out and pumps the queue.
 
 ### 7.3 Buttons
 

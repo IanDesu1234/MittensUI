@@ -753,13 +753,33 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     end
 
     if card._isUserTab then
+        local touchHoldToken = 0
         header.InputBegan:Connect(function(input)
             if card._destroyed or card._floating then
+                return
+            end
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                if type(win._showCardContextMenu) == "function" then
+                    win:_showCardContextMenu(card, Vector2.new(input.Position.X, input.Position.Y))
+                end
                 return
             end
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 pendingPos = Vector2.new(input.Position.X, input.Position.Y)
                 pendingInput = input
+                if input.UserInputType == Enum.UserInputType.Touch then
+                    touchHoldToken += 1
+                    local token = touchHoldToken
+                    task.delay(0.55, function()
+                        if token == touchHoldToken and not card._destroyed and pendingInput == input and not card._dragging then
+                            pendingInput = nil
+                            pendingPos = nil
+                            if type(win._showCardContextMenu) == "function" then
+                                win:_showCardContextMenu(card, Vector2.new(input.Position.X, input.Position.Y))
+                            end
+                        end
+                    end)
+                end
             end
         end)
         win._maid:Add(UserInputService.InputChanged:Connect(function(input)
@@ -770,6 +790,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
                 local okInput = input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch
                 if okInput and (Vector2.new(input.Position.X, input.Position.Y) - pendingPos).Magnitude >= 4 then
                     local startInput = pendingInput
+                    touchHoldToken += 1
                     pendingPos = nil
                     pendingInput = nil
                     startDrag(startInput)
@@ -787,6 +808,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
                 return
             end
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                touchHoldToken += 1
                 pendingPos = nil
                 pendingInput = nil
                 if card._dragging then

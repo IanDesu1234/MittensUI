@@ -292,6 +292,15 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
             el:SetDescription(opts.Description)
         end
     end
+    -- Hover tooltip: surfaces the live Description text (Stage 4B overlay layer).
+    if container and type(win._attachTooltip) == "function" then
+        el._tooltip = win:_attachTooltip(container, function()
+            if el._destroyed then
+                return ""
+            end
+            return el.Description
+        end)
+    end
     return el
 end
 
@@ -2325,6 +2334,9 @@ function Elements.Keybind(win, tab, opts: any)
                 fireChange(el, opts, keyName)
             end
         end
+        if type(win.RefreshKeybindOverlay) == "function" then
+            win:RefreshKeybindOverlay()
+        end
     end
 
     local function startCapturing()
@@ -2420,6 +2432,9 @@ function Elements.Keybind(win, tab, opts: any)
                 toggleState = false
                 paintChip()
             end
+            if type(win.RefreshKeybindOverlay) == "function" then
+                win:RefreshKeybindOverlay()
+            end
         end,
         Set = function(self, raw: any)
             if self._destroyed then
@@ -2455,6 +2470,9 @@ function Elements.Keybind(win, tab, opts: any)
             win._keybindHovered = nil
         end
         baseDestroy(self)
+        if type(win.RefreshKeybindOverlay) == "function" then
+            win:RefreshKeybindOverlay()
+        end
     end
 
     win._maid:Add(keyBtn.MouseEnter:Connect(function()

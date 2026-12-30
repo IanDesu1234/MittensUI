@@ -561,6 +561,95 @@ controlsCard:CreateCode({
     },
 })
 
+local overlayCard = extras:CreateCard("Overlays & Dialogs")
+
+local notifyBtn = overlayCard:CreateButton({
+    Name = "Notify: progress demo",
+    Callback = function()
+        Library:Notify({
+            Id = "example_progress",
+            Title = "Applying preset",
+            Content = "Writing configuration…",
+            Type = "info",
+            Progress = 0,
+            Duration = 0,
+        })
+        task.spawn(function()
+            for step = 1, 10 do
+                task.wait(0.15)
+                Library:Notify({ Id = "example_progress", Progress = step / 10 })
+            end
+            Library:Notify({
+                Id = "example_progress",
+                Title = "Preset applied",
+                Content = "All settings saved.",
+                Type = "success",
+                Progress = false,
+                Duration = 3,
+            })
+        end)
+    end,
+})
+Window:SetTooltip(notifyBtn.Container, "Typed toast with an in-place progress bar")
+
+overlayCard:CreateButton({
+    Name = "Open command palette (Ctrl+K)",
+    Callback = function()
+        Window:OpenCommandPalette()
+    end,
+})
+Window:RegisterCommand({
+    Name = "Ping",
+    Description = "Send a test notification",
+    Category = "Example",
+    Icon = "check",
+    Callback = function()
+        Library:Notify({ Title = "Pong", Content = "Command palette executed.", Type = "success" })
+    end,
+})
+
+overlayCard:CreateButton({
+    Name = "Confirm dialog",
+    Callback = function()
+        Window:Confirm({
+            Title = "Reset settings?",
+            Content = "This clears local flags for this session.",
+            ConfirmText = "Reset",
+            ConfirmStyle = "danger",
+            OnConfirm = function()
+                Library:Notify({ Title = "Settings reset", Type = "warning" })
+            end,
+        })
+    end,
+})
+
+overlayCard:CreateButton({
+    Name = "Loading overlay (2 s)",
+    Callback = function()
+        local load = Window:LoadingOverlay({ Title = "Working", Text = "Please wait", Progress = 0 })
+        task.spawn(function()
+            for step = 1, 8 do
+                task.wait(0.25)
+                load:SetProgress(step / 8)
+            end
+            load:SetText("Done")
+            task.wait(0.2)
+            load:Close()
+        end)
+    end,
+})
+
+overlayCard:CreateToggle({
+    Name = "Watermark",
+    Callback = function(state)
+        if state then
+            Window:SetWatermark({ Text = "MITTENSUI", Subtext = "Sapphire", ShowFps = true, ShowTime = true, Corner = "bottom-left" })
+        else
+            Window:SetWatermark(false)
+        end
+    end,
+})
+
 local teardownCard = extras:CreateCard("Teardown")
 teardownCard:CreateButton({
     Name = "Hide Window (floating panels stay)",

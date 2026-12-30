@@ -21,6 +21,9 @@
     if win.ActiveTab == nil then
         win:_showTab(win._firstTab or win._settingsTab)
     end
+    if type(win._initOverlayShortcuts) == "function" then
+        win:_initOverlayShortcuts()
+    end
 
     return win
 end

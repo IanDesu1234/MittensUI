@@ -247,6 +247,14 @@
                 win:_applyToggleKeybindName(keyName)
             end,
         })
+        win._keybindOverlayToggle = interfaceCard:CreateToggle({
+            Name = "Keybind Overlay",
+            Description = "Show the active keybind list in the corner of the screen",
+            CurrentValue = win._keybindOverlayOn == true,
+            Callback = function(state: boolean)
+                win:SetKeybindOverlay(state == true)
+            end,
+        })
         interfaceCard:CreateParagraph({
             Title = "Shortcuts",
             Content = "Drag any card header to reorder or move it between columns. Star a card to pin it to Favorites. Use the pop-out button on a card header to detach it as a floating panel.",

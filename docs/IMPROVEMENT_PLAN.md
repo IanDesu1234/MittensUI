@@ -385,3 +385,19 @@ existing public API; new options are additive and default to current behavior.
 - No decorative gradients/blur/glow/over-rounded corners; flat surfaces, hairline strokes, 3–14 px radii stay.
 - Generated file `MittensUI.luau` is rebuilt only via `python tools/build_lib.py`.
 - Every stage ends with the compile gate and a recorded verification note; no test claim without a run.
+
+---
+
+## 8. Verification log
+
+- **Stage 1:** repository audit + plan (this document); commit `b602328`.
+- **Stage 2:** design tokens, refined palettes, contrast-aware theme engine; commit `2255b48`.
+- **Stage 3:** uniform element lifecycle, keybind combos, dropdown filter, slider editor, input
+  validation, color picker hex, console levels; live harness 84 pass / 0 fail; commit `51489a6`.
+- **Stage 4A:** Checkbox, RangeSlider, Segmented, ButtonRow, Group, Image, Code; compile gate clean;
+  live harness 75 pass / 0 fail; commit `089dea8`.
+- **Stage 4B:** shared overlay layer, tooltips, context menus, dialogs/confirms, loading overlay,
+  command palette, keybind overlay, watermark, notifications v2; compile gate clean; live harness
+  `MittensStage4BTest.luau` 89 pass / 0 fail (run after fixing three code bugs: colon-call in
+  `_ensureGui`, `SetProgress(false)` `and/or` bug, queued-toast `Dismiss`); covered in
+  `docs/ARCHITECTURE.md` §8.1 and §9.

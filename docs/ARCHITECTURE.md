@@ -418,6 +418,32 @@ Motion constants are centralised in `src/01a_services_themes.luau` (`MOTION`,
 `EASE_MOTION`, `EASE_SNAP`, `EASE_COLLAPSE`); all layout and float motion
 uses Quint/Quart Out between 0.14 s and 0.22 s.
 
+### 8.1 Overlay layer and notifications v2 (Stage 4B)
+
+- `Library:_ensureOverlay()` builds a single `OverlayRoot` above the window GUI
+  and z-layered `Frame` buckets for tooltip, keybinds, menu, modal, palette and
+  tooltip surfaces (`OVERLAY.Layers`). Pointer position is tracked once in the
+  shared GUI maid.
+- Tooltips, context menus, dialogs/confirms, loading overlays, the command
+  palette, keybind overlay, and watermark live in
+  `src/04c_overlays_stage4b.luau`. Every transient surface binds theme updates
+  to its own `Maid` via `Library:_bindTo` / `Window:_cornerIn` so repeated
+  open/close cycles leave no stale theme listeners.
+- Card headers open the built-in context menu on right-click or touch
+  long-press (Favorite, Collapse, Pop-out/Dock, Copy ID); `Window:ShowContextMenu`
+  accepts custom items and separators.
+- Command palette entries come from the window's tabs plus `RegisterCommand`
+  callbacks; fuzzy scoring ranks name matches above description matches.
+- Keybind overlay collects live `Keybind` elements, refreshes on key change,
+  and persists its on/off state through snapshot `Ui.KeybindOverlay`.
+- Dialog and confirm buttons stack in `_modalZ`; Escape/Enter are wired to each
+  dialog and scrim clicks dismiss when allowed. `Window:_closeOverlays()` runs
+  during destroy.
+- Notifications v2 in `src/01d_gui_notifications.luau`: `_notifActive` (cap 5),
+  `_notifQueue`, `_notifById` for in-place updates, `_notifHistory` ring buffer
+  (cap 50), type→theme styling, determinate/indeterminate progress, and
+  hover-paused timers. `Library:Destroy` clears all four state tables.
+
 ---
 
 ## 9. Verification log
@@ -439,6 +465,27 @@ Live client checks (executor, place 126884695634066, TestHarness script):
 | Config manager | Save/Load round-trips flags, favorites, theme, layout, collapsed state; Rename, bad-rename rejection, Autoload, Delete verified; float position restored after load |
 | Auto-save | Debounced write 1.2 s after a toggle change; file contains the new flag value |
 | Destroy | `Library:Destroy()` removes ScreenGui, floating panel, and window references; `Destroyed = true` |
+
+Stage 3 + 4A live harness (Stage 3: 84 pass / 0 fail; Stage 4A: 75 pass / 0
+fail): uniform lifecycle setters, keybind combos, dropdown filter, slider
+editor, color picker hex, console levels, plus Checkbox / RangeSlider /
+Segmented / ButtonRow / Group / Image / Code creation, Set/Get, Destroy,
+search marking, and snapshot round-trip.
+
+Stage 4B live harness (`MittensStage4BTest.luau`, 89 pass / 0 fail):
+
+| Area | Result |
+|---|---|
+| Overlay layers | `OverlayRoot` + tooltip / menu / modal / palette / keybind buckets created on demand |
+| Tooltips | delayed + immediate show, measured width, theme follow, handle `Remove` |
+| Context menus | custom rows + separators, callbacks fire and close, empty returns nil, card menu has 4 rows and toggles Favorite |
+| Dialogs / Confirm | input value, SetTitle/SetContent/SetValue, confirm/cancel callbacks, confirm cancel returns `false`, Close |
+| Loading overlay | SetTitle/SetText/SetProgress (number, indeterminate, nil), Close clears handle |
+| Command palette | Register/Unregister, fuzzy find, execute runs callback + closes, live text filtering, built-in entries |
+| Keybind overlay | collects live keybinds, rows + count, snapshot `Ui.KeybindOverlay` round-trip, settings toggle synced |
+| Watermark | corner anchoring (anchor + offset), text/subtext/FPS/time, resize on subtext, string form, replace/close |
+| Notifications v2 | typed styling, history record/cap/clear, update-by-Id keeps one history entry, progress numeric/indeterminate/false, live SetType, actions dismiss, queue cap 5 + pump, queued Dismiss, `DismissAllNotifications`, legacy string notify |
+| Destroy cleanup | keybind overlay, palette, dialogs, loading, watermark, context menu, active notifications all closed; GUI stale check false |
 
 Not yet re-verified after the final rebuild: full drag gesture with real mouse
 input (drop target geometry and move path are verified programmatically).

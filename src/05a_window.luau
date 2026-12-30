@@ -76,6 +76,22 @@ function Library:CreateWindow(options: WindowOptions?)
         _prevState = "regular",
         _config = lib._config,
         _lastUserTab = nil,
+        -- Stage 4B overlay state
+        _commands = nil,
+        _commandOrder = nil,
+        _dialogs = {},
+        _palette = nil,
+        _contextMenu = nil,
+        _loadingOverlayHandle = nil,
+        _keybindOverlay = nil,
+        _keybindOverlayOn = false,
+        _keybindOverlayMaid = nil,
+        _keybindOverlayRows = nil,
+        _keybindOverlayCount = nil,
+        _keybindOverlayMore = nil,
+        _keybindOverlayToggle = nil,
+        _watermark = nil,
+        _modalZ = 20,
         -- No-op defaults; post-build stages override these when the matching
         -- chrome exists. Window creation with SettingsTab=false stays safe.
         _paintSettingsGear = function() end,

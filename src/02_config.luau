@@ -258,6 +258,9 @@ function Library:_takeSnapshot(win: any): any
         if type(win._snapshotActiveTab) == "function" then
             snapshot.ActiveTab = win:_snapshotActiveTab()
         end
+        if type(win._snapshotUi) == "function" then
+            snapshot.Ui = win:_snapshotUi()
+        end
     end
     return snapshot
 end
@@ -298,6 +301,9 @@ function Library:_applySnapshot(win: any, snapshot: any): boolean
         end
         if type(snapshot.ToggleKeybind) == "string" then
             win:_applyToggleKeybindName(snapshot.ToggleKeybind)
+        end
+        if type(win._applySnapshotUi) == "function" then
+            win:_applySnapshotUi(snapshot.Ui)
         end
     end
 

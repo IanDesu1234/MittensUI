@@ -16,7 +16,9 @@ Single-file drop-in, built from source fragments.
 - **Live Theme Editor** — Settings tab with accent/background/surface/border/text pickers, transparency and corner-radius sliders, and saveable presets; updates every card, border, and floating panel live.
 - **Config Manager** — schema-3 `Config.json` with named profiles storing flags, favorites, card layout/order, theme, floating panel positions, collapsed cards, active views, and toggle keybind. Debounced auto-save, atomic writes, corrupt-file backup, v1/v2 migration.
 - **Live Search** — the top search bar filters visible module cards and highlights matching controls across all tabs and sub-tabs.
-- **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, and cancels tweens via a per-window Maid.
+- **Overlay systems** — shared z-layered overlay root for tooltips, context menus (right-click card headers / touch long-press), modal dialogs + confirms, loading overlays, a fuzzy Command Palette (`Ctrl+K`), a toggleable keybind overlay, and an optional watermark with FPS/time.
+- **Notifications v2** — typed toasts (`info`/`success`/`warning`/`error`), custom icons and images, determinate or indeterminate progress, update-by-`Id`, a 5-toast active cap with queueing, hover-paused timers, and a 50-entry history (`GetNotificationHistory` / `ClearNotificationHistory`).
+- **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, closes overlays, and cancels tweens via a per-window Maid.
 
 ## Quick start
 
@@ -67,8 +69,9 @@ Tab:CreateToggle({ Name = "Auto Run", Flag = "auto_run", CurrentValue = false })
 
 | Surface | Methods |
 |---|---|
-| `Library` | `CreateWindow`, `Notify`, `ChangeTheme`, `GetTheme`, `SaveConfiguration`, `LoadConfiguration`, `Destroy`, `SetThemeOverrides`, `ResetTheme`, `GetThemeState`, `ApplyThemeState`, `SaveThemePreset`, `ApplyThemePreset`, `DeleteThemePreset`, `ListThemePresets`, named profile helpers |
+| `Library` | `CreateWindow`, `Notify`, `GetNotificationHistory`, `ClearNotificationHistory`, `DismissAllNotifications`, `ChangeTheme`, `GetTheme`, `SaveConfiguration`, `LoadConfiguration`, `Destroy`, `SetThemeOverrides`, `ResetTheme`, `GetThemeState`, `ApplyThemeState`, `SaveThemePreset`, `ApplyThemePreset`, `DeleteThemePreset`, `ListThemePresets`, named profile helpers |
 | `Window` | `CreateTab`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `Resize`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor` |
+| `Window` overlays | `SetTooltip`, `ShowContextMenu`, `CloseContextMenu`, `Dialog`, `Confirm`, `LoadingOverlay`, `RegisterCommand`, `UnregisterCommand`, `OpenCommandPalette`, `CloseCommandPalette`, `ToggleCommandPalette`, `IsCommandPaletteOpen`, `SetKeybindOverlay`, `ToggleKeybindOverlay`, `RefreshKeybindOverlay`, `SetWatermark` |
 | `Tab` | `CreateSubTab`, `CreateCard`, `SetDefaultSubTabTitle`, plus every element builder |
 | `SubTab` / `ModuleCard` | Every element builder; `ModuleCard:SetTitle`, `SetCollapsed`, `ToggleCollapsed`, `SetFavorite`, `PopOut`, `Dock`, `Destroy` |
 | `Window.Config` | `Save`, `Load`, `Delete`, `Rename`, `List`, `GetActive`, `GetAutoload`, `SetAutoload`, `Refresh`, `Export`, `Import` |
@@ -94,6 +97,7 @@ src/                  source fragments (source of truth)
   03_layout.luau
   04_elements.luau
   04b_elements_stage4.luau
+  04c_overlays_stage4b.luau
   05a_window.luau ... 05g_finish.luau
   06_api.luau
 tools/build_lib.py    concatenates src/*.luau -> MittensUI.luau
