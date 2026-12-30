@@ -34,7 +34,7 @@ Unchanged contracts:
 | `Library:SaveConfiguration(silent?)`, `Library:LoadConfiguration(silent?)` | schema version `3`; named profiles with flags, theme, layout, favorites, floating panels (see `docs/ARCHITECTURE.md`) |
 | `Library:Destroy()` | full teardown of windows, elements, notifications, listeners, tweens, and the ScreenGui |
 | `Library.Flags` | live map of flagged element values |
-| `Library.Themes.Default / .Slate / .Light` | 15 required `Theme` fields + `Name`; plus optional `AccentAlt` and `BackgroundAlt` |
+| `Library.Themes.Default / .Slate / .Light` | built-ins carry the full semantic set: 17 colour keys (§4.1), `StrokeTransparency`, `WindowTransparency`, `Radius`, `Name`; optional fields are filled by `normalizeTheme` |
 | `Window` | `CreateTab`, `ChangeTheme`, `Minimize`, `Restore`, `Toggle`, `Notify`, `Destroy`; fields `Destroyed`, `ActiveTab`, `Tabs`, `Elements`, `Flags`, `State` |
 | `Tab` | `CreateSection`, `CreateDivider`, `CreateLabel`, `CreateParagraph`, `CreateStat`, `CreateProgressBar`, `CreateConsole`, `CreateButton`, `CreateToggle`, `CreateSlider`, `CreateDropdown`, `CreateInput`, `CreateKeybind`, `CreateColorPicker` |
 | Elements | return `Container`, `Name`, `Flag`, `Callback` where applicable; `Get` / `Set` on Toggle, Slider, Dropdown, Input, Keybind, ColorPicker, ProgressBar, Stat, Console |
@@ -43,7 +43,11 @@ Additive, optional surface (all default off / degrade silently):
 
 - `WindowOptions.Subtitle: string?` — topbar subtitle; default `"OllieUI"`.
 - `ButtonOptions.Style: "Default" | "Primary" | "Danger"` and `ButtonOptions.Disabled: boolean?`.
-- `Theme.AccentAlt`, `Theme.BackgroundAlt` — optional accents; custom themes may omit them.
+- `Theme.AccentAlt`, `Theme.BackgroundAlt` — optional; derived from `Accent` / `Background` when omitted.
+- `Theme.Success`, `Theme.Warning` — status tokens alongside `Danger`; filled from the base palette when a custom table omits them.
+- `Library.Tokens` — read-only design tokens: `TextSize`, `Opacity`, `Metrics`, `Space`, `Radius`, `Motion` (same tables the library builds with, for developers writing custom controls).
+- `Library.ThemeColorKeys` / `Library.ThemeNumberKeys` — accepted override keys (`Radius`, `WindowTransparency`, `StrokeTransparency` with their clamp ranges).
+- `Library:SetThemeOverrides`, `GetThemeOverrides`, `GetThemeState`, `ApplyThemeState`, `ResetTheme`, `SaveThemePreset`, `DeleteThemePreset`, `ApplyThemePreset`, `ListThemePresets` — theme editor primitives (§11).
 - `Library.Assets`, `Library.AssetOverrides`, `Library.AssetFolder`, `Library:SetAssetFolder(path)` — optional asset resolution (§8).
 - Search empty state text (`No elements match "<query>".`) and result count caption (`N results for "<query>"`).
 
@@ -73,7 +77,7 @@ Short, technical, sentence case for controls, uppercase for group captions. No e
 
 ### 4.1 Built-in palettes
 
-Hex values are exact; RGB triplets in parentheses.
+Hex values are exact; RGB triplets in parentheses. All three palettes carry the same 17 colour tokens; `Shadow` is `#000000` everywhere and `StrokeTransparency` is the resting hairline value.
 
 **Default — "Sapphire" (deep navy-black + royal blue)**
 
@@ -81,32 +85,35 @@ Hex values are exact; RGB triplets in parentheses.
 |---|---|---|
 | Background | `#060609` (6,6,9) | window panel, loading screen |
 | BackgroundAlt | `#24262E` (36,38,46) | faint top wash (fades to transparent) |
-| Surface | `#0C0C10` (12,12,16) | cards, mini bar |
-| Elevated | `#181920` (24,25,32) | card hover, buttons, inputs, toasts |
-| Interactive | `#21222B` (33,34,43) | hover, tracks, chips, scrollbars, search |
-| Input | `#14151C` (20,21,28) | text fields, console body |
+| Surface | `#0D0E13` (13,14,19) | cards, mini bar |
+| Elevated | `#191B23` (25,27,35) | card hover, buttons, inputs, toasts |
+| Interactive | `#22232C` (34,35,44) | hover, tracks, chips, scrollbars, search |
+| Input | `#12141B` (18,20,27) | text fields, console body |
 | Text | `#E8E9F0` (232,233,240) | primary type |
-| SubText | `#989AA8` (152,154,168) | secondary type, placeholders, icons |
+| SubText | `#9A9CAE` (154,156,174) | secondary type, placeholders, icons |
 | Accent | `#4E84FF` (78,132,255) | signal blue |
-| AccentAlt | `#8CCDFF` (140,205,255) | secondary accent (reserved) |
-| OnAccent | `#FFFFFF` (255,255,255) | type/icons on Accent |
+| AccentAlt | `#8CCDFF` (140,205,255) | secondary accent |
+| OnAccent | `#0C0C0E` (12,12,14) | type/icons on Accent (luminance-derived) |
 | Knob | `#FFFFFF` (255,255,255) | toggle knob, slider handle |
 | Stroke | `#585C6E` (88,92,110) | hairline border colour |
-| StrokeTransparency | `0.82` | hairline transparency at rest |
+| StrokeTransparency | `0.88` | hairline transparency at rest |
 | Danger | `#EC5858` (236,88,88) | destructive/error accents, negative trends |
+| Success | `#45C283` (69,194,131) | positive trends, success notices |
+| Warning | `#E5AC4E` (229,172,78) | caution notices |
 | Shadow | `#000000` (0,0,0) | window/loading shadow |
 
 **Slate — "Obsidian" (greyscale graphite + silver)**
 
 | Token | RGB / Hex | Token | RGB / Hex |
 |---|---|---|---|
-| Background | `#050506` (5,5,6) | SubText | `#989AA8` (152,154,168) |
+| Background | `#050506` (5,5,6) | SubText | `#9A9CAE` (154,156,174) |
 | BackgroundAlt | `#303034` (48,48,52) | Accent | `#DEDEE4` (222,222,228) |
-| Surface | `#0B0B0C` (11,11,12) | AccentAlt | `#787882` (120,120,130) |
-| Elevated | `#18181B` (24,24,27) | OnAccent | `#0C0C0E` (12,12,14) |
-| Interactive | `#222226` (34,34,38) | Knob | `#FFFFFF` |
-| Input | `#141416` (20,20,22) | Stroke / Transp. | `#5C5C64` (92,92,100) / `0.82` |
+| Surface | `#0C0D0F` (12,13,15) | AccentAlt | `#787882` (120,120,130) |
+| Elevated | `#18191C` (24,25,28) | OnAccent | `#0C0C0E` (12,12,14) |
+| Interactive | `#222329` (34,35,41) | Knob | `#FFFFFF` |
+| Input | `#131417` (19,20,23) | Stroke / Transp. | `#5C5C64` (92,92,100) / `0.88` |
 | Text | `#E8E9F0` (232,233,240) | Danger | `#EC5858` (236,88,88) |
+| Success / Warning | `#45C283` (69,194,131) / `#E5AC4E` (229,172,78) | Shadow | `#000000` |
 
 **Light — "Paper" (cool white + cobalt)**
 
@@ -119,35 +126,57 @@ Hex values are exact; RGB triplets in parentheses.
 | Interactive | `#E2E5EE` (226,229,238) | Knob | `#FFFFFF` |
 | Input | `#F4F6FA` (244,246,250) | Stroke / Transp. | `#B0B6C6` (176,182,198) / `0.55` |
 | Text | `#181A22` (24,26,34) | Danger | `#BD3434` (189,52,52) |
+| Success / Warning | `#147644` (20,118,68) / `#8A5A00` (138,90,0) | Shadow | `#000000` |
 
 ### 4.2 Usage rules
 
 - `Accent` is used for: logo glyph, active tab icon + left indicator, toggle ON track, slider fill, progress fill, input focus stroke, section marker dot, keybind listening chip, selected dropdown row tick/text, key-gate primary button, danger close hover, link-style notifications.
 - Card rest fill is `Elevated`; card hover is the card shifting to `Elevated`/lighter step (`Surface` → `Elevated`, or `Interactive` where the builder reads better). Track/chip rest is `Elevated`; hover is `Interactive`.
 - A thin top wash (`BackgroundAlt`, 170 px tall, 74% → 100% transparent) sits over the panel background. Do not stack washes or gradients elsewhere.
-- `Danger` only on negative `Stat` trend, close-button hover, danger-styled buttons, and error/danger notification accents.
+- `Danger` only on negative `Stat` trend, close-button hover, danger-styled buttons, and error/danger notification accents. `Success` and `Warning` are status accents only (positive trends, success/warning notices, validation states); never used as decoration.
+- `OnAccent` is always chosen from `Accent` luminance (`readableInk`): Sapphire's royal blue and Slate's silver take dark ink `#0C0C0E`; Light's cobalt takes white. Never hand-set `OnAccent` in a custom theme — `normalizeTheme` recomputes it.
 - Light themes get lighter shadow transparency (0.84) than dark themes (0.66).
 
 ### 4.3 Measured contrast (WCAG 2.1 relative luminance)
 
+Values are computed from the palettes above by the same sRGB relative-luminance formula the theme engine uses.
+
 | Pair | Default | Slate | Light | Floor |
 |---|---|---|---|---|
 | Text on Background | 16.71 | 16.83 | 15.23 | ≥ 7 |
-| Text on Surface | 16.12 | 16.25 | 17.36 | ≥ 7 |
-| Text on Elevated | 14.47 | 14.63 | 14.96 | ≥ 7 |
-| Text on Interactive | 13.06 | 13.09 | 13.79 | ≥ 7 |
-| SubText on Background | 7.25 | 7.30 | 5.33 | ≥ 4.5 |
-| SubText on Surface | 6.99 | 7.05 | 6.08 | ≥ 4.5 |
-| SubText on Elevated | 6.28 | 6.35 | 5.24 | ≥ 4.5 |
-| SubText on Interactive | 5.66 | 5.68 | 4.83 | ≥ 4.5 |
-| Accent on Background | 5.85 | 15.21 | 5.41 | ≥ 4.5 |
-| Accent on Surface | 5.64 | 14.68 | 6.17 | ≥ 4.5 |
-| Accent on Elevated | 5.06 | 13.22 | 5.32 | ≥ 4.5 |
-| Accent on Interactive | 4.57 | 11.83 | 4.90 | ≥ 4.5 |
-| OnAccent on Accent | 3.46 | 14.59 | 6.17 | UI label; Accent and OnAccent are the reference colours |
-| Danger on Elevated | 5.09 | 5.15 | 4.89 | ≥ 4.5 |
+| Text on Surface | 15.92 | 16.06 | 17.36 | ≥ 7 |
+| Text on Elevated | 14.19 | 14.52 | 14.96 | ≥ 7 |
+| Text on Interactive | 12.90 | 12.94 | 13.79 | ≥ 7 |
+| Text on Input | 15.19 | 15.21 | 16.04 | ≥ 7 |
+| SubText on Background | 7.46 | 7.51 | 5.33 | ≥ 4.5 |
+| SubText on Surface | 7.11 | 7.17 | 6.08 | ≥ 4.5 |
+| SubText on Elevated | 6.33 | 6.48 | 5.24 | ≥ 4.5 |
+| SubText on Interactive | 5.76 | 5.77 | 4.83 | ≥ 4.5 |
+| SubText on Input | 6.78 | 6.79 | 5.62 | ≥ 4.5 |
+| Accent on Background | 5.85 | 15.21 | 5.22 | ≥ 4.5 |
+| Accent on Surface | 5.57 | 14.51 | 5.95 | ≥ 4.5 |
+| Accent on Elevated | 4.96 | 13.12 | 5.13 | ≥ 4.5 |
+| Accent on Interactive | 4.51 | 11.69 | 4.73 | ≥ 4.5 |
+| Accent on Input | 5.32 | 13.75 | 5.50 | ≥ 4.5 |
+| OnAccent on Accent | 5.65 | 14.59 | 5.95 | ≥ 4.5 |
+| Danger on Elevated | 4.99 | 5.11 | 4.89 | ≥ 4.5 |
+| Success on Elevated | 7.61 | 7.78 | 4.89 | ≥ 4.5 |
+| Warning on Elevated | 8.46 | 8.66 | 5.11 | ≥ 4.5 |
 
-Default's white-on-royal-blue pair is intentionally kept from the OasisUI reference; use `OnAccent` only for 12–13 px medium/bold labels and icons, never for long body copy. Any palette edit re-runs the table.
+All standard pairs clear 4.5:1; `OnAccent` on `Accent` is now a measured ≥ 4.5:1 pair on every palette, so 12–13 px labels are safe without a minimum-size exception. Two floors are enforced in code, not just by palette choice:
+
+- `normalizeTheme` recomputes `OnAccent = readableInk(Accent)` (white vs `#0C0C0E`, whichever contrasts more).
+- `SubText` is blended toward `Text` (or the readable ink, whichever reaches the floor with less movement) via binary search until it clears 4.5:1 on `Surface`; stock values are untouched because they already pass.
+
+Any palette edit re-runs the table.
+
+### 4.4 Theme engine contract
+
+- **Accepted keys.** Only `Library.ThemeColorKeys` (`Color3`) and `Library.ThemeNumberKeys` (numbers) are read from `ChangeTheme(table)`, `SetThemeOverrides`, `ApplyThemeState`, and saved config. Unknown keys and wrong types are dropped; a partial with zero valid keys returns `false` and leaves the theme untouched.
+- **Clamps.** `Radius` rounds then clamps to 2–18; `WindowTransparency` to 0–0.6; `StrokeTransparency` to 0–1. Out-of-range numbers are clamped, not rejected.
+- **Resolution.** `normalizeTheme` fills every field from the requested table, then `Themes.Default`, then hard fallbacks; missing `OnAccent`/`SubText` derivation always runs after merging, so a malformed config can never produce unreadable ink.
+- **Family derivation.** Overriding a family root derives its children unless the same call supplies them explicitly: `Accent` → `AccentAlt` (35% toward white); `Background` → `BackgroundAlt` (12% toward the light/dark step); `Text` → `SubText` (42% toward the base background); `Surface` → `Elevated` (+6%), `Interactive` (+11%), `Input` (+3%) stepping toward white on dark surfaces and toward black on light surfaces. `SetThemeOverrides` clears earlier child overrides when a root changes without its child in the same call, so stale picks do not survive an editor move.
+- **Presets and configs** store overrides only, never derived fields; loading runs them back through the same validation, so `GetThemeState()` → `ApplyThemeState()` is lossless for valid state and safe for hostile state.
 
 ---
 
@@ -174,15 +203,22 @@ Type scale: `LoadingTitle 21`, `PageTitle 16`, `Title 14`, `Control/Body 13`, `S
 
 | Constant | Value | Notes |
 |---|---|---|
-| `WINDOW_WIDTH` | 780 | panel width |
-| `WINDOW_HEIGHT` | 520 | panel height |
+| `WINDOW_WIDTH` | 920 | panel width (default; `Window:Resize` clamps 660–2400) |
+| `WINDOW_HEIGHT` | 580 | panel height (`Window:Resize` clamps 420–1600) |
 | `SIDEBAR_WIDTH` | 168 | tab rail + profile footer |
 | `TOPBAR_HEIGHT` | 52 | brand, search, window controls |
 | `PAGE_HEADER_HEIGHT` | 54 | page title + caption + hairline |
 | `ELEMENT_GAP` | 8 | page list spacing |
+| `CARD_GAP` | 12 | column + card spacing inside a tab |
+| `CARD_PAD_X` / `CARD_PAD_BOTTOM` | 8 / 8 | module card inner padding |
+| `COLUMN_3_MIN_WIDTH` | 820 | content width at which the grid opens a third column |
+| `SUBTAB_HEIGHT` | 44 | sub-tab pill strip; `SEARCH_DEBOUNCE` 0.05 s |
+| `FLOAT_WIDTH` / `FLOAT_HEADER_HEIGHT` / `FLOAT_PAD` | 288 / 32 / 6 | floating card panel |
 | `SPACE_1..5` | 4, 8, 12, 16, 20 | 4-pt grid |
 | `NOTIFY_WIDTH` / `GAP` / `EDGE` | 320 / 8 / 16 | toast stack |
 | page padding | top 8, bottom 20, left 20, right 16 | scrolling pages |
+| `METRICS` (via `Library.Tokens.Metrics`) | Row 44, CardHeader 38, Button 34, SidebarRow 34, IconButton 28, Chip 24, Search 190×28, Toggle 34×18 (knob 12, inset 3), HeaderTitleX 10, RowLabelX 12, RowRightX −12 | shared control measures |
+| `TEXT_SIZE` (via `Library.Tokens.TextSize`) | LoadingTitle 21, PageTitle 16, Title 14, Control/Body 13, Section/Tab 12, Caption 11, Footer 10 | type scale (§5) |
 
 ### 6.2 Radii
 
@@ -208,7 +244,7 @@ Toggle knobs and slider handles use round radii (`R_PANEL` on small circles). No
 
 ### 6.4 Interaction states
 
-Every interactive control has a hover state, a press state where it is a button/tile (buttons scale to `PRESS_SCALE = 0.985` on `MouseButton1Down`, releasing back to 1), and disabled state (0.45 transparency, `SubText` label) where supported. Hit targets: full-row cards (44 px tall), icon tiles 28×28, slider full-width drag bar, dropdown header full-width, notification actions 24 px tall.
+Every interactive control has a hover state, a press state where it is a button/tile (buttons scale to `PRESS_SCALE = 0.985` on `MouseButton1Down`, releasing back to 1), and disabled state (`OPACITY.Disabled = 0.45` transparency, `SubText` label) where supported. Opacity tokens live in `Library.Tokens.Opacity`: `Disabled 0.45`, `Hint 0.6`, `Focus 0.2`, `HairlineHoverDelta 0.08`. Hit targets: full-row cards (44 px tall), icon tiles 28×28, slider full-width drag bar, dropdown header full-width, notification actions 24 px tall.
 
 ---
 
@@ -216,7 +252,7 @@ Every interactive control has a hover state, a press state where it is a button/
 
 ### 7.1 Window chrome
 
-- **Root**: 780×520 centered in the viewport, hidden until loading/key flow completes; appears with `UIScale` 0.96 → 1.0 (`Show` motion).
+- **Root**: 920×580 centered in the viewport, hidden until loading/key flow completes; appears with `UIScale` 0.96 → 1.0 (`Show` motion). `Window:Resize(width?, height?)` resizes the panel in place within 660–2400 × 420–1600 and re-runs column relayout.
 - **Topbar** (0..52): left logo glyph 20 px (`Icon` option or `"zap"`) at x=27, window `Name` 15 px `FONT_BOLD`, `Subtitle` 11 px `SubText`; right: search field 190×28 (`Elevated`, `R_CHIP`, search icon left, clear button when non-empty, placeholder `Search features`), minimize tile 28×28 at −74, close tile 28×28 at −42 (close hovers to `Danger` wash). Topbar bottom hairline fades at both ends.
 - **Sidebar** (x=0..168 below topbar): group caption `NAVIGATION` 10 px bold `SubText`; scrolling tab list x=8 width −16, gap 3; tab row 34 px, `R_CARD`, icon 16 px + label 12 px `FONT_MED`; active tab gets `Interactive` fill (or elevated wash), `Text` label, `Accent` icon, and a 3×16 `Accent` bar with `R_MICRO` on the left; hover on inactive tab shows a subtle `Interactive` wash. Settings tab sorts last (LayoutOrder 1000).
 - **Profile footer** (bottom 80 px of sidebar): hairline top rule, 32×32 round avatar (local player headshot via `GetUserThumbnailAsync`, falling back to a `user` icon), display name 12 px `FONT_MED`, `@username` 10 px `SubText`.
@@ -265,7 +301,7 @@ All single-line controls sit on a 44 px flat card (`Surface`, `R_CARD`, hairline
 | **Section** | 26 px row; 5×5 `Accent` dot (`R_MICRO`-adjacent 2 px radius) at left, uppercase label 11 px `FONT_BOLD` `SubText` at x=15, trailing 1 px hairline starting 12 px after measured text and fading to transparent. |
 | **Divider** | 9 px row, 1 px `Stroke` line inset 4 px each side at `StrokeTransparency + 0.03`. |
 | **Label** | 26 px row, 13 px `FONT` `Text`; optional 16 px icon at x=10 with text shifted to x=24; `info` is a plain label (no special chip art). |
-| **Paragraph** | Auto-height card (`Surface`, `R_CARD`, hairline), 13 px bold title, 12 px `SubText` wrapped body, 12/14 padding. Height is measured against the live content width `WINDOW_WIDTH - SIDEBAR_WIDTH - 36 - 24` (552 px at the 780 px window) so wrapped text never over- or under-sizes the card. |
+| **Paragraph** | Auto-height card (`Surface`, `R_CARD`, hairline), 13 px bold title, 12 px `SubText` wrapped body, 12/14 padding. Height is measured against the live content width `PARAGRAPH_TEXT_WIDTH = WINDOW_WIDTH - SIDEBAR_WIDTH - 20 - 16 - 24` (692 px at the 920 px window) so wrapped text never over- or under-sizes the card. |
 
 ### 7.5 Layout rules
 
@@ -324,7 +360,7 @@ Banned: `Back`, `Elastic`, `Bounce` easing; loops, pulses, shimmer, floating, an
 - Writes are atomic where the executor supports it (temp file then rename); missing file loads false cleanly; corrupt file is backed up to `<file>.corrupt` and defaults stay in place with a notification.
 - Loading a profile applies theme, toggle keybind, layout, favorites, floating panels, collapsed cards, and flagged element values through silent setters so callbacks do not fire; `Library.Flags` and the UI are restored together. `Window.Config` (`ConfigManager`) exposes `Save`, `Load`, `Delete`, `Rename`, `List`, `GetActive`, `GetAutoload`, `SetAutoload`, `Refresh`, `Export`, `Import`.
 - `Library:Destroy()` closes every window, runs window maids (disconnecting inputs, theme listeners, cancelling tweens), clears `_windows`, `_elementsByFlag`, and flags, destroys the ScreenGui, and leaves no stray connections.
-- `ChangeTheme` rebinds every theme-bound property immediately; custom tables merge onto `Themes.Default` so omitted optional fields (`AccentAlt`, `BackgroundAlt`) fall back cleanly; theme changes are not tweened.
+- `ChangeTheme` rebinds every theme-bound property immediately; custom tables are validated field-by-field (unknown keys and wrong types dropped, numbers clamped), merged onto the chosen `Base` palette (default `Default`), and passed through `normalizeTheme` so omitted fields (`AccentAlt`, `BackgroundAlt`, `Success`, `Warning`, `OnAccent`, `SubText`) resolve safely (§4.4); theme changes are not tweened. `Window`'s theme channels now submit family roots only (`Accent`, `Background`, `Surface`, `Stroke`, `Text`, `WindowTransparency`, `Radius`) and rely on this derivation instead of hand-computing child colours.
 - `Window:Minimize()` / `Restore()` swap between the main panel and mini bar; `Window:Toggle()` toggles state; `ToggleKeybind` invokes the same path.
 
 ---
@@ -356,7 +392,7 @@ Live checks: load `Example.luau`, walk every tab and element, expand dropdown an
 
 1. `MittensUI.luau` and `Example.luau` compile clean via the Lune command above.
 2. Public API from §2 intact; `Example.luau` runs without code changes to its API usage.
-3. Built-in themes expose the 15 required keys + `Name` and optional accents; custom theme merge works with missing optionals.
+3. Built-in themes expose all 17 colour keys + `Name` + style tokens; custom theme merge works with missing optionals, hostile values are dropped/clamped, and `OnAccent`/`SubText` contrast floors (§4.3) hold after any override, import, or config load.
 4. No emoji codepoints, no TODO/stub/placeholder comments, no runtime errors when `Assets/` is absent.
 5. Radii, fonts, spacing, and motion come from named constants; no inline font/magic colour assignments outside the theme tables.
 6. Every component in §7 renders on the shared 44 px card grid with consistent hover/press/focus states.

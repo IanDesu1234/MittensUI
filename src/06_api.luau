@@ -20,22 +20,19 @@ end
 
 function Window:_setThemeChannel(channel: string, value: any)
     local lib = Library
+    -- Family roots only: the theme engine derives OnAccent, AccentAlt, SubText
+    -- and the surface tiers from these, so one override keeps every step in sync.
     if channel == "Accent" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({ Accent = value, AccentAlt = value })
+            lib:SetThemeOverrides({ Accent = value })
         end
     elseif channel == "Background" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({ Background = value, BackgroundAlt = value })
+            lib:SetThemeOverrides({ Background = value })
         end
     elseif channel == "Surface" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({
-                Surface = value,
-                Elevated = value:Lerp(Color3.new(1, 1, 1), 0.06),
-                Interactive = value:Lerp(Color3.new(1, 1, 1), 0.11),
-                Input = value:Lerp(Color3.new(0, 0, 0), 0.14),
-            })
+            lib:SetThemeOverrides({ Surface = value })
         end
     elseif channel == "Border" then
         if typeof(value) == "Color3" then
@@ -43,20 +40,17 @@ function Window:_setThemeChannel(channel: string, value: any)
         end
     elseif channel == "Text" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({
-                Text = value,
-                SubText = value:Lerp(lib._theme.Background, 0.42),
-            })
+            lib:SetThemeOverrides({ Text = value })
         end
     elseif channel == "Transparency" then
         local n = tonumber(value)
         if n then
-            lib:SetThemeOverrides({ WindowTransparency = math.clamp(n, 0, 0.6) })
+            lib:SetThemeOverrides({ WindowTransparency = n })
         end
     elseif channel == "Radius" then
         local n = tonumber(value)
         if n then
-            lib:SetThemeOverrides({ Radius = math.clamp(math.floor(n + 0.5), 2, 18) })
+            lib:SetThemeOverrides({ Radius = n })
         end
     end
 end

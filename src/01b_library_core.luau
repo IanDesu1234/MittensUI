@@ -5,24 +5,101 @@
 local DEFAULT_STYLE = {
     WindowTransparency = 0,
     Radius = 8,
+    StrokeTransparency = 0.88,
 }
 
+local THEME_COLOR_FALLBACK = {
+    Danger = Color3.fromRGB(236, 88, 88),
+    Success = Color3.fromRGB(69, 194, 131),
+    Warning = Color3.fromRGB(229, 172, 78),
+    Knob = Color3.fromRGB(255, 255, 255),
+    OnAccent = Color3.fromRGB(12, 12, 14),
+    Text = Color3.fromRGB(232, 233, 240),
+    Surface = Color3.fromRGB(13, 14, 19),
+    Background = Color3.fromRGB(6, 6, 9),
+}
+
+local function clampThemeNumber(key: string, value: any): number?
+    local n = tonumber(value)
+    if n == nil then
+        return nil
+    end
+    local bounds = THEME_NUMBER_KEYS[key]
+    if not bounds then
+        return nil
+    end
+    if key == "Radius" then
+        n = math.floor(n + 0.5)
+    end
+    return math.clamp(n, bounds[1], bounds[2])
+end
+
+-- Fills every Theme field from `theme`, falling back to Themes.Default and then
+-- to hard fallbacks for malformed input. Derived tokens are recomputed here so
+-- custom colours can never produce unreadable ink on accent or subtext.
 local function normalizeTheme(theme: any): any
+    local source = type(theme) == "table" and theme or {}
+    local defaults = Themes.Default or {}
     local out: any = {}
-    for key, value in pairs(theme) do
+    for _, key in ipairs(THEME_COLOR_KEYS) do
+        local value = source[key]
+        if typeof(value) ~= "Color3" then
+            value = defaults[key]
+        end
+        if typeof(value) ~= "Color3" then
+            value = THEME_COLOR_FALLBACK[key] or Color3.fromRGB(255, 255, 255)
+        end
         out[key] = value
     end
-    if out.WindowTransparency == nil then
-        out.WindowTransparency = DEFAULT_STYLE.WindowTransparency
+    out.Name = type(source.Name) == "string" and source.Name or "Custom"
+    for key in pairs(THEME_NUMBER_KEYS) do
+        out[key] = clampThemeNumber(key, source[key]) or DEFAULT_STYLE[key] or 0
     end
-    if out.Radius == nil then
-        out.Radius = DEFAULT_STYLE.Radius
+
+    -- OnAccent always follows Accent luminance (white vs ink) so custom accents
+    -- keep readable button labels without a second manual picker.
+    out.OnAccent = readableInk(out.Accent)
+    -- SubText must clear 4.5:1 on cards; nudge it toward Text only when needed.
+    out.SubText = ensureContrast(out.SubText, out.Surface, 4.5, out.Text)
+    if source.AccentAlt == nil then
+        out.AccentAlt = out.Accent:Lerp(Color3.fromRGB(255, 255, 255), 0.35)
     end
-    if out.BackgroundAlt == nil then
-        out.BackgroundAlt = out.Background
+    if source.BackgroundAlt == nil then
+        out.BackgroundAlt = out.Background:Lerp(surfaceLift(out.Background), 0.12)
     end
-    if out.AccentAlt == nil then
-        out.AccentAlt = out.Accent
+    return out
+end
+
+-- Expands partial overrides into consistent families: Surface drives its three
+-- tiers, Background drives the top wash, Accent drives AccentAlt. Explicit
+-- overrides for the derived keys win when supplied alongside the source key.
+local function expandOverrides(overrides: { [string]: any }, base: any): any
+    local out: any = {}
+    for key, value in pairs(overrides) do
+        out[key] = value
+    end
+    if overrides.Surface ~= nil then
+        local surface = overrides.Surface
+        local lift = surfaceLift(surface)
+        if overrides.Elevated == nil then
+            out.Elevated = surface:Lerp(lift, 0.06)
+        end
+        if overrides.Interactive == nil then
+            out.Interactive = surface:Lerp(lift, 0.11)
+        end
+        if overrides.Input == nil then
+            out.Input = surface:Lerp(lift, 0.03)
+        end
+    end
+    if overrides.Background ~= nil and overrides.BackgroundAlt == nil then
+        out.BackgroundAlt = overrides.Background:Lerp(surfaceLift(overrides.Background), 0.12)
+    end
+    if overrides.Accent ~= nil and overrides.AccentAlt == nil then
+        out.AccentAlt = overrides.Accent:Lerp(Color3.fromRGB(255, 255, 255), 0.35)
+    end
+    if overrides.Text ~= nil and overrides.SubText == nil then
+        local ref = overrides.Background or base.Background
+        out.SubText = overrides.Text:Lerp(ref, 0.42)
     end
     return out
 end
@@ -72,6 +149,17 @@ local Library = {
 }
 
 Library.Themes = Themes
+-- Design tokens exposed for developers writing custom controls against the skin.
+Library.Tokens = {
+    TextSize = TEXT_SIZE,
+    Opacity = OPACITY,
+    Metrics = METRICS,
+    Space = { SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5 },
+    Radius = { Micro = R_MICRO, Chip = R_CHIP, Card = R_CARD, Panel = R_PANEL, Sheet = R_SHEET },
+    Motion = MOTION,
+}
+Library.ThemeColorKeys = THEME_COLOR_KEYS
+Library.ThemeNumberKeys = THEME_NUMBER_KEYS
 
 function Library:_new(className: string, props: { [string]: any }?, parent: Instance?)
     local inst = Instance.new(className)
@@ -169,7 +257,7 @@ end
 function Library:_recomputeTheme()
     local base = normalizeTheme(self.Themes[self._baseThemeName] or self.Themes.Default)
     local merged = cloneTable(base)
-    for key, value in pairs(self._themeOverrides) do
+    for key, value in pairs(expandOverrides(self._themeOverrides, base)) do
         merged[key] = value
     end
     self._theme = normalizeTheme(merged)
@@ -202,18 +290,18 @@ function Library:ChangeTheme(themeNameOrTable: (string | Theme)): boolean
         local baseName = type(source.Base) == "string" and self.Themes[source.Base] and source.Base or "Default"
         local overrides: any = {}
         for key, value in pairs(source) do
-            if key ~= "Name" and key ~= "Base" then
+            if THEME_COLOR_SET[key] and typeof(value) == "Color3" then
                 overrides[key] = value
+            elseif THEME_NUMBER_KEYS[key] ~= nil then
+                local n = clampThemeNumber(key, value)
+                if n ~= nil then
+                    overrides[key] = n
+                end
             end
         end
         self._baseThemeName = baseName
         self._themeOverrides = overrides
         self:_recomputeTheme()
-        -- A fully custom table is stored as the preset itself, not as overrides,
-        -- so ResetTheme returns to the stock palette underneath it.
-        if next(self._themeOverrides) == nil then
-            self:_recomputeTheme()
-        end
     else
         return false
     end
@@ -234,10 +322,46 @@ function Library:SetThemeOverrides(partial: { [string]: any }?): boolean
     if type(partial) ~= "table" then
         return false
     end
+    -- Validate first: unknown keys and wrong value types are ignored rather
+    -- than stored, so a bad editor/import call cannot half-apply a theme.
+    local valid: any = {}
+    local accepted = 0
     for key, value in pairs(partial) do
-        if value ~= nil then
-            self._themeOverrides[key] = value
+        if THEME_COLOR_SET[key] then
+            if typeof(value) == "Color3" then
+                valid[key] = value
+                accepted += 1
+            end
+        elseif THEME_NUMBER_KEYS[key] ~= nil then
+            local n = clampThemeNumber(key, value)
+            if n ~= nil then
+                valid[key] = n
+                accepted += 1
+            end
         end
+    end
+    if accepted == 0 then
+        return false
+    end
+    -- Changing a family root clears stale derived overrides from earlier edits.
+    if valid.Accent ~= nil and valid.AccentAlt == nil then
+        self._themeOverrides.AccentAlt = nil
+    end
+    if valid.Background ~= nil and valid.BackgroundAlt == nil then
+        self._themeOverrides.BackgroundAlt = nil
+    end
+    if valid.Text ~= nil and valid.SubText == nil then
+        self._themeOverrides.SubText = nil
+    end
+    if valid.Surface ~= nil then
+        for _, tier in ipairs({ "Elevated", "Interactive", "Input" }) do
+            if valid[tier] == nil then
+                self._themeOverrides[tier] = nil
+            end
+        end
+    end
+    for key, value in pairs(valid) do
+        self._themeOverrides[key] = value
     end
     self:_recomputeTheme()
     self:_refreshTheme()
@@ -275,15 +399,16 @@ function Library:ApplyThemeState(state: any): boolean
     local overrides: any = {}
     if type(state.Overrides) == "table" then
         for key, value in pairs(state.Overrides) do
-            if type(value) == "table" and value.__type == "Color3" then
-                overrides[key] = Color3.new(tonumber(value.R) or 0, tonumber(value.G) or 0, tonumber(value.B) or 0)
-            elseif type(value) == "number" or type(value) == "string" or type(value) == "boolean" then
-                if key == "Radius" then
-                    overrides[key] = math.clamp(tonumber(value) or DEFAULT_STYLE.Radius, 2, 18)
-                elseif key == "WindowTransparency" then
-                    overrides[key] = math.clamp(tonumber(value) or 0, 0, 0.6)
-                else
-                    overrides[key] = value
+            if THEME_COLOR_SET[key] and type(value) == "table" and value.__type == "Color3" then
+                overrides[key] = Color3.new(
+                    math.clamp(tonumber(value.R) or 0, 0, 1),
+                    math.clamp(tonumber(value.G) or 0, 0, 1),
+                    math.clamp(tonumber(value.B) or 0, 0, 1)
+                )
+            elseif THEME_NUMBER_KEYS[key] ~= nil then
+                local n = clampThemeNumber(key, value)
+                if n ~= nil then
+                    overrides[key] = n
                 end
             end
         end

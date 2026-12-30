@@ -19,6 +19,64 @@ local FONT_MED = Enum.Font.GothamMedium
 local FONT_BOLD = Enum.Font.GothamBold
 local FONT_CODE = Enum.Font.Code
 
+-- Resolved theme shape after normalizeTheme(): every field present and typed.
+-- WindowTransparency and Radius are style tokens carried with the theme.
+type Theme = {
+    Name: string,
+    Background: Color3,
+    BackgroundAlt: Color3,
+    Surface: Color3,
+    Elevated: Color3,
+    Interactive: Color3,
+    Input: Color3,
+    Text: Color3,
+    SubText: Color3,
+    Accent: Color3,
+    AccentAlt: Color3,
+    OnAccent: Color3,
+    Knob: Color3,
+    Stroke: Color3,
+    StrokeTransparency: number,
+    Danger: Color3,
+    Success: Color3,
+    Warning: Color3,
+    Shadow: Color3,
+    WindowTransparency: number,
+    Radius: number,
+}
+
+-- Theme keys accepted from overrides, custom tables and config files (§4).
+-- Colour keys take Color3; numeric keys are clamped by the engine.
+local THEME_COLOR_KEYS = {
+    "Background",
+    "BackgroundAlt",
+    "Surface",
+    "Elevated",
+    "Interactive",
+    "Input",
+    "Text",
+    "SubText",
+    "Accent",
+    "AccentAlt",
+    "OnAccent",
+    "Knob",
+    "Stroke",
+    "Danger",
+    "Success",
+    "Warning",
+    "Shadow",
+}
+local THEME_COLOR_SET: { [string]: boolean } = {}
+for _, key in ipairs(THEME_COLOR_KEYS) do
+    THEME_COLOR_SET[key] = true
+end
+-- key -> { min, max, fallback }
+local THEME_NUMBER_KEYS: { [string]: { number } } = {
+    Radius = { 2, 18, 8 },
+    WindowTransparency = { 0, 0.6, 0 },
+    StrokeTransparency = { 0, 1, 0.88 },
+}
+
 -- Type scale (px, §5). Named so builders stop typing size literals.
 local TEXT_SIZE = {
     LoadingTitle = 21,
@@ -30,6 +88,33 @@ local TEXT_SIZE = {
     Tab = 12,
     Caption = 11,
     Footer = 10,
+}
+
+-- Opacity tokens (§6.4). Used for disabled, hint and wash states.
+local OPACITY = {
+    Disabled = 0.45,
+    Hint = 0.6,
+    Focus = 0.2,
+    HairlineHoverDelta = 0.08,
+}
+
+-- Component metrics (§6.1). Builders read sizes from here instead of literals.
+local METRICS = {
+    Row = 44,
+    CardHeader = 38,
+    Button = 34,
+    SidebarRow = 34,
+    IconButton = 28,
+    Chip = 24,
+    SearchWidth = 190,
+    SearchHeight = 28,
+    ToggleWidth = 34,
+    ToggleHeight = 18,
+    ToggleKnob = 12,
+    ToggleInset = 3,
+    HeaderTitleX = 10,
+    RowLabelX = 12,
+    RowRightX = -12,
 }
 
 --==================================================================================
@@ -47,11 +132,11 @@ local PAGE_HEADER_HEIGHT = 54
 local ELEMENT_GAP = 8
 
 -- Card grid (Oasis-inspired module cards inside tabs and sub-tabs).
-local CARD_HEADER_HEIGHT = 38
+local CARD_HEADER_HEIGHT = METRICS.CardHeader
 local CARD_GAP = 12
 local CARD_PAD_X = 8
 local CARD_PAD_BOTTOM = 8
-local CARD_PLACEHOLDER_HEIGHT = 44
+local CARD_PLACEHOLDER_HEIGHT = METRICS.Row
 local FLOAT_WIDTH = 288
 local FLOAT_HEADER_HEIGHT = 32
 local FLOAT_PAD = 6
@@ -376,44 +461,98 @@ function Maid:Destroy()
 end
 
 --==================================================================================
+-- Colour math (WCAG 2.1 relative luminance + contrast)
+--==================================================================================
+
+local function colorLuminance(c: Color3): number
+    local function linear(v: number): number
+        return if v <= 0.04045 then v / 12.92 else ((v + 0.055) / 1.055) ^ 2.4
+    end
+    return 0.2126 * linear(c.R) + 0.7152 * linear(c.G) + 0.0722 * linear(c.B)
+end
+
+local function contrastRatio(a: Color3, b: Color3): number
+    local la, lb = colorLuminance(a), colorLuminance(b)
+    local hi, lo = math.max(la, lb), math.min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+end
+
+-- Picks whichever of the two inks reads better on `background`.
+local function readableInk(background: Color3, light: Color3?, dark: Color3?): Color3
+    local l = light or Color3.fromRGB(255, 255, 255)
+    local d = dark or Color3.fromRGB(12, 12, 14)
+    return if contrastRatio(background, d) >= contrastRatio(background, l) then d else l
+end
+
+-- Blends `fg` toward the better contrasting of `toward` and the readable ink
+-- for `bg`, only as far as needed to clear `floor` against `bg`.
+local function ensureContrast(fg: Color3, bg: Color3, floor: number, toward: Color3): Color3
+    if contrastRatio(fg, bg) >= floor then
+        return fg
+    end
+    local target = toward
+    if contrastRatio(toward, bg) < contrastRatio(readableInk(bg), bg) then
+        target = readableInk(bg)
+    end
+    local lo, hi = 0, 1
+    for _ = 1, 8 do
+        local mid = (lo + hi) * 0.5
+        if contrastRatio(fg:Lerp(target, mid), bg) >= floor then
+            hi = mid
+        else
+            lo = mid
+        end
+    end
+    return fg:Lerp(target, hi)
+end
+
+-- Direction a surface tier should step for the given base surface.
+local function surfaceLift(surface: Color3): Color3
+    return if colorLuminance(surface) < 0.35 then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(0, 0, 0)
+end
+
+--==================================================================================
 -- Theme definitions
 --==================================================================================
 
--- Sapphire Edition palettes. Same 15 Theme fields + Name as baseline, plus two
--- optional accent fields (AccentAlt, BackgroundAlt) that custom themes may omit.
+-- Sapphire Edition palettes (§4). Every palette carries the full semantic set:
+-- surfaces, ink, accent + on-accent, stroke, and status colours (Danger/Success/
+-- Warning). Style tokens WindowTransparency/Radius are added by normalizeTheme.
 --   Default — "Sapphire" deep navy-black + royal blue
 --   Slate   — "Obsidian" greyscale graphite + silver
 --   Light   — "Paper"    cool white + cobalt
-local Themes: { [string]: Theme } = {
+local Themes: { [string]: any } = {
     Default = {
         Name = "Default",
         Background = Color3.fromRGB(6, 6, 9),
         BackgroundAlt = Color3.fromRGB(36, 38, 46),
-        Surface = Color3.fromRGB(12, 12, 16),
-        Elevated = Color3.fromRGB(24, 25, 32),
-        Interactive = Color3.fromRGB(33, 34, 43),
-        Input = Color3.fromRGB(20, 21, 28),
+        Surface = Color3.fromRGB(13, 14, 19),
+        Elevated = Color3.fromRGB(25, 27, 35),
+        Interactive = Color3.fromRGB(34, 35, 44),
+        Input = Color3.fromRGB(18, 20, 27),
         Text = Color3.fromRGB(232, 233, 240),
-        SubText = Color3.fromRGB(152, 154, 168),
+        SubText = Color3.fromRGB(154, 156, 174),
         Accent = Color3.fromRGB(78, 132, 255),
         AccentAlt = Color3.fromRGB(140, 205, 255),
-        OnAccent = Color3.fromRGB(255, 255, 255),
+        OnAccent = Color3.fromRGB(12, 12, 14),
         Knob = Color3.fromRGB(255, 255, 255),
         Stroke = Color3.fromRGB(88, 92, 110),
         StrokeTransparency = 0.88,
         Danger = Color3.fromRGB(236, 88, 88),
+        Success = Color3.fromRGB(69, 194, 131),
+        Warning = Color3.fromRGB(229, 172, 78),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
     Slate = {
         Name = "Slate",
         Background = Color3.fromRGB(5, 5, 6),
         BackgroundAlt = Color3.fromRGB(48, 48, 52),
-        Surface = Color3.fromRGB(11, 11, 12),
-        Elevated = Color3.fromRGB(24, 24, 27),
-        Interactive = Color3.fromRGB(34, 34, 38),
-        Input = Color3.fromRGB(20, 20, 22),
+        Surface = Color3.fromRGB(12, 13, 15),
+        Elevated = Color3.fromRGB(24, 25, 28),
+        Interactive = Color3.fromRGB(34, 35, 41),
+        Input = Color3.fromRGB(19, 20, 23),
         Text = Color3.fromRGB(232, 233, 240),
-        SubText = Color3.fromRGB(152, 154, 168),
+        SubText = Color3.fromRGB(154, 156, 174),
         Accent = Color3.fromRGB(222, 222, 228),
         AccentAlt = Color3.fromRGB(120, 120, 130),
         OnAccent = Color3.fromRGB(12, 12, 14),
@@ -421,6 +560,8 @@ local Themes: { [string]: Theme } = {
         Stroke = Color3.fromRGB(92, 92, 100),
         StrokeTransparency = 0.88,
         Danger = Color3.fromRGB(236, 88, 88),
+        Success = Color3.fromRGB(69, 194, 131),
+        Warning = Color3.fromRGB(229, 172, 78),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
     Light = {
@@ -440,6 +581,8 @@ local Themes: { [string]: Theme } = {
         Stroke = Color3.fromRGB(176, 182, 198),
         StrokeTransparency = 0.55,
         Danger = Color3.fromRGB(189, 52, 52),
+        Success = Color3.fromRGB(20, 118, 68),
+        Warning = Color3.fromRGB(138, 90, 0),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
 }

@@ -891,9 +891,9 @@ function Elements.Button(win, tab, opts: any)
             textColor = current.SubText
         end
         btn.BackgroundColor3 = fill
-        btn.BackgroundTransparency = disabled and 0.45 or 0
+        btn.BackgroundTransparency = disabled and OPACITY.Disabled or 0
         label.TextColor3 = textColor
-        label.TextTransparency = disabled and 0.45 or 0
+        label.TextTransparency = disabled and OPACITY.Disabled or 0
         stroke.Color = style == "Danger" and current.Danger or current.Stroke
         stroke.Transparency = style == "Primary" and 1
             or (hovered and math.max(0, current.StrokeTransparency - 0.08) or current.StrokeTransparency)

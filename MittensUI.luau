@@ -69,6 +69,64 @@ local FONT_MED = Enum.Font.GothamMedium
 local FONT_BOLD = Enum.Font.GothamBold
 local FONT_CODE = Enum.Font.Code
 
+-- Resolved theme shape after normalizeTheme(): every field present and typed.
+-- WindowTransparency and Radius are style tokens carried with the theme.
+type Theme = {
+    Name: string,
+    Background: Color3,
+    BackgroundAlt: Color3,
+    Surface: Color3,
+    Elevated: Color3,
+    Interactive: Color3,
+    Input: Color3,
+    Text: Color3,
+    SubText: Color3,
+    Accent: Color3,
+    AccentAlt: Color3,
+    OnAccent: Color3,
+    Knob: Color3,
+    Stroke: Color3,
+    StrokeTransparency: number,
+    Danger: Color3,
+    Success: Color3,
+    Warning: Color3,
+    Shadow: Color3,
+    WindowTransparency: number,
+    Radius: number,
+}
+
+-- Theme keys accepted from overrides, custom tables and config files (§4).
+-- Colour keys take Color3; numeric keys are clamped by the engine.
+local THEME_COLOR_KEYS = {
+    "Background",
+    "BackgroundAlt",
+    "Surface",
+    "Elevated",
+    "Interactive",
+    "Input",
+    "Text",
+    "SubText",
+    "Accent",
+    "AccentAlt",
+    "OnAccent",
+    "Knob",
+    "Stroke",
+    "Danger",
+    "Success",
+    "Warning",
+    "Shadow",
+}
+local THEME_COLOR_SET: { [string]: boolean } = {}
+for _, key in ipairs(THEME_COLOR_KEYS) do
+    THEME_COLOR_SET[key] = true
+end
+-- key -> { min, max, fallback }
+local THEME_NUMBER_KEYS: { [string]: { number } } = {
+    Radius = { 2, 18, 8 },
+    WindowTransparency = { 0, 0.6, 0 },
+    StrokeTransparency = { 0, 1, 0.88 },
+}
+
 -- Type scale (px, §5). Named so builders stop typing size literals.
 local TEXT_SIZE = {
     LoadingTitle = 21,
@@ -80,6 +138,33 @@ local TEXT_SIZE = {
     Tab = 12,
     Caption = 11,
     Footer = 10,
+}
+
+-- Opacity tokens (§6.4). Used for disabled, hint and wash states.
+local OPACITY = {
+    Disabled = 0.45,
+    Hint = 0.6,
+    Focus = 0.2,
+    HairlineHoverDelta = 0.08,
+}
+
+-- Component metrics (§6.1). Builders read sizes from here instead of literals.
+local METRICS = {
+    Row = 44,
+    CardHeader = 38,
+    Button = 34,
+    SidebarRow = 34,
+    IconButton = 28,
+    Chip = 24,
+    SearchWidth = 190,
+    SearchHeight = 28,
+    ToggleWidth = 34,
+    ToggleHeight = 18,
+    ToggleKnob = 12,
+    ToggleInset = 3,
+    HeaderTitleX = 10,
+    RowLabelX = 12,
+    RowRightX = -12,
 }
 
 --==================================================================================
@@ -97,11 +182,11 @@ local PAGE_HEADER_HEIGHT = 54
 local ELEMENT_GAP = 8
 
 -- Card grid (Oasis-inspired module cards inside tabs and sub-tabs).
-local CARD_HEADER_HEIGHT = 38
+local CARD_HEADER_HEIGHT = METRICS.CardHeader
 local CARD_GAP = 12
 local CARD_PAD_X = 8
 local CARD_PAD_BOTTOM = 8
-local CARD_PLACEHOLDER_HEIGHT = 44
+local CARD_PLACEHOLDER_HEIGHT = METRICS.Row
 local FLOAT_WIDTH = 288
 local FLOAT_HEADER_HEIGHT = 32
 local FLOAT_PAD = 6
@@ -426,44 +511,98 @@ function Maid:Destroy()
 end
 
 --==================================================================================
+-- Colour math (WCAG 2.1 relative luminance + contrast)
+--==================================================================================
+
+local function colorLuminance(c: Color3): number
+    local function linear(v: number): number
+        return if v <= 0.04045 then v / 12.92 else ((v + 0.055) / 1.055) ^ 2.4
+    end
+    return 0.2126 * linear(c.R) + 0.7152 * linear(c.G) + 0.0722 * linear(c.B)
+end
+
+local function contrastRatio(a: Color3, b: Color3): number
+    local la, lb = colorLuminance(a), colorLuminance(b)
+    local hi, lo = math.max(la, lb), math.min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+end
+
+-- Picks whichever of the two inks reads better on `background`.
+local function readableInk(background: Color3, light: Color3?, dark: Color3?): Color3
+    local l = light or Color3.fromRGB(255, 255, 255)
+    local d = dark or Color3.fromRGB(12, 12, 14)
+    return if contrastRatio(background, d) >= contrastRatio(background, l) then d else l
+end
+
+-- Blends `fg` toward the better contrasting of `toward` and the readable ink
+-- for `bg`, only as far as needed to clear `floor` against `bg`.
+local function ensureContrast(fg: Color3, bg: Color3, floor: number, toward: Color3): Color3
+    if contrastRatio(fg, bg) >= floor then
+        return fg
+    end
+    local target = toward
+    if contrastRatio(toward, bg) < contrastRatio(readableInk(bg), bg) then
+        target = readableInk(bg)
+    end
+    local lo, hi = 0, 1
+    for _ = 1, 8 do
+        local mid = (lo + hi) * 0.5
+        if contrastRatio(fg:Lerp(target, mid), bg) >= floor then
+            hi = mid
+        else
+            lo = mid
+        end
+    end
+    return fg:Lerp(target, hi)
+end
+
+-- Direction a surface tier should step for the given base surface.
+local function surfaceLift(surface: Color3): Color3
+    return if colorLuminance(surface) < 0.35 then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(0, 0, 0)
+end
+
+--==================================================================================
 -- Theme definitions
 --==================================================================================
 
--- Sapphire Edition palettes. Same 15 Theme fields + Name as baseline, plus two
--- optional accent fields (AccentAlt, BackgroundAlt) that custom themes may omit.
+-- Sapphire Edition palettes (§4). Every palette carries the full semantic set:
+-- surfaces, ink, accent + on-accent, stroke, and status colours (Danger/Success/
+-- Warning). Style tokens WindowTransparency/Radius are added by normalizeTheme.
 --   Default — "Sapphire" deep navy-black + royal blue
 --   Slate   — "Obsidian" greyscale graphite + silver
 --   Light   — "Paper"    cool white + cobalt
-local Themes: { [string]: Theme } = {
+local Themes: { [string]: any } = {
     Default = {
         Name = "Default",
         Background = Color3.fromRGB(6, 6, 9),
         BackgroundAlt = Color3.fromRGB(36, 38, 46),
-        Surface = Color3.fromRGB(12, 12, 16),
-        Elevated = Color3.fromRGB(24, 25, 32),
-        Interactive = Color3.fromRGB(33, 34, 43),
-        Input = Color3.fromRGB(20, 21, 28),
+        Surface = Color3.fromRGB(13, 14, 19),
+        Elevated = Color3.fromRGB(25, 27, 35),
+        Interactive = Color3.fromRGB(34, 35, 44),
+        Input = Color3.fromRGB(18, 20, 27),
         Text = Color3.fromRGB(232, 233, 240),
-        SubText = Color3.fromRGB(152, 154, 168),
+        SubText = Color3.fromRGB(154, 156, 174),
         Accent = Color3.fromRGB(78, 132, 255),
         AccentAlt = Color3.fromRGB(140, 205, 255),
-        OnAccent = Color3.fromRGB(255, 255, 255),
+        OnAccent = Color3.fromRGB(12, 12, 14),
         Knob = Color3.fromRGB(255, 255, 255),
         Stroke = Color3.fromRGB(88, 92, 110),
         StrokeTransparency = 0.88,
         Danger = Color3.fromRGB(236, 88, 88),
+        Success = Color3.fromRGB(69, 194, 131),
+        Warning = Color3.fromRGB(229, 172, 78),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
     Slate = {
         Name = "Slate",
         Background = Color3.fromRGB(5, 5, 6),
         BackgroundAlt = Color3.fromRGB(48, 48, 52),
-        Surface = Color3.fromRGB(11, 11, 12),
-        Elevated = Color3.fromRGB(24, 24, 27),
-        Interactive = Color3.fromRGB(34, 34, 38),
-        Input = Color3.fromRGB(20, 20, 22),
+        Surface = Color3.fromRGB(12, 13, 15),
+        Elevated = Color3.fromRGB(24, 25, 28),
+        Interactive = Color3.fromRGB(34, 35, 41),
+        Input = Color3.fromRGB(19, 20, 23),
         Text = Color3.fromRGB(232, 233, 240),
-        SubText = Color3.fromRGB(152, 154, 168),
+        SubText = Color3.fromRGB(154, 156, 174),
         Accent = Color3.fromRGB(222, 222, 228),
         AccentAlt = Color3.fromRGB(120, 120, 130),
         OnAccent = Color3.fromRGB(12, 12, 14),
@@ -471,6 +610,8 @@ local Themes: { [string]: Theme } = {
         Stroke = Color3.fromRGB(92, 92, 100),
         StrokeTransparency = 0.88,
         Danger = Color3.fromRGB(236, 88, 88),
+        Success = Color3.fromRGB(69, 194, 131),
+        Warning = Color3.fromRGB(229, 172, 78),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
     Light = {
@@ -490,6 +631,8 @@ local Themes: { [string]: Theme } = {
         Stroke = Color3.fromRGB(176, 182, 198),
         StrokeTransparency = 0.55,
         Danger = Color3.fromRGB(189, 52, 52),
+        Success = Color3.fromRGB(20, 118, 68),
+        Warning = Color3.fromRGB(138, 90, 0),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
 }
@@ -501,24 +644,101 @@ local Themes: { [string]: Theme } = {
 local DEFAULT_STYLE = {
     WindowTransparency = 0,
     Radius = 8,
+    StrokeTransparency = 0.88,
 }
 
+local THEME_COLOR_FALLBACK = {
+    Danger = Color3.fromRGB(236, 88, 88),
+    Success = Color3.fromRGB(69, 194, 131),
+    Warning = Color3.fromRGB(229, 172, 78),
+    Knob = Color3.fromRGB(255, 255, 255),
+    OnAccent = Color3.fromRGB(12, 12, 14),
+    Text = Color3.fromRGB(232, 233, 240),
+    Surface = Color3.fromRGB(13, 14, 19),
+    Background = Color3.fromRGB(6, 6, 9),
+}
+
+local function clampThemeNumber(key: string, value: any): number?
+    local n = tonumber(value)
+    if n == nil then
+        return nil
+    end
+    local bounds = THEME_NUMBER_KEYS[key]
+    if not bounds then
+        return nil
+    end
+    if key == "Radius" then
+        n = math.floor(n + 0.5)
+    end
+    return math.clamp(n, bounds[1], bounds[2])
+end
+
+-- Fills every Theme field from `theme`, falling back to Themes.Default and then
+-- to hard fallbacks for malformed input. Derived tokens are recomputed here so
+-- custom colours can never produce unreadable ink on accent or subtext.
 local function normalizeTheme(theme: any): any
+    local source = type(theme) == "table" and theme or {}
+    local defaults = Themes.Default or {}
     local out: any = {}
-    for key, value in pairs(theme) do
+    for _, key in ipairs(THEME_COLOR_KEYS) do
+        local value = source[key]
+        if typeof(value) ~= "Color3" then
+            value = defaults[key]
+        end
+        if typeof(value) ~= "Color3" then
+            value = THEME_COLOR_FALLBACK[key] or Color3.fromRGB(255, 255, 255)
+        end
         out[key] = value
     end
-    if out.WindowTransparency == nil then
-        out.WindowTransparency = DEFAULT_STYLE.WindowTransparency
+    out.Name = type(source.Name) == "string" and source.Name or "Custom"
+    for key in pairs(THEME_NUMBER_KEYS) do
+        out[key] = clampThemeNumber(key, source[key]) or DEFAULT_STYLE[key] or 0
     end
-    if out.Radius == nil then
-        out.Radius = DEFAULT_STYLE.Radius
+
+    -- OnAccent always follows Accent luminance (white vs ink) so custom accents
+    -- keep readable button labels without a second manual picker.
+    out.OnAccent = readableInk(out.Accent)
+    -- SubText must clear 4.5:1 on cards; nudge it toward Text only when needed.
+    out.SubText = ensureContrast(out.SubText, out.Surface, 4.5, out.Text)
+    if source.AccentAlt == nil then
+        out.AccentAlt = out.Accent:Lerp(Color3.fromRGB(255, 255, 255), 0.35)
     end
-    if out.BackgroundAlt == nil then
-        out.BackgroundAlt = out.Background
+    if source.BackgroundAlt == nil then
+        out.BackgroundAlt = out.Background:Lerp(surfaceLift(out.Background), 0.12)
     end
-    if out.AccentAlt == nil then
-        out.AccentAlt = out.Accent
+    return out
+end
+
+-- Expands partial overrides into consistent families: Surface drives its three
+-- tiers, Background drives the top wash, Accent drives AccentAlt. Explicit
+-- overrides for the derived keys win when supplied alongside the source key.
+local function expandOverrides(overrides: { [string]: any }, base: any): any
+    local out: any = {}
+    for key, value in pairs(overrides) do
+        out[key] = value
+    end
+    if overrides.Surface ~= nil then
+        local surface = overrides.Surface
+        local lift = surfaceLift(surface)
+        if overrides.Elevated == nil then
+            out.Elevated = surface:Lerp(lift, 0.06)
+        end
+        if overrides.Interactive == nil then
+            out.Interactive = surface:Lerp(lift, 0.11)
+        end
+        if overrides.Input == nil then
+            out.Input = surface:Lerp(lift, 0.03)
+        end
+    end
+    if overrides.Background ~= nil and overrides.BackgroundAlt == nil then
+        out.BackgroundAlt = overrides.Background:Lerp(surfaceLift(overrides.Background), 0.12)
+    end
+    if overrides.Accent ~= nil and overrides.AccentAlt == nil then
+        out.AccentAlt = overrides.Accent:Lerp(Color3.fromRGB(255, 255, 255), 0.35)
+    end
+    if overrides.Text ~= nil and overrides.SubText == nil then
+        local ref = overrides.Background or base.Background
+        out.SubText = overrides.Text:Lerp(ref, 0.42)
     end
     return out
 end
@@ -568,6 +788,17 @@ local Library = {
 }
 
 Library.Themes = Themes
+-- Design tokens exposed for developers writing custom controls against the skin.
+Library.Tokens = {
+    TextSize = TEXT_SIZE,
+    Opacity = OPACITY,
+    Metrics = METRICS,
+    Space = { SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5 },
+    Radius = { Micro = R_MICRO, Chip = R_CHIP, Card = R_CARD, Panel = R_PANEL, Sheet = R_SHEET },
+    Motion = MOTION,
+}
+Library.ThemeColorKeys = THEME_COLOR_KEYS
+Library.ThemeNumberKeys = THEME_NUMBER_KEYS
 
 function Library:_new(className: string, props: { [string]: any }?, parent: Instance?)
     local inst = Instance.new(className)
@@ -665,7 +896,7 @@ end
 function Library:_recomputeTheme()
     local base = normalizeTheme(self.Themes[self._baseThemeName] or self.Themes.Default)
     local merged = cloneTable(base)
-    for key, value in pairs(self._themeOverrides) do
+    for key, value in pairs(expandOverrides(self._themeOverrides, base)) do
         merged[key] = value
     end
     self._theme = normalizeTheme(merged)
@@ -698,18 +929,18 @@ function Library:ChangeTheme(themeNameOrTable: (string | Theme)): boolean
         local baseName = type(source.Base) == "string" and self.Themes[source.Base] and source.Base or "Default"
         local overrides: any = {}
         for key, value in pairs(source) do
-            if key ~= "Name" and key ~= "Base" then
+            if THEME_COLOR_SET[key] and typeof(value) == "Color3" then
                 overrides[key] = value
+            elseif THEME_NUMBER_KEYS[key] ~= nil then
+                local n = clampThemeNumber(key, value)
+                if n ~= nil then
+                    overrides[key] = n
+                end
             end
         end
         self._baseThemeName = baseName
         self._themeOverrides = overrides
         self:_recomputeTheme()
-        -- A fully custom table is stored as the preset itself, not as overrides,
-        -- so ResetTheme returns to the stock palette underneath it.
-        if next(self._themeOverrides) == nil then
-            self:_recomputeTheme()
-        end
     else
         return false
     end
@@ -730,10 +961,46 @@ function Library:SetThemeOverrides(partial: { [string]: any }?): boolean
     if type(partial) ~= "table" then
         return false
     end
+    -- Validate first: unknown keys and wrong value types are ignored rather
+    -- than stored, so a bad editor/import call cannot half-apply a theme.
+    local valid: any = {}
+    local accepted = 0
     for key, value in pairs(partial) do
-        if value ~= nil then
-            self._themeOverrides[key] = value
+        if THEME_COLOR_SET[key] then
+            if typeof(value) == "Color3" then
+                valid[key] = value
+                accepted += 1
+            end
+        elseif THEME_NUMBER_KEYS[key] ~= nil then
+            local n = clampThemeNumber(key, value)
+            if n ~= nil then
+                valid[key] = n
+                accepted += 1
+            end
         end
+    end
+    if accepted == 0 then
+        return false
+    end
+    -- Changing a family root clears stale derived overrides from earlier edits.
+    if valid.Accent ~= nil and valid.AccentAlt == nil then
+        self._themeOverrides.AccentAlt = nil
+    end
+    if valid.Background ~= nil and valid.BackgroundAlt == nil then
+        self._themeOverrides.BackgroundAlt = nil
+    end
+    if valid.Text ~= nil and valid.SubText == nil then
+        self._themeOverrides.SubText = nil
+    end
+    if valid.Surface ~= nil then
+        for _, tier in ipairs({ "Elevated", "Interactive", "Input" }) do
+            if valid[tier] == nil then
+                self._themeOverrides[tier] = nil
+            end
+        end
+    end
+    for key, value in pairs(valid) do
+        self._themeOverrides[key] = value
     end
     self:_recomputeTheme()
     self:_refreshTheme()
@@ -771,15 +1038,16 @@ function Library:ApplyThemeState(state: any): boolean
     local overrides: any = {}
     if type(state.Overrides) == "table" then
         for key, value in pairs(state.Overrides) do
-            if type(value) == "table" and value.__type == "Color3" then
-                overrides[key] = Color3.new(tonumber(value.R) or 0, tonumber(value.G) or 0, tonumber(value.B) or 0)
-            elseif type(value) == "number" or type(value) == "string" or type(value) == "boolean" then
-                if key == "Radius" then
-                    overrides[key] = math.clamp(tonumber(value) or DEFAULT_STYLE.Radius, 2, 18)
-                elseif key == "WindowTransparency" then
-                    overrides[key] = math.clamp(tonumber(value) or 0, 0, 0.6)
-                else
-                    overrides[key] = value
+            if THEME_COLOR_SET[key] and type(value) == "table" and value.__type == "Color3" then
+                overrides[key] = Color3.new(
+                    math.clamp(tonumber(value.R) or 0, 0, 1),
+                    math.clamp(tonumber(value.G) or 0, 0, 1),
+                    math.clamp(tonumber(value.B) or 0, 0, 1)
+                )
+            elseif THEME_NUMBER_KEYS[key] ~= nil then
+                local n = clampThemeNumber(key, value)
+                if n ~= nil then
+                    overrides[key] = n
                 end
             end
         end
@@ -5058,9 +5326,9 @@ function Elements.Button(win, tab, opts: any)
             textColor = current.SubText
         end
         btn.BackgroundColor3 = fill
-        btn.BackgroundTransparency = disabled and 0.45 or 0
+        btn.BackgroundTransparency = disabled and OPACITY.Disabled or 0
         label.TextColor3 = textColor
-        label.TextTransparency = disabled and 0.45 or 0
+        label.TextTransparency = disabled and OPACITY.Disabled or 0
         stroke.Color = style == "Danger" and current.Danger or current.Stroke
         stroke.Transparency = style == "Primary" and 1
             or (hovered and math.max(0, current.StrokeTransparency - 0.08) or current.StrokeTransparency)
@@ -9167,22 +9435,19 @@ end
 
 function Window:_setThemeChannel(channel: string, value: any)
     local lib = Library
+    -- Family roots only: the theme engine derives OnAccent, AccentAlt, SubText
+    -- and the surface tiers from these, so one override keeps every step in sync.
     if channel == "Accent" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({ Accent = value, AccentAlt = value })
+            lib:SetThemeOverrides({ Accent = value })
         end
     elseif channel == "Background" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({ Background = value, BackgroundAlt = value })
+            lib:SetThemeOverrides({ Background = value })
         end
     elseif channel == "Surface" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({
-                Surface = value,
-                Elevated = value:Lerp(Color3.new(1, 1, 1), 0.06),
-                Interactive = value:Lerp(Color3.new(1, 1, 1), 0.11),
-                Input = value:Lerp(Color3.new(0, 0, 0), 0.14),
-            })
+            lib:SetThemeOverrides({ Surface = value })
         end
     elseif channel == "Border" then
         if typeof(value) == "Color3" then
@@ -9190,20 +9455,17 @@ function Window:_setThemeChannel(channel: string, value: any)
         end
     elseif channel == "Text" then
         if typeof(value) == "Color3" then
-            lib:SetThemeOverrides({
-                Text = value,
-                SubText = value:Lerp(lib._theme.Background, 0.42),
-            })
+            lib:SetThemeOverrides({ Text = value })
         end
     elseif channel == "Transparency" then
         local n = tonumber(value)
         if n then
-            lib:SetThemeOverrides({ WindowTransparency = math.clamp(n, 0, 0.6) })
+            lib:SetThemeOverrides({ WindowTransparency = n })
         end
     elseif channel == "Radius" then
         local n = tonumber(value)
         if n then
-            lib:SetThemeOverrides({ Radius = math.clamp(math.floor(n + 0.5), 2, 18) })
+            lib:SetThemeOverrides({ Radius = n })
         end
     end
 end
