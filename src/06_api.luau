@@ -1154,7 +1154,14 @@ function Library:_destroyWindow(win: any)
         if el.Flag and self._elementsByFlag[el.Flag] == el then
             self._elementsByFlag[el.Flag] = nil
         end
+        if el._listeners then
+            table.clear(el._listeners)
+        end
     end
+    table.clear(win._elements)
+    table.clear(win._cards)
+    table.clear(win._cardsById)
+    table.clear(win._panels)
 
     if win._maid then
         win._maid:Destroy()

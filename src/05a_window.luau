@@ -76,6 +76,10 @@ function Library:CreateWindow(options: WindowOptions?)
         _prevState = "regular",
         _config = lib._config,
         _lastUserTab = nil,
+        -- No-op defaults; post-build stages override these when the matching
+        -- chrome exists. Window creation with SettingsTab=false stays safe.
+        _paintSettingsGear = function() end,
+        _paintFavoritesButton = function() end,
     }
     win = setmetatable(winObj, Window)
 

@@ -13,6 +13,20 @@ log in `docs/ARCHITECTURE.md` (theme editor sync, config round-trip, favorites, 
 
 ---
 
+## Status log
+
+- **Stage 2 — done** (`2255b48`): tokens (`Library.Tokens`), refined palettes, contrast-aware theme
+  engine, validation/clamping, theme state import/export primitives. Live harness: 61 pass / 0 fail.
+- **Stage 3 — done** (this commit): shared element lifecycle (`SetVisible`, `SetDisabled`,
+  `SetDescription`, `OnChanged`, `SetValue`/`GetValue`, `Destroy`, creation options `Visible`,
+  `Disabled`, `Description`, `OnChanged`), disabled veil, description sub-rows with per-element
+  relayout; Keybind rewrite (combo capture, `Mode`, Hold/Toggle/Always); Dropdown rewrite (filter over
+  8 options, capped scroll list, row cleanup); Slider numeric editor + range captions; Input
+  `Validate`/`Min`/`Max`/clear button; ColorPicker hex copy, hex-string `Set`, disabled guards;
+  Console levels + `Set`/`Get`. Live harness (`MittensStage3Test.luau`): **84 pass / 0 fail**,
+  including fixes for `SettingsTab = false` crash, `TextBox.TextChanged` invalid event, missing
+  `Console:Set`, and window-destroy registry leak.
+
 ## 0. Verdict in one paragraph
 
 MittensUI v3 is a working, coherent Oasis-style framework: modular cards, two/three-column

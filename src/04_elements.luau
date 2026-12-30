@@ -78,23 +78,193 @@ local function makeNameLabel(win: any, card: Instance, text: string, widthOffset
     return label
 end
 
-local function initElement(el: any, win: any, tab: any, searchable: boolean?)
+local DESCRIPTION_EXTRA = 18
+
+local function removeFromList(list: { any }?, target: any)
+    if type(list) ~= "table" then
+        return
+    end
+    for i = #list, 1, -1 do
+        if list[i] == target then
+            table.remove(list, i)
+        end
+    end
+end
+
+-- Fires the legacy `Callback` and every `OnChanged` listener on the element
+-- with the same argument list, so old and new call sites stay in lockstep.
+local function fireChange(el: any, opts: any, ...: any)
+    if type(opts) == "table" and type(opts.Callback) == "function" then
+        safeCall(opts.Callback, ...)
+    end
+    if el and el._listeners then
+        for _, fn in ipairs(el._listeners) do
+            safeCall(fn, ...)
+        end
+    end
+end
+
+local function initElement(el: any, win: any, tab: any, searchable: boolean?, opts: any)
     el._win = win
     el._tab = tab
     el._origin = el.Container and el.Container.Parent or tab._page
     el._searchable = (searchable ~= false) and tab._isUserTab == true and el.Container ~= nil
     el._destroyed = false
-    el.Destroy = function()
-        if el._destroyed then
+    el._listeners = {}
+    el.Visible = true
+    el.Disabled = false
+    el.Description = ""
+
+    local container = el.Container
+    local baseHeight = 0
+    if container and container:IsA("GuiObject") and container.Size.Y.Scale == 0 then
+        baseHeight = container.Size.Y.Offset
+    end
+    el._baseHeight = baseHeight
+
+    -- Disabled shade: an active overlay swallows pointer input so a disabled
+    -- control cannot be clicked, dragged or focused. Button opts out and dims
+    -- itself through its style painter instead.
+    if container and el._veilEnabled ~= false then
+        local veil = win:_new("Frame", {
+            Name = "DisabledShade",
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundColor3 = themeColor("Surface"),
+            BackgroundTransparency = OPACITY.Disabled,
+            BorderSizePixel = 0,
+            Visible = false,
+            Active = true,
+            ZIndex = 40,
+        }, container)
+        win:_corner(veil, R_CARD)
+        win:_bind(veil, "BackgroundColor3", "Surface")
+        el._veil = veil
+    end
+
+    if container and el._descriptionEnabled ~= false then
+        local descLabel = win:_new("TextLabel", {
+            Name = "Description",
+            Position = UDim2.new(0, 12, 0, math.max(0, baseHeight - 4)),
+            Size = UDim2.new(1, -24, 0, 16),
+            BackgroundTransparency = 1,
+            Text = "",
+            Font = FONT,
+            TextSize = 11,
+            TextColor3 = themeColor("SubText"),
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Visible = false,
+            ZIndex = 9,
+        }, container)
+        win:_bind(descLabel, "TextColor3", "SubText")
+        el._descLabel = descLabel
+        if el._titleLabel then
+            el._titleSize = el._titleLabel.Size
+        end
+    end
+
+    local function layoutDescription(hasDesc: boolean)
+        if not container or not el._descLabel then
             return
         end
-        el._destroyed = true
-        if el.Container and el.Container.Parent then
-            el.Container:Destroy()
+        local extra = hasDesc and DESCRIPTION_EXTRA or 0
+        local size = container.Size
+        container.Size = UDim2.new(size.X.Scale, size.X.Offset, 0, baseHeight + extra)
+        el._descLabel.Text = hasDesc and el.Description or ""
+        el._descLabel.Visible = hasDesc
+        el._descLabel.Position = UDim2.new(0, 12, 0, math.max(0, baseHeight - 4))
+        if el._titleLabel and el._titleSize then
+            if hasDesc then
+                el._titleLabel.Size = UDim2.new(el._titleSize.X.Scale, el._titleSize.X.Offset, 0, baseHeight)
+            else
+                el._titleLabel.Size = el._titleSize
+            end
         end
-        if el.Flag and Library._elementsByFlag[el.Flag] == el then
-            Library._elementsByFlag[el.Flag] = nil
+        if el._onDescription then
+            el._onDescription(hasDesc, baseHeight, extra)
         end
+    end
+
+    el.SetVisible = function(self, visible: any)
+        if self._destroyed then
+            return self
+        end
+        self.Visible = visible ~= false
+        if self.Container then
+            self.Container.Visible = self.Visible
+        end
+        if self._onVisibilityChanged then
+            self._onVisibilityChanged(self.Visible)
+        end
+        return self
+    end
+
+    el.SetDisabled = function(self, disabled: any)
+        if self._destroyed then
+            return self
+        end
+        self.Disabled = disabled == true
+        if self._veil then
+            self._veil.Visible = self.Disabled
+        end
+        if self._onDisabledChanged then
+            self._onDisabledChanged(self.Disabled)
+        end
+        return self
+    end
+
+    el.SetDescription = function(self, text: any)
+        if self._destroyed then
+            return self
+        end
+        local value = text == nil and "" or tostring(text)
+        self.Description = value
+        local hasDesc = value ~= ""
+        if self._layoutDescriptionCustom then
+            self._layoutDescriptionCustom(hasDesc, value)
+        else
+            layoutDescription(hasDesc)
+        end
+        return self
+    end
+
+    el.OnChanged = function(self, fn: any)
+        if self._destroyed or type(fn) ~= "function" then
+            return self
+        end
+        table.insert(self._listeners, fn)
+        return self
+    end
+
+    el.SetValue = function(self, ...: any)
+        if type(self.Set) == "function" then
+            self:Set(...)
+        end
+        return self
+    end
+
+    el.GetValue = function(self)
+        if type(self.Get) == "function" then
+            return self:Get()
+        end
+        return nil
+    end
+
+    el.Destroy = function(self)
+        if self._destroyed then
+            return
+        end
+        self._destroyed = true
+        removeFromList(win._elements, self)
+        removeFromList(tab._elements, self)
+        if self.Flag and Library._elementsByFlag[self.Flag] == self then
+            Library._elementsByFlag[self.Flag] = nil
+        end
+        if self.Container and self.Container.Parent then
+            self.Container:Destroy()
+        end
+        table.clear(self._listeners)
     end
     table.insert(win._elements, el)
     table.insert(tab._elements, el)
@@ -106,6 +276,21 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?)
     end
     if win.ActiveTab == tab then
         win:_updateTabCaption()
+    end
+
+    if opts then
+        if type(opts.OnChanged) == "function" then
+            table.insert(el._listeners, opts.OnChanged)
+        end
+        if opts.Visible == false then
+            el:SetVisible(false)
+        end
+        if opts.Disabled == true then
+            el:SetDisabled(true)
+        end
+        if opts.Description ~= nil then
+            el:SetDescription(opts.Description)
+        end
     end
     return el
 end
@@ -200,6 +385,7 @@ function Elements.Section(win, tab, name: string)
         Container = holder,
         Name = tostring(name or "Section"),
     }
+    el._descriptionEnabled = false
     el.Set = function(self, newName: string)
         if self._destroyed then
             return
@@ -209,12 +395,7 @@ function Elements.Section(win, tab, name: string)
         self.Name = text
         layoutRule(label.Text)
     end
-    el.Destroy = function()
-        if holder.Parent then
-            holder:Destroy()
-        end
-    end
-    return el
+    return initElement(el, win, tab, true)
 end
 
 function Elements.Divider(win, tab)
@@ -236,14 +417,12 @@ function Elements.Divider(win, tab)
     }, holder)
     win:_bind(line, "BackgroundColor3", "Stroke")
     table.insert(tab._decor, holder)
-    return {
+    local el: any = {
         Container = holder,
-        Destroy = function()
-            if holder.Parent then
-                holder:Destroy()
-            end
-        end,
+        Name = "Divider",
     }
+    el._descriptionEnabled = false
+    return initElement(el, win, tab, true)
 end
 
 function Elements.Label(win, tab, text: string, icon: any?)
@@ -285,15 +464,26 @@ function Elements.Label(win, tab, text: string, icon: any?)
     }, holder)
     win:_bind(label, "TextColor3", "Text")
 
+    local current = tostring(text or "")
     local el: any = {
         Container = holder,
         Name = tostring(text or "Label"),
+        _titleLabel = label,
         Set = function(self, value: string)
             if self._destroyed then
                 return
             end
-            label.Text = tostring(value or "")
-            self.Name = label.Text
+            local nextText = tostring(value or "")
+            local changed = nextText ~= current
+            current = nextText
+            label.Text = current
+            self.Name = current
+            if changed then
+                fireChange(self, nil, current)
+            end
+        end,
+        Get = function()
+            return current
         end,
     }
     return initElement(el, win, tab, true)
@@ -332,7 +522,6 @@ function Elements.Paragraph(win, tab, opts: any)
         return PARAGRAPH_TEXT_WIDTH
     end
     local contentH = measureWrapped(content, 12, liveContentWidth())
-    card.Size = UDim2.new(1, 0, 0, 14 + titleH + ((titleH > 0 and contentH > 0) and 4 or 0) + contentH + 14)
     local y = 12
     local titleLabel = nil
     if title ~= "" then
@@ -367,21 +556,64 @@ function Elements.Paragraph(win, tab, opts: any)
     }, card)
     win:_bind(contentLabel, "TextColor3", "SubText")
 
-    local el: any = {
+    local descriptionText = ""
+    local descLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -24, 0, 16),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT,
+        TextSize = 11,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Visible = false,
+        ZIndex = 7,
+    }, card)
+    win:_bind(descLabel, "TextColor3", "SubText")
+
+    local el: any
+    local function layoutParagraph()
+        local hasDesc = descriptionText ~= ""
+        local bodyH = 14 + titleH + ((titleH > 0 and contentH > 0) and 4 or 0) + contentH
+        contentLabel.Size = UDim2.new(1, -24, 0, contentH)
+        descLabel.Visible = hasDesc
+        if hasDesc then
+            descLabel.Text = descriptionText
+            descLabel.Position = UDim2.fromOffset(12, bodyH + 2)
+        end
+        card.Size = UDim2.new(1, 0, 0, bodyH + 14 + (hasDesc and DESCRIPTION_EXTRA or 0))
+    end
+    layoutParagraph()
+
+    el = {
         Container = card,
         Name = title ~= "" and title or (content ~= "" and content:sub(1, 24) or "Paragraph"),
+        _descriptionEnabled = false,
+        _layoutDescriptionCustom = function(hasDesc: boolean, text: string)
+            descriptionText = hasDesc and text or ""
+            layoutParagraph()
+        end,
         Set = function(self, value: string)
             if self._destroyed then
                 return
             end
-            content = tostring(value or "")
+            local nextContent = tostring(value or "")
+            local changed = nextContent ~= content
+            content = nextContent
             if title == "" then
                 self.Name = content ~= "" and content:sub(1, 24) or "Paragraph"
             end
-            local newContentH = measureWrapped(content, 12, liveContentWidth())
+            contentH = measureWrapped(content, 12, liveContentWidth())
             contentLabel.Text = content
-            contentLabel.Size = UDim2.new(1, -24, 0, newContentH)
-            card.Size = UDim2.new(1, 0, 0, 14 + titleH + ((titleH > 0 and newContentH > 0) and 4 or 0) + newContentH + 14)
+            layoutParagraph()
+            if changed then
+                fireChange(self, opts, content)
+            end
+        end,
+        Get = function()
+            return content
         end,
     }
     win._maid:Add(card:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
@@ -391,11 +623,10 @@ function Elements.Paragraph(win, tab, opts: any)
         local h = measureWrapped(content, 12, liveContentWidth())
         if h ~= contentH then
             contentH = h
-            contentLabel.Size = UDim2.new(1, -24, 0, h)
-            card.Size = UDim2.new(1, 0, 0, 14 + titleH + ((titleH > 0 and h > 0) and 4 or 0) + h + 14)
+            layoutParagraph()
         end
     end))
-    return initElement(el, win, tab, true)
+    return initElement(el, win, tab, true, opts)
 end
 
 --==================================================================================
@@ -407,7 +638,7 @@ function Elements.Stat(win, tab, opts: any)
     opts = opts or {}
     local card = makeCard(win, tab, 44)
     local title = tostring(opts.Name or "Stat")
-    makeNameLabel(win, card, title, 140)
+    local nameLabel = makeNameLabel(win, card, title, 140)
 
     local trendText = opts.Trend and tostring(opts.Trend) or ""
     local trendLabel = win:_new("TextLabel", {
@@ -453,6 +684,7 @@ function Elements.Stat(win, tab, opts: any)
         end
         return 0
     end
+    local rowCompact = false
     local function layoutTrend()
         local valueW = measureStatText(valueLabel.Text, 13)
         local trendW = measureStatText(trendLabel.Text, 11)
@@ -460,8 +692,10 @@ function Elements.Stat(win, tab, opts: any)
         local gap = trendBox > 0 and 8 or 0
         trendLabel.Visible = trendBox > 0
         trendLabel.Size = UDim2.fromOffset(math.max(1, trendBox), 16)
-        trendLabel.Position = UDim2.new(1, -12, 0.5, 0)
-        valueLabel.Position = UDim2.new(1, -(12 + trendBox + gap), 0.5, 0)
+        local yScale = rowCompact and 0 or 0.5
+        local yOffset = rowCompact and 22 or 0
+        trendLabel.Position = UDim2.new(1, -12, yScale, yOffset)
+        valueLabel.Position = UDim2.new(1, -(12 + trendBox + gap), yScale, yOffset)
         valueLabel.Size = UDim2.fromOffset(math.max(130, math.ceil(valueW) + 8), 18)
     end
     layoutTrend()
@@ -476,23 +710,39 @@ function Elements.Stat(win, tab, opts: any)
     paintTrend()
     win:_listen(paintTrend)
 
+    local currentValue = valueLabel.Text
     local el: any = {
         Container = card,
         Name = title,
+        _titleLabel = nameLabel,
+        _onDescription = function(hasDesc: boolean)
+            rowCompact = hasDesc
+            layoutTrend()
+        end,
         Set = function(self, value: any, trend: any?)
             if self._destroyed then
                 return
             end
-            valueLabel.Text = tostring(value)
+            local nextValue = tostring(value)
+            local changed = nextValue ~= currentValue
+            currentValue = nextValue
+            valueLabel.Text = currentValue
             if trend ~= nil then
                 trendText = tostring(trend)
                 trendLabel.Text = trendText
+                changed = true
                 paintTrend()
             end
             layoutTrend()
+            if changed then
+                fireChange(self, opts, currentValue)
+            end
+        end,
+        Get = function()
+            return currentValue
         end,
     }
-    return initElement(el, win, tab, true)
+    return initElement(el, win, tab, true, opts)
 end
 
 --==================================================================================
@@ -513,7 +763,7 @@ function Elements.ProgressBar(win, tab, opts: any)
     local percent = math.clamp(current / maxValue, 0, 1)
 
     local card = makeCard(win, tab, 56)
-    makeNameLabel(win, card, title, 148)
+    local nameLabel = makeNameLabel(win, card, title, 148)
 
     local valueLabel = win:_new("TextLabel", {
         AnchorPoint = Vector2.new(1, 0),
@@ -573,6 +823,7 @@ function Elements.ProgressBar(win, tab, opts: any)
                 TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
                 { Size = targetSize }
             )
+            win._maid:Add(tween)
             tween:Play()
         end
         paintLabel()
@@ -581,9 +832,6 @@ function Elements.ProgressBar(win, tab, opts: any)
         end
         if not silent then
             win:_notifyChanged()
-            if type(opts.Callback) == "function" then
-                safeCall(opts.Callback, current)
-            end
         end
     end
 
@@ -592,17 +840,25 @@ function Elements.ProgressBar(win, tab, opts: any)
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _titleLabel = nameLabel,
         Set = function(self, value: any)
             if self._destroyed then
                 return
             end
+            local before = current
             setValue(value, false)
+            if current ~= before then
+                fireChange(self, opts, current)
+            end
+        end,
+        Get = function()
+            return current
         end,
         _silentSet = function(value: any)
             setValue(value, true)
         end,
     }
-    return initElement(el, win, tab, true)
+    return initElement(el, win, tab, true, opts)
 end
 
 --==================================================================================
@@ -616,7 +872,7 @@ function Elements.Console(win, tab, opts: any)
     local maxLines = math.max(1, math.floor(tonumber(opts.MaxLines) or 100))
 
     local card = makeCard(win, tab, 178)
-    makeNameLabel(win, card, title, 80, 38)
+    local nameLabel = makeNameLabel(win, card, title, 80, 38)
 
     local clearBtn = win:_new("TextButton", {
         Position = UDim2.new(1, -58, 0, 10),
@@ -710,7 +966,28 @@ function Elements.Console(win, tab, opts: any)
 
     local lines = {}
     local lineOrder = 0
-    local VALID_COLOR_KEYS = { SubText = true, Text = true, Accent = true, Danger = true }
+    local VALID_COLOR_KEYS = {
+        SubText = true, Text = true, Accent = true, Danger = true,
+        Success = true, Warning = true,
+    }
+    local COLOR_ALIASES = {
+        info = "SubText", warn = "Warning", warning = "Warning",
+        error = "Danger", success = "Success", danger = "Danger",
+        accent = "Accent", text = "Text", subtext = "SubText",
+    }
+    local function resolveColorKey(colorKey: any): string
+        if type(colorKey) ~= "string" then
+            return "SubText"
+        end
+        if VALID_COLOR_KEYS[colorKey] then
+            return colorKey
+        end
+        local mapped = COLOR_ALIASES[colorKey:lower()]
+        if mapped and VALID_COLOR_KEYS[mapped] then
+            return mapped
+        end
+        return "SubText"
+    end
 
     local function scrollToBottom()
         task.defer(function()
@@ -729,7 +1006,7 @@ function Elements.Console(win, tab, opts: any)
         if not logFrame.Parent then
             return
         end
-        local key = type(colorKey) == "string" and VALID_COLOR_KEYS[colorKey] and colorKey or "SubText"
+        local key = resolveColorKey(colorKey)
         local stamp = os.date("%H:%M:%S")
         local full = `[{stamp}] {text}`
         lineOrder += 1
@@ -772,19 +1049,30 @@ function Elements.Console(win, tab, opts: any)
 
     win._maid:Add(clearBtn.MouseButton1Click:Connect(clearLines))
 
+    local function appendText(text: any, colorKey: string?)
+        local raw = tostring(text or "")
+        for piece in (raw .. "\n"):gmatch("(.-)\n") do
+            if piece ~= "" then
+                logLine(piece, colorKey)
+            end
+        end
+    end
+
     local el: any = {
         Container = card,
         Name = title,
+        _titleLabel = nameLabel,
         Log = function(self, text: any, colorKey: string?)
             if self._destroyed then
                 return
             end
-            local raw = tostring(text or "")
-            for piece in (raw .. "\n"):gmatch("(.-)\n") do
-                if piece ~= "" then
-                    logLine(piece, colorKey)
-                end
+            appendText(text, colorKey)
+        end,
+        Set = function(self, text: any, colorKey: string?)
+            if self._destroyed then
+                return
             end
+            appendText(text, colorKey)
         end,
         Clear = function(self)
             if self._destroyed then
@@ -792,8 +1080,20 @@ function Elements.Console(win, tab, opts: any)
             end
             clearLines()
         end,
+        Get = function(self)
+            local out = {}
+            if self._destroyed then
+                return out
+            end
+            for _, line in ipairs(lines) do
+                if line.Parent then
+                    out[#out + 1] = line.Text
+                end
+            end
+            return out
+        end,
     }
-    return initElement(el, win, tab, true)
+    return initElement(el, win, tab, true, opts)
 end
 
 --==================================================================================
@@ -807,6 +1107,7 @@ function Elements.Button(win, tab, opts: any)
     local styleIn = type(opts.Style) == "string" and opts.Style:lower() or "default"
     local style = (styleIn == "primary" and "Primary") or (styleIn == "danger" and "Danger") or "Default"
     local disabled = opts.Disabled == true
+    local currentTitle = title
 
     local btn = win:_new("TextButton", {
         Size = UDim2.new(1, 0, 0, 34),
@@ -836,15 +1137,78 @@ function Elements.Button(win, tab, opts: any)
         ZIndex = 8,
     }, btn)
 
+    local el: any
+    local iconObj: any = nil
+    local function layoutLabel()
+        if iconObj then
+            label.Position = UDim2.fromOffset(32, 0)
+            label.Size = UDim2.new(1, -44, 1, 0)
+            label.TextXAlignment = Enum.TextXAlignment.Left
+        else
+            label.Position = UDim2.fromOffset(12, 0)
+            label.Size = UDim2.new(1, -24, 1, 0)
+            label.TextXAlignment = Enum.TextXAlignment.Center
+        end
+    end
+    local function applyIcon(icon: any)
+        if iconObj and iconObj.Parent then
+            iconObj:Destroy()
+        end
+        iconObj = nil
+        if icon ~= nil then
+            local obj, isText, tintKey = createIcon(win, btn, icon, 14, {
+                Position = UDim2.fromOffset(12, 17),
+                AnchorPoint = Vector2.new(0, 0.5),
+                ZIndex = 8,
+            })
+            iconObj = obj
+            if isText then
+                win:_bind(iconObj, "TextColor3", "SubText")
+            elseif tintKey then
+                win:_bind(iconObj, "ImageColor3", tintKey)
+            else
+                win:_bind(iconObj, "ImageColor3", "SubText")
+            end
+        end
+        layoutLabel()
+        el._titleSize = label.Size
+        if el._descLabel and el._descLabel.Visible then
+            label.Size = UDim2.new(label.Size.X.Scale, label.Size.X.Offset, 0, 34)
+        end
+    end
+
     local scale = win:_new("UIScale", { Scale = 1 }, btn)
 
-    local el: any = {
+    el = {
         Container = btn,
         Name = title,
         Callback = opts.Callback,
-        Set = function() end,
+        _veilEnabled = false,
+        _titleLabel = label,
+        Set = function(self, value: any)
+            self:SetText(value)
+            return self
+        end,
+        SetText = function(self, value: any)
+            if self._destroyed then
+                return self
+            end
+            currentTitle = tostring(value or "")
+            label.Text = currentTitle
+            self.Name = currentTitle
+            return self
+        end,
+        Get = function()
+            return currentTitle
+        end,
+        SetIcon = function(self, icon: any)
+            if self._destroyed then
+                return self
+            end
+            applyIcon(icon)
+            return self
+        end,
     }
-    initElement(el, win, tab, true)
 
     local hovered = false
     local pressed = false
@@ -900,6 +1264,7 @@ function Elements.Button(win, tab, opts: any)
     end
     win:_listen(paint)
     paint()
+    applyIcon(opts.Icon)
 
     local function tweenScale(target: number, duration: number)
         local tween = TweenService:Create(
@@ -909,6 +1274,13 @@ function Elements.Button(win, tab, opts: any)
         )
         win._maid:Add(tween)
         tween:Play()
+    end
+    el._onDisabledChanged = function(value: boolean)
+        disabled = value
+        hovered = false
+        pressed = false
+        paint()
+        tweenScale(1, MOTION.Release)
     end
 
     win._maid:Add(btn.MouseEnter:Connect(function()
@@ -942,9 +1314,9 @@ function Elements.Button(win, tab, opts: any)
             return
         end
         win:_notifyChanged()
-        safeCall(opts.Callback)
+        fireChange(el, opts)
     end))
-    return el
+    return initElement(el, win, tab, true, opts)
 end
 
 function Elements.Toggle(win, tab, opts: any)
@@ -955,7 +1327,7 @@ function Elements.Toggle(win, tab, opts: any)
     local value = opts.CurrentValue == true
 
     local card, cardPlate = makeCard(win, tab, 44)
-    makeNameLabel(win, card, title, 76)
+    local nameLabel = makeNameLabel(win, card, title, 76)
 
     -- Oasis pill switch: 34x18 track, 12px knob, 3px inset.
     local track = win:_new("Frame", {
@@ -1053,6 +1425,7 @@ function Elements.Toggle(win, tab, opts: any)
         Library.Flags[flag] = value
     end
 
+    local el: any
     local function setValue(raw: any, silent: boolean)
         local newValue = raw == true
         local changed = newValue ~= value
@@ -1063,17 +1436,19 @@ function Elements.Toggle(win, tab, opts: any)
         end
         if not silent and changed then
             win:_notifyChanged()
-            if type(opts.Callback) == "function" then
-                safeCall(opts.Callback, value)
-            end
+            fireChange(el, opts, value)
         end
     end
 
-    local el: any = {
+    el = {
         Container = card,
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _titleLabel = nameLabel,
+        _onDescription = function(hasDesc: boolean)
+            track.Position = hasDesc and UDim2.new(1, -SPACE_3, 0, 22) or UDim2.new(1, -SPACE_3, 0.5, 0)
+        end,
         Set = function(self, raw: any)
             if self._destroyed then
                 return
@@ -1087,9 +1462,12 @@ function Elements.Toggle(win, tab, opts: any)
             setValue(raw, true)
         end,
     }
-    initElement(el, win, tab, true)
+    initElement(el, win, tab, true, opts)
 
     win._maid:Add(hit.MouseEnter:Connect(function()
+        if el.Disabled then
+            return
+        end
         hovered = true
         paintHover()
     end))
@@ -1099,6 +1477,9 @@ function Elements.Toggle(win, tab, opts: any)
         paintHover()
     end))
     win._maid:Add(hit.MouseButton1Down:Connect(function()
+        if el.Disabled then
+            return
+        end
         pressed = true
         paintHover()
     end))
@@ -1107,7 +1488,7 @@ function Elements.Toggle(win, tab, opts: any)
         paintHover()
     end))
     win._maid:Add(hit.MouseButton1Click:Connect(function()
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
             return
         end
         setValue(not value, false)
@@ -1149,10 +1530,10 @@ function Elements.Slider(win, tab, opts: any)
 
     local current = clampToStep(tonumber(opts.CurrentValue) or minValue)
 
-    local card, cardPlate = makeCard(win, tab, 56)
-    makeNameLabel(win, card, title, 112)
+    local card, cardPlate = makeCard(win, tab, 64)
+    local nameLabel = makeNameLabel(win, card, title, 112)
 
-    local valueLabel = win:_new("TextLabel", {
+    local valueLabel = win:_new("TextButton", {
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -SPACE_3, 0, SPACE_2),
         Size = UDim2.fromOffset(90, 18),
@@ -1163,12 +1544,13 @@ function Elements.Slider(win, tab, opts: any)
         TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Right,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 7,
+        AutoButtonColor = false,
+        ZIndex = 8,
     }, card)
     win:_bind(valueLabel, "TextColor3", "SubText")
 
     local track = win:_new("Frame", {
-        Position = UDim2.fromOffset(SPACE_3, 39),
+        Position = UDim2.fromOffset(SPACE_3, 40),
         Size = UDim2.new(1, -24, 0, 4),
         BackgroundColor3 = theme.Interactive,
         BorderSizePixel = 0,
@@ -1189,7 +1571,7 @@ function Elements.Slider(win, tab, opts: any)
     -- Round white thumb with an accent ring; no bevel plates.
     local handle = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0, 0, 0, 41),
+        Position = UDim2.new(0, 0, 0, 42),
         Size = UDim2.fromOffset(12, 12),
         BackgroundColor3 = theme.Knob,
         BorderSizePixel = 0,
@@ -1205,13 +1587,47 @@ function Elements.Slider(win, tab, opts: any)
     }, handle)
 
     local hit = win:_new("TextButton", {
-        Position = UDim2.fromOffset(SPACE_3, 28),
-        Size = UDim2.new(1, -24, 0, 26),
+        Position = UDim2.fromOffset(SPACE_3, 29),
+        Size = UDim2.new(1, -24, 0, 30),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
         ZIndex = 10,
     }, card)
+
+    -- Range captions under the track: tiny, quiet, always readable.
+    local showRange = opts.ShowRange ~= false
+    local minCaption: any = nil
+    local maxCaption: any = nil
+    if showRange then
+        minCaption = win:_new("TextLabel", {
+            Position = UDim2.fromOffset(SPACE_3, 48),
+            Size = UDim2.new(0.5, -SPACE_3, 0, 10),
+            BackgroundTransparency = 1,
+            Text = `{formatNumber(minValue)}{suffix}`,
+            Font = FONT,
+            TextSize = 10,
+            TextColor3 = theme.SubText,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 7,
+        }, card)
+        win:_bind(minCaption, "TextColor3", "SubText")
+        maxCaption = win:_new("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -SPACE_3, 0, 48),
+            Size = UDim2.new(0.5, -SPACE_3, 0, 10),
+            BackgroundTransparency = 1,
+            Text = `{formatNumber(maxValue)}{suffix}`,
+            Font = FONT,
+            TextSize = 10,
+            TextColor3 = theme.SubText,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 7,
+        }, card)
+        win:_bind(maxCaption, "TextColor3", "SubText")
+    end
 
     local hovered = false
     local dragging = false
@@ -1226,7 +1642,7 @@ function Elements.Slider(win, tab, opts: any)
         local t = Library._theme
         local percent = (current - minValue) / (maxValue - minValue)
         local targetSize = UDim2.new(percent, 0, 1, 0)
-        local targetPos = UDim2.new(percent, 0, 0, 41)
+        local targetPos = UDim2.new(percent, 0, 0, 42)
         if animate then
             TweenService:Create(
                 fill,
@@ -1259,6 +1675,7 @@ function Elements.Slider(win, tab, opts: any)
         Library.Flags[flag] = current
     end
 
+    local el: any
     local function setValue(raw: any, silent: boolean)
         local snapped = clampToStep(raw)
         local changed = snapped ~= current
@@ -1271,17 +1688,30 @@ function Elements.Slider(win, tab, opts: any)
         end
         if not silent and changed then
             win:_notifyChanged()
-            if type(opts.Callback) == "function" then
-                safeCall(opts.Callback, current)
-            end
+            fireChange(el, opts, current)
         end
     end
 
-    local el: any = {
+    local valueEdit: any = nil
+    el = {
         Container = card,
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _titleLabel = nameLabel,
+        _onDisabledChanged = function(value: boolean)
+            if value then
+                dragging = false
+                hovered = false
+                if valueEdit then
+                    valueEdit:Destroy()
+                    valueEdit = nil
+                    valueLabel.Visible = true
+                end
+                paintHover()
+                paint(false)
+            end
+        end,
         Set = function(self, raw: any)
             if self._destroyed then
                 return
@@ -1295,9 +1725,12 @@ function Elements.Slider(win, tab, opts: any)
             setValue(raw, true)
         end,
     }
-    initElement(el, win, tab, true)
+    initElement(el, win, tab, true, opts)
 
     local function updateFromInput(input: InputObject)
+        if el.Disabled then
+            return
+        end
         local abs = hit.AbsolutePosition
         local width = hit.AbsoluteSize.X
         if width <= 0 then
@@ -1308,6 +1741,9 @@ function Elements.Slider(win, tab, opts: any)
     end
 
     win._maid:Add(hit.InputBegan:Connect(function(input)
+        if el.Disabled then
+            return
+        end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             paint(false)
@@ -1315,7 +1751,7 @@ function Elements.Slider(win, tab, opts: any)
         end
     end))
     win._maid:Add(UserInputService.InputChanged:Connect(function(input)
-        if not dragging or el._destroyed then
+        if not dragging or el._destroyed or el.Disabled then
             return
         end
         if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
@@ -1331,6 +1767,9 @@ function Elements.Slider(win, tab, opts: any)
         end
     end))
     win._maid:Add(hit.MouseEnter:Connect(function()
+        if el.Disabled then
+            return
+        end
         hovered = true
         paintHover()
         paint(false)
@@ -1339,6 +1778,66 @@ function Elements.Slider(win, tab, opts: any)
         hovered = false
         paintHover()
         paint(false)
+    end))
+
+    -- Click the value readout to type an exact number; Enter/blur commits,
+    -- junk input snaps back to the current value.
+    local function closeValueEdit(commitEdit: boolean)
+        if not valueEdit then
+            return
+        end
+        local edit = valueEdit
+        valueEdit = nil
+        local raw = edit.Text
+        edit:Destroy()
+        if el._destroyed then
+            return
+        end
+        valueLabel.Visible = true
+        if commitEdit then
+            local n = tonumber(raw)
+            if n ~= nil then
+                setValue(clampToStep(n), false)
+            else
+                paint(false)
+            end
+        end
+        paint(false)
+    end
+
+    win._maid:Add(valueLabel.MouseButton1Click:Connect(function()
+        if el._destroyed or el.Disabled or valueEdit then
+            return
+        end
+        dragging = false
+        valueLabel.Visible = false
+        local edit = win:_new("TextBox", {
+            AnchorPoint = Vector2.new(1, 0),
+            Position = valueLabel.Position,
+            Size = valueLabel.Size,
+            BackgroundColor3 = theme.Input,
+            BorderSizePixel = 0,
+            Text = formatNumber(current),
+            Font = FONT_CODE,
+            TextSize = 12,
+            TextColor3 = theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            ClearTextOnFocus = false,
+            ZIndex = 12,
+        }, card)
+        win:_corner(edit, R_CHIP)
+        win:_stroke(edit, 1)
+        win:_bind(edit, "BackgroundColor3", "Input")
+        win:_bind(edit, "TextColor3", "Text")
+        valueEdit = edit
+        edit.FocusLost:Connect(function()
+            closeValueEdit(true)
+        end)
+        task.defer(function()
+            if edit.Parent then
+                edit:CaptureFocus()
+            end
+        end)
     end))
 
     return el
@@ -1375,6 +1874,12 @@ function Elements.Input(win, tab, opts: any)
     local numbersOnly = opts.NumbersOnly == true
     local clearAfter = opts.RemoveTextAfterFocusLost == true
     local current = tostring(opts.CurrentValue or "")
+    local minValue = tonumber(opts.Min)
+    local maxValue = tonumber(opts.Max)
+    if minValue and maxValue and maxValue < minValue then
+        minValue, maxValue = maxValue, minValue
+    end
+    local showClear = opts.ClearButton ~= false
 
     -- Two-row tile: label on top, full-width field beneath. A side-by-side
     -- field would collide with the label inside a narrow column card.
@@ -1417,11 +1922,29 @@ function Elements.Input(win, tab, opts: any)
     local boxStroke = win:_stroke(box, 1)
     win:_new("UIPadding", {
         PaddingLeft = UDim.new(0, 10),
-        PaddingRight = UDim.new(0, 8),
+        PaddingRight = UDim.new(0, showClear and 26 or 8),
     }, box)
     win:_bind(box, "BackgroundColor3", "Input")
     win:_bind(box, "TextColor3", "Text")
     win:_bind(box, "PlaceholderColor3", "SubText")
+
+    local clearBtn: any = nil
+    if showClear then
+        clearBtn = win:_new("TextButton", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -4, 0.5, 0),
+            Size = UDim2.fromOffset(20, 20),
+            BackgroundTransparency = 1,
+            Text = "×",
+            Font = FONT_MED,
+            TextSize = 15,
+            TextColor3 = theme.SubText,
+            AutoButtonColor = false,
+            Visible = current ~= "",
+            ZIndex = 9,
+        }, box)
+        win:_bind(clearBtn, "TextColor3", "SubText")
+    end
 
     local focused = false
     local function paintStroke()
@@ -1448,11 +1971,39 @@ function Elements.Input(win, tab, opts: any)
         Library.Flags[flag] = current
     end
 
-    local function setValue(raw: any, silent: boolean, clearVisual: boolean)
+    local el: any
+    local function coerce(raw: any, validate: boolean): string
         local value = tostring(raw or "")
         if numbersOnly then
             value = sanitizeNumericText(value)
         end
+        if minValue ~= nil or maxValue ~= nil then
+            local n = tonumber(value)
+            if n ~= nil then
+                if minValue ~= nil then
+                    n = math.max(minValue, n)
+                end
+                if maxValue ~= nil then
+                    n = math.min(maxValue, n)
+                end
+                value = formatNumber(n)
+            end
+        end
+        if validate and type(opts.Validate) == "function" then
+            local ok, verdict = pcall(opts.Validate, value)
+            if ok then
+                if verdict == false then
+                    return current
+                elseif type(verdict) == "string" then
+                    value = verdict
+                end
+            end
+        end
+        return value
+    end
+
+    local function setValue(raw: any, silent: boolean, clearVisual: boolean)
+        local value = coerce(raw, not silent)
         local changed = value ~= current
         current = value
         if flag then
@@ -1468,23 +2019,52 @@ function Elements.Input(win, tab, opts: any)
             end
             if changed then
                 win:_notifyChanged()
-                if type(opts.Callback) == "function" then
-                    safeCall(opts.Callback, current)
-                end
+                fireChange(el, opts, current)
             end
         end
+        if clearBtn then
+            clearBtn.Visible = box.Text ~= ""
+        end
+    end
+
+    if clearBtn then
+        win._maid:Add(clearBtn.MouseEnter:Connect(function()
+            if el.Disabled then
+                return
+            end
+            clearBtn.TextColor3 = Library._theme.Text
+        end))
+        win._maid:Add(clearBtn.MouseLeave:Connect(function()
+            clearBtn.TextColor3 = Library._theme.SubText
+        end))
+        win._maid:Add(clearBtn.MouseButton1Click:Connect(function()
+            if el._destroyed or el.Disabled then
+                return
+            end
+            box.Text = ""
+            setValue("", false, true)
+        end))
     end
 
     win._maid:Add(box.FocusLost:Connect(function()
         setValue(box.Text, false, true)
     end))
 
-    local el: any = {
+    el = {
         Container = card,
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
         _textBox = box,
+        _onDisabledChanged = function(value: boolean)
+            if value then
+                focused = false
+                pcall(function()
+                    box:ReleaseFocus()
+                end)
+                paintStroke()
+            end
+        end,
         Set = function(self, raw: any)
             if self._destroyed then
                 return
@@ -1498,7 +2078,7 @@ function Elements.Input(win, tab, opts: any)
             setValue(raw, true, false)
         end,
     }
-    return initElement(el, win, tab, true)
+    return initElement(el, win, tab, true, opts)
 end
 
 --==================================================================================
@@ -1556,22 +2136,110 @@ local function normalizeKeyName(raw: any): string
     return "None"
 end
 
+local KEY_MODIFIERS = {
+    LeftControl = true, RightControl = true,
+    LeftShift = true, RightShift = true,
+    LeftAlt = true, RightAlt = true,
+}
+local MODIFIER_ORDER = { "LeftControl", "RightControl", "LeftShift", "RightShift", "LeftAlt", "RightAlt" }
+
+-- "LeftControl+K", "LeftControl + K" or {"LeftControl", "K"} all collapse to
+-- the canonical "LeftControl+K". Unknown parts drop; nothing valid -> "None".
+local function normalizeCombo(raw: any): string
+    if type(raw) == "table" then
+        local parts = {}
+        for _, item in ipairs(raw) do
+            local name = normalizeKeyName(item)
+            if name ~= "None" then
+                table.insert(parts, name)
+            end
+        end
+        if #parts == 0 then
+            return "None"
+        end
+        return table.concat(parts, "+")
+    end
+    if type(raw) == "string" and raw:find("+", 1, true) then
+        local parts = {}
+        for piece in raw:gmatch("[^+]+") do
+            local trimmed = piece:match("^%s*(.-)%s*$")
+            if trimmed ~= "" then
+                local name = normalizeKeyName(trimmed)
+                if name ~= "None" then
+                    table.insert(parts, name)
+                end
+            end
+        end
+        if #parts == 0 then
+            return "None"
+        end
+        return table.concat(parts, "+")
+    end
+    return normalizeKeyName(raw)
+end
+
+-- Splits a canonical combo into the main key and modifier list. A lone
+-- modifier is legal and becomes the main key.
+local function splitCombo(combo: string): (string?, { string })
+    if combo == "" or combo == "None" then
+        return nil, {}
+    end
+    local mods = {}
+    local mainKey: string? = nil
+    for part in combo:gmatch("[^+]+") do
+        if KEY_MODIFIERS[part] then
+            table.insert(mods, part)
+        else
+            mainKey = part
+        end
+    end
+    if mainKey == nil then
+        mainKey = table.remove(mods, #mods)
+    end
+    return mainKey, mods
+end
+
+local function formatCombo(combo: string): string
+    if combo == "" or combo == "None" then
+        return "None"
+    end
+    local pieces = {}
+    for part in combo:gmatch("[^+]+") do
+        table.insert(pieces, formatKeyName(part))
+    end
+    return table.concat(pieces, " + ")
+end
+
 function Elements.Keybind(win, tab, opts: any)
     local theme = Library._theme
     opts = opts or {}
     local title = tostring(opts.Name or "Keybind")
     local flag = opts.Flag
-    local hold = opts.HoldToInteract == true
+    local modeIn = type(opts.Mode) == "string" and opts.Mode:lower() or nil
+    local mode: string
+    if modeIn == "hold" then
+        mode = "Hold"
+    elseif modeIn == "toggle" then
+        mode = "Toggle"
+    elseif modeIn == "always" or modeIn == "press" then
+        mode = "Always"
+    elseif opts.HoldToInteract == true then
+        mode = "Hold"
+    else
+        mode = "Always"
+    end
     local keyName: string
     if opts.CurrentKeybind == nil or opts.CurrentKeybind == "" then
         keyName = "K"
     else
-        keyName = normalizeKeyName(opts.CurrentKeybind)
+        keyName = normalizeCombo(opts.CurrentKeybind)
     end
     local capturing = false
+    local toggleState = false
+    local holdActive = false
 
     local card = makeCard(win, tab, 44)
-    makeNameLabel(win, card, title, 104)
+    local nameLabel = makeNameLabel(win, card, title, 104)
 
     -- Flat keycap: sized to its glyphs with a 44px floor, no bevel plate.
     local keyBtn = win:_new("TextButton", {
@@ -1580,7 +2248,7 @@ function Elements.Keybind(win, tab, opts: any)
         Size = UDim2.fromOffset(44, 24),
         BackgroundColor3 = theme.Elevated,
         BorderSizePixel = 0,
-        Text = formatKeyName(keyName),
+        Text = formatCombo(keyName),
         Font = FONT_MED,
         TextSize = 12,
         TextColor3 = theme.Text,
@@ -1608,14 +2276,6 @@ function Elements.Keybind(win, tab, opts: any)
         Library.Flags[flag] = keyName
     end
 
-    local el: any = {
-        Container = card,
-        Name = title,
-        Flag = flag,
-        Callback = opts.Callback,
-    }
-    initElement(el, win, tab, true)
-
     local buttonHovered = false
 
     local function paintChip()
@@ -1631,15 +2291,44 @@ function Elements.Keybind(win, tab, opts: any)
         else
             keyBtn.BackgroundColor3 = buttonHovered and t.Interactive or t.Elevated
             keyBtn.TextColor3 = t.Text
-            keyStroke.Color = t.Stroke
-            keyStroke.Transparency = buttonHovered and math.max(0, t.StrokeTransparency - 0.1) or t.StrokeTransparency
+            if mode == "Toggle" and toggleState then
+                keyStroke.Color = t.Accent
+                keyStroke.Transparency = 0.25
+            else
+                keyStroke.Color = t.Stroke
+                keyStroke.Transparency = buttonHovered and math.max(0, t.StrokeTransparency - 0.1) or t.StrokeTransparency
+            end
         end
     end
-    win:_listen(paintChip)
-    paintChip()
+
+    local el: any
+    local function setValue(raw: any, silent: boolean)
+        local normalized = normalizeCombo(raw)
+        local previous = keyName
+        capturing = false
+        if win._capturingKeybind == el then
+            win._capturingKeybind = nil
+        end
+        keyName = normalized
+        keyBtn.Text = formatCombo(keyName)
+        layoutChip()
+        paintChip()
+        if flag then
+            Library.Flags[flag] = keyName
+        end
+        if not silent then
+            win:_notifyChanged()
+            if previous ~= normalized then
+                if type(opts.OnKeyChanged) == "function" then
+                    safeCall(opts.OnKeyChanged, keyName)
+                end
+                fireChange(el, opts, keyName)
+            end
+        end
+    end
 
     local function startCapturing()
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
             return
         end
         local previous = win._capturingKeybind
@@ -1661,52 +2350,101 @@ function Elements.Keybind(win, tab, opts: any)
         if el._destroyed then
             return
         end
-        keyBtn.Text = formatKeyName(keyName)
+        keyBtn.Text = formatCombo(keyName)
         layoutChip()
         paintChip()
     end
 
-    local function setValue(raw: any, silent: boolean)
-        local normalized = normalizeKeyName(raw)
-        local previous = keyName
-        capturing = false
-        if win._capturingKeybind == el then
-            win._capturingKeybind = nil
-        end
-        keyName = normalized
-        keyBtn.Text = formatKeyName(keyName)
-        layoutChip()
-        paintChip()
-        if flag then
-            Library.Flags[flag] = keyName
-        end
-        if not silent then
-            win:_notifyChanged()
-            if previous ~= normalized and type(opts.OnKeyChanged) == "function" then
-                safeCall(opts.OnKeyChanged, keyName)
+    local function heldModifiers(): { string }
+        local held = {}
+        for _, name in ipairs(MODIFIER_ORDER) do
+            local ok, item = pcall(function()
+                return Enum.KeyCode[name]
+            end)
+            if ok and item ~= nil then
+                local down, isDown = pcall(function()
+                    return UserInputService:IsKeyDown(item)
+                end)
+                if down and isDown then
+                    table.insert(held, name)
+                end
             end
         end
+        return held
     end
 
-    el.Set = function(self, raw: any)
-        if self._destroyed then
-            return
+    -- True when the pressed key is the combo's main key and every modifier
+    -- in the combo is currently held down.
+    local function comboMatches(pressed: string): boolean
+        local mainKey, mods = splitCombo(keyName)
+        if mainKey == nil or pressed ~= mainKey then
+            return false
         end
-        setValue(raw, false)
+        if #mods == 0 then
+            return true
+        end
+        local held = heldModifiers()
+        local heldSet = {}
+        for _, name in ipairs(held) do
+            heldSet[name] = true
+        end
+        for _, name in ipairs(mods) do
+            if not heldSet[name] then
+                return false
+            end
+        end
+        return true
     end
-    el.Get = function()
-        return keyName
-    end
-    el._silentSet = function(raw: any)
-        setValue(raw, true)
-    end
-    el._startCapture = function()
-        startCapturing()
-    end
-    el._stopCapture = function()
-        stopCapturing()
-    end
-    el._chip = keyBtn
+
+    el = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+        Mode = mode,
+        _titleLabel = nameLabel,
+        _chip = keyBtn,
+        _onDescription = function(hasDesc: boolean)
+            keyBtn.Position = hasDesc and UDim2.new(1, -SPACE_3, 0, 22) or UDim2.new(1, -SPACE_3, 0.5, 0)
+        end,
+        _onDisabledChanged = function(value: boolean)
+            if value then
+                if capturing then
+                    stopCapturing()
+                end
+                buttonHovered = false
+                if win._keybindHovered == el then
+                    win._keybindHovered = nil
+                end
+                holdActive = false
+                toggleState = false
+                paintChip()
+            end
+        end,
+        Set = function(self, raw: any)
+            if self._destroyed then
+                return
+            end
+            setValue(raw, false)
+        end,
+        Get = function()
+            return keyName
+        end,
+        _silentSet = function(raw: any)
+            setValue(raw, true)
+        end,
+        _startCapture = function()
+            startCapturing()
+        end,
+        _stopCapture = function()
+            stopCapturing()
+        end,
+    }
+
+    win:_listen(paintChip)
+    paintChip()
+    initElement(el, win, tab, true, opts)
+
     local baseDestroy = el.Destroy
     el.Destroy = function(self)
         if win._capturingKeybind == self then
@@ -1720,6 +2458,9 @@ function Elements.Keybind(win, tab, opts: any)
     end
 
     win._maid:Add(keyBtn.MouseEnter:Connect(function()
+        if el.Disabled then
+            return
+        end
         buttonHovered = true
         win._keybindHovered = el
         paintChip()
@@ -1732,7 +2473,7 @@ function Elements.Keybind(win, tab, opts: any)
         paintChip()
     end))
     win._maid:Add(keyBtn.MouseButton1Click:Connect(function()
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
             return
         end
         if capturing then
@@ -1742,7 +2483,7 @@ function Elements.Keybind(win, tab, opts: any)
         end
     end))
     win._maid:Add(keyBtn.MouseButton2Click:Connect(function()
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
             return
         end
         setValue("None", false)
@@ -1779,51 +2520,66 @@ function Elements.Keybind(win, tab, opts: any)
                 return
             end
             if pressed then
-                keyName = pressed
-                if flag then
-                    Library.Flags[flag] = keyName
+                if KEY_MODIFIERS[pressed] then
+                    -- Wait for the non-modifier half of the chord.
+                    local held = heldModifiers()
+                    keyBtn.Text = #held > 0 and formatCombo(table.concat(held, "+")) or "Press a key"
+                    layoutChip()
+                    return
                 end
-                win:_notifyChanged()
-                stopCapturing()
-                if type(opts.OnKeyChanged) == "function" then
-                    safeCall(opts.OnKeyChanged, keyName)
-                end
+                local held = heldModifiers()
+                table.insert(held, pressed)
+                setValue(table.concat(held, "+"), false)
             end
             return
         end
         if win._capturingKeybind ~= nil then
             return
         end
-        if processed or buttonHovered then
+        if processed or buttonHovered or el.Disabled then
             return
         end
         if keyName == "None" or keyName == "" then
             return
         end
         local pressed = keyFromInput(input)
-        if pressed ~= keyName then
+        if pressed == nil or not comboMatches(pressed) then
             return
         end
-        if type(opts.Callback) == "function" then
-            safeCall(opts.Callback, true)
+        if mode == "Toggle" then
+            toggleState = not toggleState
+            paintChip()
+            win:_notifyChanged()
+            fireChange(el, opts, toggleState)
+        elseif mode == "Hold" then
+            holdActive = true
+            win:_notifyChanged()
+            fireChange(el, opts, true)
+        else
+            win:_notifyChanged()
+            fireChange(el, opts, true)
         end
     end))
 
     win._maid:Add(UserInputService.InputEnded:Connect(function(input)
-        if el._destroyed or not hold or capturing or win._capturingKeybind ~= nil then
+        if el._destroyed or mode ~= "Hold" or not holdActive or capturing or win._capturingKeybind ~= nil then
             return
         end
         if keyName == "None" or keyName == "" then
             return
         end
         local pressed = keyFromInput(input)
-        if pressed == keyName and type(opts.Callback) == "function" then
-            safeCall(opts.Callback, false)
+        local mainKey = splitCombo(keyName)
+        if pressed ~= nil and mainKey ~= nil and pressed == mainKey then
+            holdActive = false
+            win:_notifyChanged()
+            fireChange(el, opts, false)
         end
     end))
 
     return el
 end
+
 
 --==================================================================================
 -- Dropdown
@@ -1835,6 +2591,10 @@ function Elements.Dropdown(win, tab, opts: any)
     local title = tostring(opts.Name or "Dropdown")
     local flag = opts.Flag
     local multiple = opts.MultipleOptions == true
+    local MAX_VISIBLE_ROWS = 8
+    local rowH = 30
+    local listPad = SPACE_1
+    local filterH = 32
 
     local optionsList: { string } = {}
     if type(opts.Options) == "table" then
@@ -1844,9 +2604,7 @@ function Elements.Dropdown(win, tab, opts: any)
     end
 
     local headerH = 44
-    local rowH = 30
-    local listPad = SPACE_1
-    local listHeight = #optionsList > 0 and (#optionsList * rowH + listPad * 2) or 0
+    local descExtra = 0
 
     local singleValue: string? = nil
     local selectedMap: { [string]: boolean } = {}
@@ -1881,7 +2639,7 @@ function Elements.Dropdown(win, tab, opts: any)
     end
 
     local card, cardPlate = makeCard(win, tab, headerH)
-    makeNameLabel(win, card, title, 120, headerH)
+    local nameLabel = makeNameLabel(win, card, title, 120, headerH)
 
     local selectedLabel = win:_new("TextLabel", {
         AnchorPoint = Vector2.new(1, 0.5),
@@ -1922,7 +2680,7 @@ function Elements.Dropdown(win, tab, opts: any)
     -- Floating list: one step lifted off the card, hairline edge.
     local optionsFrame = win:_new("Frame", {
         Position = UDim2.fromOffset(SPACE_2, headerH),
-        Size = UDim2.new(1, -16, 0, listHeight),
+        Size = UDim2.new(1, -16, 0, 0),
         BackgroundColor3 = theme.Elevated,
         BorderSizePixel = 0,
         Visible = false,
@@ -1932,6 +2690,47 @@ function Elements.Dropdown(win, tab, opts: any)
     win:_corner(optionsFrame, R_CARD)
     win:_stroke(optionsFrame, 1)
     win:_bind(optionsFrame, "BackgroundColor3", "Elevated")
+
+    -- Filter field appears only when the list is long enough to need it.
+    local filterBox = win:_new("TextBox", {
+        Position = UDim2.fromOffset(6, 6),
+        Size = UDim2.new(1, -12, 0, 24),
+        BackgroundColor3 = theme.Input,
+        BorderSizePixel = 0,
+        Text = "",
+        PlaceholderText = "Filter...",
+        PlaceholderColor3 = theme.SubText,
+        Font = FONT,
+        TextSize = 12,
+        TextColor3 = theme.Text,
+        ClearTextOnFocus = false,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Visible = false,
+        ZIndex = 12,
+    }, optionsFrame)
+    win:_corner(filterBox, R_CHIP)
+    win:_stroke(filterBox, 1)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 8),
+        PaddingRight = UDim.new(0, 8),
+    }, filterBox)
+    win:_bind(filterBox, "BackgroundColor3", "Input")
+    win:_bind(filterBox, "TextColor3", "Text")
+    win:_bind(filterBox, "PlaceholderColor3", "SubText")
+
+    local listScroll = win:_new("ScrollingFrame", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = theme.SubText,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarImageTransparency = 0.4,
+        ZIndex = 8,
+    }, optionsFrame)
+    win:_bind(listScroll, "ScrollBarImageColor3", "SubText")
 
     local headerHit = win:_new("TextButton", {
         Position = UDim2.fromOffset(0, 0),
@@ -1949,6 +2748,35 @@ function Elements.Dropdown(win, tab, opts: any)
     local rowConns: { any } = {}
     local onRowClick: ((any) -> ())? = nil
     local el: any
+    local filterText = ""
+    local showFilter = #optionsList > MAX_VISIBLE_ROWS
+    local filtered: { string } = {}
+    local listHeight = 0
+
+    local function recomputeFiltered()
+        filtered = {}
+        local needle = filterText:lower()
+        for _, option in ipairs(optionsList) do
+            if needle == "" or option:lower():find(needle, 1, true) then
+                filtered[#filtered + 1] = option
+            end
+        end
+    end
+    recomputeFiltered()
+
+    local function relayout()
+        local visibleRows = math.min(#filtered, MAX_VISIBLE_ROWS)
+        local rowsH = visibleRows * rowH + listPad * 2
+        local filterOffset = showFilter and filterH or 0
+        listHeight = filterOffset + rowsH
+        filterBox.Visible = showFilter
+        optionsFrame.Position = UDim2.fromOffset(SPACE_2, headerH + descExtra)
+        optionsFrame.Size = UDim2.new(1, -16, 0, listHeight)
+        listScroll.Position = UDim2.fromOffset(0, filterOffset)
+        listScroll.Size = UDim2.new(1, 0, 0, rowsH)
+        listScroll.CanvasSize = UDim2.new(0, 0, 0, #filtered * rowH + listPad * 2)
+        card.Size = UDim2.new(1, 0, 0, headerH + descExtra + (expanded and listHeight or 0))
+    end
 
     local function getSelectedArray(): { string }
         local out = {}
@@ -2006,8 +2834,8 @@ function Elements.Dropdown(win, tab, opts: any)
         end
     end
 
-    -- Rows are rebuilt whenever SetOptions swaps the list (config profiles,
-    -- theme presets), so their connections live locally and die with the button.
+    -- Rows are rebuilt whenever SetOptions swaps the list or the filter changes,
+    -- so their connections live locally and die with the button.
     local function rebuildRows()
         for i = #rowConns, 1, -1 do
             rowConns[i]:Disconnect()
@@ -2020,7 +2848,7 @@ function Elements.Dropdown(win, tab, opts: any)
             rows[i] = nil
         end
         hoveredRow = nil
-        for index, option in ipairs(optionsList) do
+        for index, option in ipairs(filtered) do
             local rowBtn = win:_new("TextButton", {
                 Position = UDim2.fromOffset(0, listPad + (index - 1) * rowH),
                 Size = UDim2.new(1, 0, 0, rowH),
@@ -2035,7 +2863,7 @@ function Elements.Dropdown(win, tab, opts: any)
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 AutoButtonColor = false,
                 ZIndex = 9,
-            }, optionsFrame)
+            }, listScroll)
             win:_new("UIPadding", {
                 PaddingLeft = UDim.new(0, SPACE_4),
                 PaddingRight = UDim.new(0, 26),
@@ -2064,40 +2892,39 @@ function Elements.Dropdown(win, tab, opts: any)
                 end
             end)
             rowConns[#rowConns + 1] = rowBtn.MouseButton1Click:Connect(function()
-                if (el and el._destroyed) or not onRowClick then
+                if (el and el._destroyed) or el.Disabled or not onRowClick then
                     return
                 end
                 onRowClick(row, index)
             end)
         end
+        relayout()
     end
 
-    local function fireChange()
+    local function notifyChanged()
         local value = getFlagValue()
         if flag then
             Library.Flags[flag] = value
         end
         win:_notifyChanged()
-        if type(opts.Callback) == "function" then
-            safeCall(opts.Callback, value)
-        end
+        fireChange(el, opts, value)
     end
 
     local setExpanded: (boolean) -> ()
 
     onRowClick = function(row)
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
             return
         end
         if multiple then
             selectedMap[row.option] = (not selectedMap[row.option]) or nil
             paint()
-            fireChange()
+            notifyChanged()
         else
             singleValue = row.option
             setExpanded(false)
             paint()
-            fireChange()
+            notifyChanged()
         end
     end
 
@@ -2105,7 +2932,7 @@ function Elements.Dropdown(win, tab, opts: any)
         if el and el._destroyed then
             return
         end
-        if nextExpanded and #optionsList == 0 then
+        if nextExpanded and (el.Disabled or #optionsList == 0) then
             nextExpanded = false
         end
         if nextExpanded then
@@ -2117,9 +2944,15 @@ function Elements.Dropdown(win, tab, opts: any)
                 end
             end
         end
+        if not nextExpanded and filterText ~= "" then
+            filterText = ""
+            filterBox.Text = ""
+            recomputeFiltered()
+            rebuildRows()
+        end
         expanded = nextExpanded
         optionsFrame.Visible = expanded
-        card.Size = UDim2.new(1, 0, 0, headerH + (expanded and listHeight or 0))
+        relayout()
         if expanded then
             win._openDropdown = el
         elseif win._openDropdown == el then
@@ -2130,28 +2963,27 @@ function Elements.Dropdown(win, tab, opts: any)
 
     rebuildRows()
 
-    win._maid:Add(headerHit.MouseEnter:Connect(function()
-        headerHovered = true
-        paint()
-    end))
-    win._maid:Add(headerHit.MouseLeave:Connect(function()
-        headerHovered = false
-        paint()
-    end))
-    win._maid:Add(headerHit.MouseButton1Click:Connect(function()
-        if el._destroyed then
-            return
-        end
-        setExpanded(not expanded)
-    end))
-
     el = {
         Container = card,
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _titleLabel = nameLabel,
+        _onDescription = function(hasDesc: boolean)
+            descExtra = hasDesc and DESCRIPTION_EXTRA or 0
+            relayout()
+        end,
+        _onDisabledChanged = function(value: boolean)
+            if value then
+                headerHovered = false
+                if expanded then
+                    setExpanded(false)
+                end
+                paint()
+            end
+        end,
     }
-    initElement(el, win, tab, true)
+    initElement(el, win, tab, true, opts)
     el._collapse = function()
         setExpanded(false)
     end
@@ -2164,8 +2996,43 @@ function Elements.Dropdown(win, tab, opts: any)
         if win._openDropdown == self then
             win._openDropdown = nil
         end
+        for i = #rowConns, 1, -1 do
+            rowConns[i]:Disconnect()
+            rowConns[i] = nil
+        end
         baseDestroy(self)
     end
+
+    win._maid:Add(headerHit.MouseEnter:Connect(function()
+        if el.Disabled then
+            return
+        end
+        headerHovered = true
+        paint()
+    end))
+    win._maid:Add(headerHit.MouseLeave:Connect(function()
+        headerHovered = false
+        paint()
+    end))
+    win._maid:Add(headerHit.MouseButton1Click:Connect(function()
+        if el._destroyed or el.Disabled then
+            return
+        end
+        setExpanded(not expanded)
+    end))
+    win._maid:Add(filterBox:GetPropertyChangedSignal("Text"):Connect(function()
+        if el._destroyed then
+            return
+        end
+        local text = filterBox.Text or ""
+        if text == filterText then
+            return
+        end
+        filterText = text
+        recomputeFiltered()
+        rebuildRows()
+        paint()
+    end))
 
     local function setValue(raw: any, silent: boolean)
         if multiple then
@@ -2193,9 +3060,7 @@ function Elements.Dropdown(win, tab, opts: any)
             end
             if not silent and changed then
                 win:_notifyChanged()
-                if type(opts.Callback) == "function" then
-                    safeCall(opts.Callback, arr)
-                end
+                fireChange(el, opts, arr)
             end
         else
             local candidate: string? = nil
@@ -2222,9 +3087,7 @@ function Elements.Dropdown(win, tab, opts: any)
             end
             if not silent and changed then
                 win:_notifyChanged()
-                if type(opts.Callback) == "function" then
-                    safeCall(opts.Callback, singleValue)
-                end
+                fireChange(el, opts, singleValue)
             end
         end
     end
@@ -2256,7 +3119,11 @@ function Elements.Dropdown(win, tab, opts: any)
         optionsList = rebuilt
         selectedMap = {}
         singleValue = nil
-        listHeight = #optionsList > 0 and (#optionsList * rowH + listPad * 2) or 0
+        showFilter = #optionsList > MAX_VISIBLE_ROWS
+        if filterText ~= "" then
+            filterText = ""
+            filterBox.Text = ""
+        end
         if multiple then
             local picks: { any } = {}
             if type(selected) == "table" then
@@ -2283,9 +3150,8 @@ function Elements.Dropdown(win, tab, opts: any)
                 singleValue = optionsList[1]
             end
         end
+        recomputeFiltered()
         rebuildRows()
-        optionsFrame.Size = UDim2.new(1, -16, 0, listHeight)
-        card.Size = UDim2.new(1, 0, 0, headerH + (expanded and listHeight or 0))
         if expanded and #optionsList == 0 then
             setExpanded(false)
         else
@@ -2303,6 +3169,7 @@ function Elements.Dropdown(win, tab, opts: any)
     win:_listen(paint)
     return el
 end
+
 
 --==================================================================================
 -- ColorPicker
@@ -2344,7 +3211,7 @@ function Elements.ColorPicker(win, tab, opts: any)
 
     local card, cardPlate = makeCard(win, tab, headerH)
     -- 124 keeps the label 8 px clear of the 104 px swatch chip at the right edge.
-    makeNameLabel(win, card, title, 124, headerH)
+    local nameLabel = makeNameLabel(win, card, title, 124, headerH)
 
     -- Neutral readout chip: colour lives in a 12 px square, hex in mono text.
     local SWATCH_W = 104
@@ -2634,7 +3501,15 @@ function Elements.ColorPicker(win, tab, opts: any)
 
     local expanded = false
     local headerHovered = false
+    local descExtra = 0
+    local dragSV = false
+    local dragHue = false
     local el: any
+
+    local function relayoutPicker()
+        picker.Position = UDim2.fromOffset(0, headerH + descExtra)
+        card.Size = UDim2.new(1, 0, 0, headerH + descExtra + (expanded and pickerH or 0))
+    end
 
     local function paintHeader()
         if el and el._destroyed then
@@ -2689,9 +3564,7 @@ function Elements.ColorPicker(win, tab, opts: any)
         end
         if notify and changed then
             win:_notifyChanged()
-            if type(opts.Callback) == "function" then
-                safeCall(opts.Callback, currentColor)
-            end
+            fireChange(el, opts, currentColor)
         end
     end
 
@@ -2714,6 +3587,9 @@ function Elements.ColorPicker(win, tab, opts: any)
         if el and el._destroyed then
             return
         end
+        if nextExpanded and el.Disabled then
+            nextExpanded = false
+        end
         if nextExpanded then
             local prev = win._openDropdown
             if prev and prev ~= el then
@@ -2725,7 +3601,7 @@ function Elements.ColorPicker(win, tab, opts: any)
         end
         expanded = nextExpanded
         picker.Visible = expanded
-        card.Size = UDim2.new(1, 0, 0, headerH + (expanded and pickerH or 0))
+        relayoutPicker()
         if expanded then
             win._openDropdown = el
         elseif win._openDropdown == el then
@@ -2739,8 +3615,24 @@ function Elements.ColorPicker(win, tab, opts: any)
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _titleLabel = nameLabel,
+        _onDescription = function(hasDesc: boolean)
+            descExtra = hasDesc and DESCRIPTION_EXTRA or 0
+            relayoutPicker()
+        end,
+        _onDisabledChanged = function(value: boolean)
+            if value then
+                dragSV = false
+                dragHue = false
+                headerHovered = false
+                if expanded then
+                    setExpanded(false)
+                end
+                paintHeader()
+            end
+        end,
     }
-    initElement(el, win, tab, true)
+    initElement(el, win, tab, true, opts)
     el._collapse = function()
         setExpanded(false)
     end
@@ -2755,11 +3647,25 @@ function Elements.ColorPicker(win, tab, opts: any)
         baseDestroy(self)
     end
 
+    local function resolveColor(color: any): Color3?
+        if typeof(color) == "Color3" then
+            return color
+        end
+        if type(color) == "string" then
+            return hexToColor3(color)
+        end
+        return nil
+    end
+
     el.Set = function(self, color: any)
-        if self._destroyed or typeof(color) ~= "Color3" then
+        if self._destroyed then
             return
         end
-        applyFromColor(color)
+        local resolved = resolveColor(color)
+        if not resolved then
+            return
+        end
+        applyFromColor(resolved)
         paint()
         commit(true)
     end
@@ -2767,10 +3673,11 @@ function Elements.ColorPicker(win, tab, opts: any)
         return currentColor
     end
     el._silentSet = function(color: any)
-        if typeof(color) ~= "Color3" then
+        local resolved = resolveColor(color)
+        if not resolved then
             return
         end
-        applyFromColor(color)
+        applyFromColor(resolved)
         paint()
         commit(false)
     end
@@ -2780,6 +3687,9 @@ function Elements.ColorPicker(win, tab, opts: any)
     end)
 
     win._maid:Add(headerHit.MouseEnter:Connect(function()
+        if el.Disabled then
+            return
+        end
         headerHovered = true
         paintHeader()
     end))
@@ -2788,14 +3698,45 @@ function Elements.ColorPicker(win, tab, opts: any)
         paintHeader()
     end))
     win._maid:Add(headerHit.MouseButton1Click:Connect(function()
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
             return
         end
         setExpanded(not expanded)
     end))
 
-    local dragSV = false
-    local dragHue = false
+    -- Swatch chip doubles as a copy-hex button: click copies RRGGBB, label
+    -- confirms for a beat, then restores the live hex readout.
+    local copyHit = win:_new("TextButton", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 13,
+    }, swatchChip)
+    local copyResetToken = 0
+    win._maid:Add(copyHit.MouseButton1Click:Connect(function()
+        if el._destroyed or el.Disabled then
+            return
+        end
+        local ri = math.clamp(math.floor(currentColor.R * 255 + 0.5), 0, 255)
+        local gi = math.clamp(math.floor(currentColor.G * 255 + 0.5), 0, 255)
+        local bi = math.clamp(math.floor(currentColor.B * 255 + 0.5), 0, 255)
+        local hex = string.format("%02X%02X%02X", ri, gi, bi)
+        local copied = false
+        if type(setclipboard) == "function" then
+            local ok = pcall(setclipboard, hex)
+            copied = ok
+        end
+        copyResetToken += 1
+        local token = copyResetToken
+        swatchLabel.Text = copied and "Copied" or hex
+        task.delay(0.8, function()
+            if token == copyResetToken and not el._destroyed and swatchLabel.Parent then
+                paint()
+            end
+        end)
+    end))
 
     local function updateSV(input: InputObject)
         local abs = sv.AbsolutePosition
@@ -2821,19 +3762,25 @@ function Elements.ColorPicker(win, tab, opts: any)
     end
 
     win._maid:Add(svHit.InputBegan:Connect(function(input)
+        if el._destroyed or el.Disabled then
+            return
+        end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragSV = true
             updateSV(input)
         end
     end))
     win._maid:Add(hueHit.InputBegan:Connect(function(input)
+        if el._destroyed or el.Disabled then
+            return
+        end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragHue = true
             updateHue(input)
         end
     end))
     win._maid:Add(UserInputService.InputChanged:Connect(function(input)
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
             return
         end
         if dragSV and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
@@ -2849,8 +3796,9 @@ function Elements.ColorPicker(win, tab, opts: any)
         end
     end))
 
-    win._maid:Add(rBox.FocusLost:Connect(function()
-        if el._destroyed then
+    local function commitRGBBoxes()
+        if el._destroyed or el.Disabled then
+            paint()
             return
         end
         local r = tonumber(rBox.Text)
@@ -2866,45 +3814,13 @@ function Elements.ColorPicker(win, tab, opts: any)
         applyFromColor(Color3.fromRGB(r, g, b))
         paint()
         commit(true)
-    end))
-    win._maid:Add(gBox.FocusLost:Connect(function()
-        if el._destroyed then
-            return
-        end
-        local r = tonumber(rBox.Text)
-        local g = tonumber(gBox.Text)
-        local b = tonumber(bBox.Text)
-        if not r or not g or not b then
-            paint()
-            return
-        end
-        r = math.clamp(math.floor(r + 0.5), 0, 255)
-        g = math.clamp(math.floor(g + 0.5), 0, 255)
-        b = math.clamp(math.floor(b + 0.5), 0, 255)
-        applyFromColor(Color3.fromRGB(r, g, b))
-        paint()
-        commit(true)
-    end))
-    win._maid:Add(bBox.FocusLost:Connect(function()
-        if el._destroyed then
-            return
-        end
-        local r = tonumber(rBox.Text)
-        local g = tonumber(gBox.Text)
-        local b = tonumber(bBox.Text)
-        if not r or not g or not b then
-            paint()
-            return
-        end
-        r = math.clamp(math.floor(r + 0.5), 0, 255)
-        g = math.clamp(math.floor(g + 0.5), 0, 255)
-        b = math.clamp(math.floor(b + 0.5), 0, 255)
-        applyFromColor(Color3.fromRGB(r, g, b))
-        paint()
-        commit(true)
-    end))
+    end
+    win._maid:Add(rBox.FocusLost:Connect(commitRGBBoxes))
+    win._maid:Add(gBox.FocusLost:Connect(commitRGBBoxes))
+    win._maid:Add(bBox.FocusLost:Connect(commitRGBBoxes))
     win._maid:Add(hexBox.FocusLost:Connect(function()
-        if el._destroyed then
+        if el._destroyed or el.Disabled then
+            paint()
             return
         end
         local parsed = hexToColor3(hexBox.Text)
