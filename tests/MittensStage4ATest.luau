@@ -113,7 +113,7 @@ check("range flag table", type(lib.Flags.s4_range) == "table" and lib.Flags.s4_r
 range._silentSet({ 25, 75 })
 check("range silent set", range:Get()[1] == 25 and range:Get()[2] == 75 and #rsChanges == 4, #rsChanges)
 range:SetDescription("desc")
-check("range description grows", range.Container.Size.Y.Offset == 82, range.Container.Size.Y.Offset)
+check("range description grows", range.Container.Size.Y.Offset == 64, range.Container.Size.Y.Offset)
 range:Destroy()
 check("range destroy", not hasEl(win, range))
 
@@ -140,7 +140,7 @@ check("seg invalid Set ignored", seg:Get() == "Low" and #segChanges == 2)
 seg._silentSet("Balanced")
 check("seg silent set", seg:Get() == "Balanced" and #segChanges == 2)
 seg:SetDescription("seg desc")
-check("seg named description grows", seg.Container.Size.Y.Offset == 92, seg.Container.Size.Y.Offset)
+check("seg named description grows", seg.Container.Size.Y.Offset == 70, seg.Container.Size.Y.Offset)
 seg:Destroy()
 check("seg destroy", not hasEl(win, seg))
 
@@ -148,7 +148,7 @@ local segNoName = card:CreateSegmented({
     Options = { { Name = "Alpha", Value = "a" }, { Name = "Beta", Value = "b" } },
     CurrentValue = "b",
 })
-check("seg no-name compact + table options", segNoName:Get() == "b" and segNoName.Container.Size.Y.Offset == 44, segNoName.Container.Size.Y.Offset)
+check("seg no-name compact + table options", segNoName:Get() == "b" and segNoName.Container.Size.Y.Offset == 26, segNoName.Container.Size.Y.Offset)
 segNoName:Destroy()
 
 --==========================================================================
@@ -165,7 +165,7 @@ local row = card:CreateButtonRow({
     Callback = function() rowChanges += 1 end,
 })
 check("row create", row ~= nil and #row.Buttons == 3 and row:GetButton("Save") ~= nil and row:GetButton(2) ~= nil)
-check("row height 34", row.Container.Size.Y.Offset == 34)
+check("row height 30", row.Container.Size.Y.Offset == 30)
 row:GetButton("Save").Trigger()
 row:GetButton(2).Trigger()
 check("row triggers callbacks", #rowCalls == 2 and rowCalls[1] == "save" and rowCalls[2] == "delete" and rowChanges == 2)
@@ -180,9 +180,9 @@ row:SetDisabled(false)
 row:GetButton(1):SetText("Commit")
 check("row SetText/GetText", row:GetButton(1):GetText() == "Commit")
 row:SetDescription("row desc")
-check("row description grows to 52", row.Container.Size.Y.Offset == 52)
+check("row description grows to 50", row.Container.Size.Y.Offset == 50)
 row:SetDescription("")
-check("row description clears to 34", row.Container.Size.Y.Offset == 34)
+check("row description clears to 30", row.Container.Size.Y.Offset == 30)
 row:Destroy()
 check("row destroy", not hasEl(win, row))
 
@@ -191,7 +191,7 @@ check("row destroy", not hasEl(win, row))
 --==========================================================================
 local group = card:CreateGroup({ Name = "Module Settings" })
 check("group create", group ~= nil and group:IsCollapsed() == false)
-check("group empty height 34", group.Container.Size.Y.Offset == 34, group.Container.Size.Y.Offset)
+check("group empty height 28", group.Container.Size.Y.Offset == 28, group.Container.Size.Y.Offset)
 local gToggle = group:CreateToggle({ Name = "Group Toggle", CurrentValue = true, Flag = "s4_gtoggle" })
 local gCheck = group:CreateCheckbox({ Name = "Group Check", CurrentValue = false, Flag = "s4_gcheck" })
 local gRange = group:CreateRangeSlider({ Name = "Group Range", Range = { 0, 50 }, CurrentValue = { 5, 25 } })
@@ -205,7 +205,7 @@ check("group has no nested group factory", group.CreateGroup == nil)
 local expandedH = group.Container.Size.Y.Offset
 group:Collapse()
 task.wait(0.3)
-check("group collapse", group:IsCollapsed() == true and math.abs(group.Container.Size.Y.Offset - 34) < 1, group.Container.Size.Y.Offset)
+check("group collapse", group:IsCollapsed() == true and math.abs(group.Container.Size.Y.Offset - 22) < 1, group.Container.Size.Y.Offset)
 group:Expand()
 task.wait(0.3)
 check("group expand restores height", group:IsCollapsed() == false and math.abs(group.Container.Size.Y.Offset - expandedH) < 1, group.Container.Size.Y.Offset, expandedH)
@@ -236,7 +236,7 @@ local image = card:CreateImage({
     end,
 })
 check("image create normalizes asset id", image:Get() == "rbxassetid://123456")
-check("image height", image.Container.Size.Y.Offset == 120 + 24 + 0, image.Container.Size.Y.Offset)
+check("image height", image.Container.Size.Y.Offset == 120 + 22, image.Container.Size.Y.Offset)
 local imgLabel = nil
 for _, d in ipairs(image.Container:GetDescendants()) do
     if d:IsA("ImageLabel") and d.Size.X.Scale == 1 and d.Size.Y.Scale == 1 and d.Position == UDim2.new(0, 0, 0, 0) then
@@ -249,11 +249,11 @@ check("image SetImage", image:Get() == "rbxassetid://987" and imgChanges == 1)
 image:SetImage(nil)
 check("image cleared shows placeholder", image:Get() == "" and imgLabel.Visible == false)
 image:SetCaption("New caption")
-check("image SetCaption", image.Container.Size.Y.Offset == 144)
+check("image SetCaption", image.Container.Size.Y.Offset == 142)
 image:SetImage(555)
 check("image numeric SetImage", image:Get() == "rbxassetid://555")
 image:SetDescription("img desc")
-check("image description grows", image.Container.Size.Y.Offset == 120 + 24 + 18, image.Container.Size.Y.Offset)
+check("image description grows", image.Container.Size.Y.Offset == 120 + 22 + 18, image.Container.Size.Y.Offset)
 image:Destroy()
 check("image destroy", not hasEl(win, image))
 
@@ -274,7 +274,7 @@ check("code create joins lines", code:Get() == "local a = 1\nlocal b = 2\nprint(
 local gutter = nil
 local textObj = nil
 for _, d in ipairs(code.Container:GetDescendants()) do
-    if d:IsA("TextLabel") and d.TextXAlignment == Enum.TextXAlignment.Right and d.TextSize == 12 and d.Text ~= "Loader" then
+    if d:IsA("TextLabel") and d.TextXAlignment == Enum.TextXAlignment.Right and d.TextSize == 11 and d.Text ~= "Loader" then
         gutter = d
     end
     if d:IsA("TextLabel") and d.Text:find("local a = 1", 1, true) then

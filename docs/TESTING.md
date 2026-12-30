@@ -102,10 +102,36 @@ collapsed cards, the floating Session panel, and a `667×375` compact viewport.
   floating Session panel docks from its top-right button, and the compact sidebar rail
   renders all icons at 667 px.
 
+## Stage 8 OasisUI parity pass
+
+Full rebuild + compile gate + all 11 live harnesses re-run after the parity
+changes (tokens/fonts, window shell, pinned sidebar bottom block with Settings
+row + user card, compact rail, tabs/subtabs/cards/columns, elements, overlays,
+notification stack, Input `Placeholder`/`SetPlaceholder`, Paragraph `Name`/
+`SetContent`, Segmented forward-reference fix):
+
+| Harness | Result |
+|---|---|
+| Stage 2 | 61 / 0 |
+| Stage 3 | 84 / 0 |
+| Stage 4A | 75 / 0 |
+| Stage 4B | 89 / 0 |
+| Stage 4C | 79 / 0 |
+| Stage 4D | 44 / 0 |
+| Stage 4E | 40 / 0 |
+| Stage 5A | 55 / 0 |
+| Stage 5B | 84 / 0 |
+| Stage 5C | 89 / 0 |
+| Stage 6 | 138 / 0 |
+
+Total: **838 pass / 0 fail**. Compile gate: `MittensUI.luau` (724,718 bytes
+source, 527,063 bytes bytecode) and `Example.luau` compile clean. Render
+review confirmed Dashboard, Controls (Webhook URL placeholder now visible),
+Extras, Settings, compact 640×440 rail, and the command palette in the live
+client.
+
 ## Latest live run
 
-- Stage 6 acceptance: `STAGE6 RESULT pass=138 fail=0`
-- Stage 7 visual review + measured-height auto-pack regressions:
-  Stage 5B `83/0`, Stage 5A `55/0`, Stage 4E `40/0`, Stage 4C `79/0`, Stage 4A `75/0`.
+- Stage 8 parity acceptance: `STAGE6 RESULT pass=138 fail=0` (all 11 green, 838/0).
 - Compile gate: `MittensUI.luau` and `Example.luau` compile clean with
   `lune run tools/compile_check.luau`.

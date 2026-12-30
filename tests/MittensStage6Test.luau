@@ -473,28 +473,28 @@ for _, row in ipairs(matrix) do
     task.wait(0.2)
     local size = win:GetSize()
     local pos = win:GetPosition()
-    local wantW = math.min(920, vw - 24)
-    local wantH = math.min(580, vh - 24)
+    local wantW = math.min(780, vw - 24)
+    local wantH = math.min(520, vh - 24)
     local wantX = math.floor((vw - wantW) / 2)
     local wantY = math.floor((vh - wantH) / 2)
     local tag = vw .. "x" .. vh
     check(tag .. " window size fits", size.X == wantW and size.Y == wantH, size.X .. "x" .. size.Y)
     check(tag .. " window centered/clamped", pos.X == wantX and pos.Y == wantY, pos.X .. "," .. pos.Y)
-    check(tag .. " compact sidebar matches width", win._compactSidebar == (wantW < 760), tostring(win._compactSidebar))
+    check(tag .. " compact sidebar matches width", win._compactSidebar == (wantW < 680), tostring(win._compactSidebar))
     check(tag .. " cards use " .. expectCols .. " column(s)", card._layout.colCount == expectCols, card._layout.colCount)
     check(tag .. " search box reachable", win._searchBox.Visible == true)
 end
 
--- Wide viewport promotes to 3 columns; compact width drops to 1.
+-- Oasis two-column pages: wide stays 2, only a page narrower than 300px drops to 1.
 useViewport(1280, 720)
 win._userSized = false
 win:_fitToViewport(true)
 win:SetSize(1100, 620)
 task.wait(0.15)
-check("1100 px window -> 3 columns", card._layout.colCount == 3, card._layout.colCount)
-win:SetSize(540, 500)
+check("1100 px window -> 2 columns", card._layout.colCount == 2, card._layout.colCount)
+win:SetSize(340, 500)
 task.wait(0.15)
-check("540 px window -> 1 column", card._layout.colCount == 1, card._layout.colCount)
+check("340 px window -> 1 column", card._layout.colCount == 1, card._layout.colCount)
 useViewport(1280, 720)
 win._userSized = false
 win:_fitToViewport(true)

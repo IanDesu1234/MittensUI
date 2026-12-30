@@ -1,45 +1,61 @@
+    -- Mini bar mirrors the Oasis window shell: 50px tall, r12, Background @ WindowTransparency.
     local miniBar = win:_new("Frame", {
-        Size = UDim2.fromOffset(250, 44),
+        Size = UDim2.fromOffset(250, 50),
         Position = UDim2.fromOffset(startX, startY),
-        BackgroundColor3 = theme.Surface,
+        BackgroundColor3 = theme.Background,
         BorderSizePixel = 0,
         Visible = false,
         ZIndex = 10,
     }, gui)
-    win:_corner(miniBar, R_PANEL)
+    win:_corner(miniBar, R_WINDOW)
     win:_stroke(miniBar, 1)
-    win:_bind(miniBar, "BackgroundColor3", "Surface")
+    win:_bind(miniBar, "BackgroundColor3", "Background")
+    win:_bind(miniBar, "BackgroundTransparency", "WindowTransparency")
     win._miniBar = miniBar
 
-    local miniIcon, miniIconIsText, miniIconTintKey = createIcon(lib, miniBar, icon, 18, {
-        Position = UDim2.new(0, 20, 0.5, 0),
-        AnchorPoint = Vector2.new(0.5, 0.5),
+    local miniIcon, miniIconIsText, miniIconTintKey = createIcon(lib, miniBar, icon, 22, {
+        Position = UDim2.fromOffset(16, 14),
+        AnchorPoint = Vector2.new(0, 0),
         ZIndex = 11,
     })
-    if miniIconIsText then
-        win:_bind(miniIcon, "TextColor3", "Accent")
-    elseif miniIconTintKey ~= nil then
-        win:_bind(miniIcon, "ImageColor3", "Accent")
+    local miniLogoGradient = win:_new("UIGradient", {
+        Rotation = 45,
+        Color = ColorSequence.new(theme.Accent, theme.AccentAlt),
+    }, miniIcon)
+    local function paintMiniLogo()
+        local current = lib._theme
+        miniLogoGradient.Color = ColorSequence.new(current.Accent, current.AccentAlt)
+        if miniIconIsText then
+            miniIcon.TextColor3 = Color3.new(1, 1, 1)
+        elseif miniIconTintKey ~= nil then
+            miniIcon.ImageColor3 = Color3.new(1, 1, 1)
+        end
     end
+    paintMiniLogo()
+    win:_listen(paintMiniLogo)
+
     local miniName = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(38, 0),
+        Position = UDim2.fromOffset(48, 0),
         Size = UDim2.new(1, -128, 1, 0),
         BackgroundTransparency = 1,
         Text = name,
-        Font = FONT_BOLD,
+        FontFace = FONT_BOLD,
         TextSize = 13,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 11,
     }, miniBar)
     win:_bind(miniName, "TextColor3", "Text")
 
+    -- 28x28 r6 tiles; close sits at right -12, restore at -44 (gap 4).
     local function miniTile(iconKey: string, xOffset: number)
         local btn = win:_new("TextButton", {
-            Position = UDim2.new(1, xOffset, 0, 8),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, xOffset, 0.5, 0),
             Size = UDim2.fromOffset(28, 28),
-            BackgroundColor3 = theme.Interactive,
+            BackgroundColor3 = theme.ElevatedHover,
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Text = "",
@@ -47,40 +63,46 @@
             ZIndex = 12,
         }, miniBar)
         win:_corner(btn, R_CHIP)
-        win:_bind(btn, "BackgroundColor3", "Interactive")
+        win:_bind(btn, "BackgroundColor3", "ElevatedHover")
         local glyph, glyphIsText, glyphTintKey = createIcon(lib, btn, iconKey, 14, {
             Position = UDim2.fromScale(0.5, 0.5),
             AnchorPoint = Vector2.new(0.5, 0.5),
             ZIndex = 13,
         })
         local tintable = glyphIsText or glyphTintKey ~= nil
-        local function paint(color: Color3)
+        local hovered = false
+        local function paint()
+            local current = lib._theme
+            btn.BackgroundColor3 = current.ElevatedHover
+            btn.BackgroundTransparency = hovered and 0.30 or 1
             if not tintable then
                 return
             end
+            local tint = hovered and current.Text or current.TextDim
             if glyphIsText then
-                glyph.TextColor3 = color
+                glyph.TextColor3 = tint
             else
-                glyph.ImageColor3 = color
+                glyph.ImageColor3 = tint
             end
         end
-        paint(themeColor("SubText"))
+        paint()
+        win:_listen(paint)
         winMaid:Add(btn.MouseEnter:Connect(function()
-            btn.BackgroundTransparency = 0
-            paint(themeColor("Text"))
+            hovered = true
+            paint()
         end))
         winMaid:Add(btn.MouseLeave:Connect(function()
-            btn.BackgroundTransparency = 1
-            paint(themeColor("SubText"))
+            hovered = false
+            paint()
         end))
         return btn
     end
 
-    local restoreBtn = miniTile("chevron-up", -72)
+    local restoreBtn = miniTile("chevron-up", -44)
     winMaid:Add(restoreBtn.MouseButton1Click:Connect(function()
         win:Restore()
     end))
-    local miniClose = miniTile("close", -38)
+    local miniClose = miniTile("close", -12)
     winMaid:Add(miniClose.MouseButton1Click:Connect(function()
         win:Hide()
     end))
@@ -234,26 +256,33 @@
     }, panel)
     bindResize(bottomGrip)
 
+    -- Corner grip: 16x16 with six 2px dots in a diagonal triangle (Oasis style).
     local cornerGrip = win:_new("TextButton", {
         Name = "ResizeCorner",
         AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, 0, 1, 0),
-        Size = UDim2.fromOffset(WINDOW_RESIZE_GRIP, WINDOW_RESIZE_GRIP),
+        Position = UDim2.new(1, -3, 1, -3),
+        Size = UDim2.fromOffset(16, 16),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
         ZIndex = 10,
     }, panel)
-    local cornerIcon, cornerIsText, cornerTintKey = createIcon(lib, cornerGrip, "chevron-down", 10, {
-        Position = UDim2.fromScale(0.5, 0.5),
-        Rotation = -45,
-        ZIndex = 11,
-    })
-    if cornerIsText then
-        win:_bind(cornerIcon, "TextColor3", "SubText")
-    elseif cornerTintKey ~= nil then
-        win:_bind(cornerIcon, "ImageColor3", "SubText")
+    local gripDots = {
+        { 10, 2 }, { 10, 6 }, { 10, 10 },
+        { 6, 6 }, { 6, 10 },
+        { 2, 10 },
+    }
+    for _, dot in ipairs(gripDots) do
+        local pip = win:_new("Frame", {
+            Position = UDim2.fromOffset(dot[1], dot[2]),
+            Size = UDim2.fromOffset(2, 2),
+            BackgroundColor3 = theme.TextMuted,
+            BorderSizePixel = 0,
+            ZIndex = 11,
+        }, cornerGrip)
+        win:_corner(pip, 1)
+        win:_bind(pip, "BackgroundColor3", "TextMuted")
     end
     bindResize(cornerGrip)
     win._resizeGrips = { right = rightGrip, bottom = bottomGrip, corner = cornerGrip }
@@ -276,59 +305,12 @@
     if options.SettingsTab ~= false then
         local settingsTab = createTab(win, "Settings", "settings", { UserTab = false, SidebarEntry = true })
         win._settingsTab = settingsTab
-
-        local gear = win:_new("TextButton", {
-            Position = UDim2.new(1, -8, 0, 40),
-            AnchorPoint = Vector2.new(1, 0.5),
-            Size = UDim2.fromOffset(26, 26),
-            BackgroundColor3 = theme.Interactive,
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            Text = "",
-            AutoButtonColor = false,
-            ZIndex = 5,
-        }, footer)
-        win:_corner(gear, R_CHIP)
-        win:_bind(gear, "BackgroundColor3", "Interactive")
-        local gearIcon, gearIsText, gearTintKey = createIcon(lib, gear, "settings", 16, {
-            Position = UDim2.fromScale(0.5, 0.5),
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            ZIndex = 6,
-        })
-        win._settingsGear = {
-            button = gear,
-            icon = gearIcon,
-            isText = gearIsText,
-            tintable = gearIsText or gearTintKey ~= nil,
-            hovered = false,
-        }
-        win._paintSettingsGear = function()
-            local g = win._settingsGear
-            if not g or win.Destroyed then
-                return
-            end
-            local current = lib._theme
-            local active = win.ActiveTab == settingsTab
-            g.button.BackgroundTransparency = (active or g.hovered) and 0 or 1
-            if g.tintable then
-                local tint = active and current.Accent or (g.hovered and current.Text or current.SubText)
-                if g.isText then
-                    g.icon.TextColor3 = tint
-                else
-                    g.icon.ImageColor3 = tint
-                end
-            end
+        -- Oasis pins the Settings entry into SidebarBottom above the user card.
+        local settingsBtn = settingsTab._sidebarButton
+        if settingsBtn and win._sidebarSettingsSlot then
+            settingsBtn.Parent = win._sidebarSettingsSlot
+            settingsBtn.LayoutOrder = 0
+            settingsBtn.Position = UDim2.fromOffset(0, 0)
+            settingsBtn.Size = UDim2.new(1, 0, 0, 30)
         end
-        win:_listen(win._paintSettingsGear)
-        winMaid:Add(gear.MouseEnter:Connect(function()
-            win._settingsGear.hovered = true
-            win:_paintSettingsGear()
-        end))
-        winMaid:Add(gear.MouseLeave:Connect(function()
-            win._settingsGear.hovered = false
-            win:_paintSettingsGear()
-        end))
-        winMaid:Add(gear.MouseButton1Click:Connect(function()
-            win:_selectTab(settingsTab)
-        end))
     end

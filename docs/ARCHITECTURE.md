@@ -55,11 +55,14 @@ State:
   layout so auto packing never overrides a manual or saved arrangement.
 - `_autoPackToken` — cancels a pending auto-pack when the layout is touched.
 
-Geometry (`ColumnLayout:_metrics`):
-- Scroll width minus 36 px of gutters, split into 2 columns; 3 columns when
-  the inner width reaches `COLUMN_3_MIN_WIDTH = 820`.
-- `CARD_GAP = 12`, `CARD_HEADER_HEIGHT = 38`, `CARD_PAD_X = 8`,
-  `CARD_PAD_BOTTOM = 8`, `CARD_PLACEHOLDER_HEIGHT = 44`.
+Geometry (`ColumnLayout:_metrics`, Oasis parity — see `docs/OASIS_PARITY.md`):
+- Two columns always: x = 0 and x = 50% + 5, each width `0.5, -5` with 10 px
+  between. `COLUMN_3_MIN_WIDTH = 1e9` disables the third column and
+  `COLUMN_1_MAX_WIDTH = 0` disables the automatic one-column break; the grid
+  drops to one column only when the page width is under 300 px.
+- `CARD_GAP = 10`, `CARD_HEADER_HEIGHT = 38`, `CARD_PAD_X = 12`,
+  `CARD_PAD_BOTTOM = 12`, `CARD_PLACEHOLDER_HEIGHT = 44`. Column padding is
+  1/6/14/1 (top/right/bottom/left).
 - Untouched layouts place cards greedily by measured height (`_assignColumns`);
   because body heights arrive one frame after `AddCard`, `_scheduleAutoPack`
   re-packs once at 60 ms on the live heights (Settings: Theme Editor 1007 px
@@ -485,8 +488,11 @@ uses Quint/Quart Out between 0.14 s and 0.22 s.
   0.3 s. The strip scrolls horizontally (`ScrollingDirection.X`).
 - **Sidebar filter and sections** (`src/05a_window.luau`, `src/06_api.luau`):
   `TabFilter` TextBox at the top of the sidebar; `_refreshSidebarFilter` shows it
-  when `SidebarFilter = true` or user tabs exceed 6 and shifts `_tabsScroll`
-  between y=34 and y=66. `_applySidebarFilter` hides non-matching tab buttons
+  when `SidebarFilter = true` or user tabs exceed 6. The Oasis layout in `05a`
+  (`_layoutSidebarList`) places the list at y=0 with height `(1,0,1,-94)` for the
+  94 px sidebar bottom block (Settings slot + user card), shifts it to y=40 with
+  height `(1,0,1,-134)` while the filter is visible, and hides the filter in
+  compact mode (list at y=4, height `(1,0,1,-98)`). `_applySidebarFilter` hides non-matching tab buttons
   (case-insensitive, tab + sub-tab names) and section captions, with the
   Settings tab always visible. `Window:CreateTabSection(name)` returns a handle
   with `Show`/`Hide`/`Destroy`; tabs created after it carry `tab._section`.
@@ -568,9 +574,11 @@ uses Quint/Quart Out between 0.14 s and 0.22 s.
   `src/05c_minibar.luau`, `src/03_layout.luau`, `src/06_api.luau`).**
   `win:_viewportSize()`, `win:_applyResponsive()` and `win:_fitToViewport(center?)`
   size the window to the viewport (margins, minimum 320×280), switch the
-  sidebar to a 56 px compact rail below `COMPACT_WIDTH = 760`, collapse the
-  card grid to one column when the inner page width is below
-  `COLUMN_1_MAX_WIDTH = 520`, and bind `workspace.CurrentCamera.ViewportSize`
+  sidebar to a 56 px compact rail below `COMPACT_WIDTH = 680` (rows stay 30 px,
+  labels hide, icons centre at x 10.5; the user card stays visible with the
+  avatar at x 4 and name/handle hidden), keep the Oasis two-column grid
+  (`COLUMN_1_MAX_WIDTH = 0`, `COLUMN_3_MIN_WIDTH = 1e9`; one column only below
+  300 px page width), and bind `workspace.CurrentCamera.ViewportSize`
   plus `CurrentCamera` changes once per window. Resize grips on the right,
   bottom and corner edges drive `Window:Resize` / `SetSize`; `SetPosition`,
   `GetSize` and `GetPosition` complete the window geometry API.
@@ -651,7 +659,7 @@ Stage 4C live harness (`MittensStage4CTest.luau`, 79 pass / 0 fail):
 |---|---|
 | Sub-tab pills | icon present when supplied, omitted otherwise, label text, horizontal layout, AutoSize X; strip visible for multiple subs, hidden for one, X scrolling |
 | Active pill | first sub painted accent/OnAccent, switching subs tweens active/inactive fills and label colours, theme change repaints pills |
-| Sidebar filter | filter auto-shows past 6 user tabs and shifts the list to y=66; narrows by tab and sub-tab name; clearing restores; `SidebarFilter = true` forces it on a small window |
+| Sidebar filter | filter auto-shows past 6 user tabs and shifts the list to y=40 (height `(1,0,1,-134)`); narrows by tab and sub-tab name; clearing restores y=0 / `(1,0,1,-94)`; `SidebarFilter = true` forces it on a small window |
 | Tab sections | caption uppercased, following tabs tagged, LayoutOrder precedes tab rows, `Hide`/`Show`, captions hidden while filtering |
 | Search index | invalidation on `SetDescription`, one entry per card, corpus includes title/description/tab/sub/control text, cached after first search |
 | Search results | matches element description, card description, cross-tab control, sub-tab name; empty state; source captions `Tab › SubTab`; collapsed hit expanded then restored; highlight cleared on exit |
@@ -686,13 +694,13 @@ Stage 4E live harness (`MittensStage4ETest.luau`, 40 pass / 0 fail):
 | Destroy cleanup | `Library:Destroy` sets both Destroyed flags and leaves no stale GUI |
 
 Stage 5 live harnesses: `MittensStage5ATest.luau` 55 pass / 0 fail,
-`MittensStage5BTest.luau` 83 pass / 0 fail, `MittensStage5CTest.luau`
+`MittensStage5BTest.luau` 84 pass / 0 fail, `MittensStage5CTest.luau`
 89 pass / 0 fail.
 
 | Area (Stage 5) | Result |
 |---|---|
 | Shared pointer / scroll lock (5A) | one controller per window; drag start locks the nearest ScrollingFrame on touch, ref-counted; drag end releases it; direct drags register and unregister cleanly |
-| Responsive chrome (5B) | 1280×720 keeps 920×580 centered; viewport matrix clamps to fit with margins; compact sidebar below 760 wide switches rows to 40 px icons; one-column below 520 inner width, 2 columns at 700 px wide, 3 above 820 |
+| Responsive chrome (5B) | 1280×720 keeps 780×520 centered; viewport matrix clamps to fit with margins; compact sidebar below 680 wide switches to a 56 px rail with 30 px rows, hidden labels and centred icons; two columns always under Oasis parity (one column only below 300 px page width; no third column) |
 | Resize API (5B) | `Window:Resize/SetSize/GetPosition/SetPosition/GetSize` clamp to 320×280 minimum and viewport bounds; resize grips present |
 | Window flag scoping (5C) | two windows with the same flag keep independent values and elements; secondary writes never touch `Library.Flags` or the primary window; `GetFlag/SetFlag/GetFlags` read own state |
 | Re-primary (5C) | destroying the first window promotes the second; `Library.Flags` and `_elementsByFlag` mirror the new primary; old flags gone |
@@ -700,7 +708,7 @@ Stage 5 live harnesses: `MittensStage5ATest.luau` 55 pass / 0 fail,
 | Config sanitization (5C) | malformed/non-object/unrelated/empty/blank imports rejected; unknown keys dropped; theme colors clamped 0..1, radius clamped 18, transparency clamped 0; layout capped/compacted; floating X clamped 20000 and W clamped 560; favorites/subtabs/keybind filtered; store load drops junk profiles and sanitizes presets |
 | Tween manager (5C) | `_tween(target, channel, …)` replaces and cancels the prior channel tween, separate channels coexist, `_cancelTween` clears one or all, `_sweepTweens(root)` cancels window tweens, destroyed target returns nil; 25 rapid checkbox/segmented/range updates add no window maid entries and settle to final values |
 | Panel clamp on fit (5C) | `_fitToViewport` re-clamps an open floating panel back inside the live viewport |
-| Live regressions | Stage 5B 83/0, Stage 5A 55/0, Stage 4E 40/0 after Stage 5C edits |
+| Live regressions | Stage 5B 84/0, Stage 5A 55/0, Stage 4E 40/0 after Stage 5C edits |
 
 Not yet re-verified after the final rebuild: full drag gesture with real mouse
 input (drop target geometry and move path are verified programmatically); the

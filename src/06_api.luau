@@ -1355,7 +1355,7 @@ function Window:CreateTabSection(name: string): any
         Size = UDim2.new(1, 0, 0, 22),
         BackgroundTransparency = 1,
         Text = tostring(name or "Section"):upper(),
-        Font = FONT_BOLD,
+        FontFace = FONT_BOLD,
         TextSize = 10,
         TextColor3 = Library._theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Left,

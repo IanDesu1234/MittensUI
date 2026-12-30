@@ -40,34 +40,30 @@ local function tintCard(card: Instance, plate: Instance?, key: string)
     end
 end
 
--- Flat Oasis-style control card: sits one step above the module card fill so
--- nested controls read as tiles, not cutouts. Returns (card, nil).
+-- Oasis-style element row shell: transparent frame (no fill, no stroke). The
+-- title sits left and the control right; fixed height keeps the module card's
+-- auto-Y body sizing unchanged.
 local function makeCard(win: any, tab: any, height: number, parentOverride: Instance?)
-    local theme = Library._theme
     local parent = parentOverride or tab._page
     local card = win:_new("Frame", {
         Size = UDim2.new(1, 0, 0, height),
-        BackgroundColor3 = theme.Elevated,
-        BackgroundTransparency = 0,
+        BackgroundTransparency = 1,
         BorderSizePixel = 0,
         LayoutOrder = win:_order(tab._page),
         ClipsDescendants = false,
         ZIndex = 6,
     }, parent)
-    win:_corner(card, R_CARD)
-    win:_stroke(card, 1)
-    win:_bind(card, "BackgroundColor3", "Elevated")
     return card, nil
 end
 
 local function makeNameLabel(win: any, card: Instance, text: string, widthOffset: number?, headerHeight: number?)
     local label = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(SPACE_3, 0),
-        Size = headerHeight and UDim2.new(1, -(widthOffset or 24), 0, headerHeight) or UDim2.new(1, -(widthOffset or 24), 1, 0),
+        Position = UDim2.fromOffset(0, 0),
+        Size = headerHeight and UDim2.new(1, -(widthOffset or 0), 0, headerHeight) or UDim2.new(1, -(widthOffset or 0), 1, 0),
         BackgroundTransparency = 1,
         Text = text,
-        Font = FONT_MED,
-        TextSize = TEXT_SIZE.Control,
+        FontFace = FONT_MED,
+        TextSize = 12,
         TextColor3 = themeColor("Text"),
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
@@ -136,7 +132,7 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
             Active = true,
             ZIndex = 40,
         }, container)
-        win:_corner(veil, R_CARD)
+        win:_corner(veil, R_CHIP)
         win:_bind(veil, "BackgroundColor3", "Surface")
         el._veil = veil
     end
@@ -144,20 +140,20 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
     if container and el._descriptionEnabled ~= false then
         local descLabel = win:_new("TextLabel", {
             Name = "Description",
-            Position = UDim2.new(0, 12, 0, math.max(0, baseHeight - 4)),
-            Size = UDim2.new(1, -24, 0, 16),
+            Position = UDim2.new(0, 0, 0, math.max(0, baseHeight - 4)),
+            Size = UDim2.new(1, 0, 0, 16),
             BackgroundTransparency = 1,
             Text = "",
-            Font = FONT,
+            FontFace = FONT,
             TextSize = 11,
-            TextColor3 = themeColor("SubText"),
+            TextColor3 = themeColor("TextMuted"),
             TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Center,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Visible = false,
             ZIndex = 9,
         }, container)
-        win:_bind(descLabel, "TextColor3", "SubText")
+        win:_bind(descLabel, "TextColor3", "TextMuted")
         el._descLabel = descLabel
         if el._titleLabel then
             el._titleSize = el._titleLabel.Size
@@ -173,7 +169,7 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         container.Size = UDim2.new(size.X.Scale, size.X.Offset, 0, baseHeight + extra)
         el._descLabel.Text = hasDesc and el.Description or ""
         el._descLabel.Visible = hasDesc
-        el._descLabel.Position = UDim2.new(0, 12, 0, math.max(0, baseHeight - 4))
+        el._descLabel.Position = UDim2.new(0, 0, 0, math.max(0, baseHeight - 4))
         if el._titleLabel and el._titleSize then
             if hasDesc then
                 el._titleLabel.Size = UDim2.new(el._titleSize.X.Scale, el._titleSize.X.Offset, 0, baseHeight)
@@ -316,61 +312,50 @@ end
 --==================================================================================
 
 function Elements.Section(win, tab, name: string)
-    local theme = Library._theme
     local holder = win:_new("Frame", {
-        Size = UDim2.new(1, 0, 0, 26),
+        Size = UDim2.new(1, 0, 0, 24),
         BackgroundTransparency = 1,
         LayoutOrder = win:_order(tab._page),
         ZIndex = 6,
     }, tab._page)
-    local accent = win:_new("Frame", {
-        Position = UDim2.new(0, 2, 0.5, 0),
-        AnchorPoint = Vector2.new(0, 0.5),
-        Size = UDim2.fromOffset(5, 5),
-        BackgroundColor3 = theme.Accent,
-        BorderSizePixel = 0,
-        ZIndex = 7,
-    }, holder)
-    win:_corner(accent, 2)
-    win:_bind(accent, "BackgroundColor3", "Accent")
     local label = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(15, 0),
-        Size = UDim2.new(1, -18, 1, 0),
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, -2, 1, 0),
         BackgroundTransparency = 1,
         Text = string.upper(tostring(name or "Section")),
-        Font = FONT_BOLD,
-        TextSize = TEXT_SIZE.Section - 1,
-        TextColor3 = theme.SubText,
+        FontFace = FONT_BOLD,
+        TextSize = TEXT_SIZE.Footer,
+        TextColor3 = themeColor("TextMuted"),
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 7,
     }, holder)
-    win:_bind(label, "TextColor3", "SubText")
+    win:_bind(label, "TextColor3", "TextMuted")
 
     -- Fading hairline trailing the label: measures the text so the rule starts
-    -- a fixed 12 px after the last glyph, never runs under it.
+    -- a fixed 10 px after the last glyph, never runs under it.
     local rule = win:_new("Frame", {
         Position = UDim2.new(0, 60, 0.5, 0),
         AnchorPoint = Vector2.new(0, 0.5),
         Size = UDim2.new(0, 0, 0, 1),
-        BackgroundColor3 = theme.Stroke,
-        BackgroundTransparency = theme.StrokeTransparency + 0.1,
+        BackgroundColor3 = themeColor("Divider"),
         BorderSizePixel = 0,
         ZIndex = 6,
     }, holder)
-    win:_bind(rule, "BackgroundColor3", "Stroke")
+    win:_bind(rule, "BackgroundColor3", "Divider")
     win:_new("UIGradient", {
         Transparency = NumberSequence.new({
             NumberSequenceKeypoint.new(0, 0),
             NumberSequenceKeypoint.new(1, 1),
         }),
     }, rule)
-    local RULE_FALLBACK = WINDOW_WIDTH - SIDEBAR_WIDTH - 20 - 16 - 14
+    -- Oasis default card content width: (590 - 10) / 2 - 7 - 2*12 = 259.
+    local RULE_FALLBACK = (WINDOW_WIDTH - SIDEBAR_WIDTH - 26 - CARD_GAP) / 2 - 7 - 2 * CARD_PAD_X
     local function layoutRule(text: string)
         local width = 56
         local ok, bounds = pcall(function()
-            return TextService:GetTextSize(text, TEXT_SIZE.Section - 1, FONT_BOLD, Vector2.new(10000, 100))
+            return TextService:GetTextSize(text, TEXT_SIZE.Footer, FONT_ENUM.FONT_BOLD, Vector2.new(10000, 100))
         end)
         if ok and bounds and typeof(bounds) == "Vector2" then
             width = bounds.X
@@ -378,8 +363,8 @@ function Elements.Section(win, tab, name: string)
         -- The rule tracks the live holder width so it fits a two-column module
         -- card as cleanly as the old full-width page.
         local holderW = holder.AbsoluteSize.X
-        local maxW = holderW > 32 and (holderW - 20) or RULE_FALLBACK
-        local x = 15 + width + 12
+        local maxW = holderW > 32 and holderW or RULE_FALLBACK
+        local x = width + 10
         local remaining = maxW - x
         if remaining < 16 then
             rule.Visible = false
@@ -414,24 +399,93 @@ function Elements.Section(win, tab, name: string)
     return initElement(el, win, tab, true)
 end
 
-function Elements.Divider(win, tab)
-    local theme = Library._theme
+function Elements.Divider(win, tab, opts: any?)
+    local caption = ""
+    if type(opts) == "string" then
+        caption = opts
+    elseif type(opts) == "table" then
+        caption = tostring(opts.Caption or opts.Text or opts.Title or opts.Name or "")
+    end
+    local hasCaption = caption ~= ""
     local holder = win:_new("Frame", {
-        Size = UDim2.new(1, 0, 0, 9),
+        Size = UDim2.new(1, 0, 0, hasCaption and 16 or 7),
         BackgroundTransparency = 1,
         LayoutOrder = win:_order(tab._page),
         ZIndex = 6,
     }, tab._page)
-    local line = win:_new("Frame", {
-        Position = UDim2.new(0, 4, 0.5, 0),
-        AnchorPoint = Vector2.new(0, 0.5),
-        Size = UDim2.new(1, -8, 0, 1),
-        BackgroundColor3 = theme.Stroke,
-        BackgroundTransparency = theme.StrokeTransparency + 0.03,
-        BorderSizePixel = 0,
-        ZIndex = 7,
-    }, holder)
-    win:_bind(line, "BackgroundColor3", "Stroke")
+
+    local function makeLine(flip: boolean)
+        local line = win:_new("Frame", {
+            Position = UDim2.new(0, 0, 0.5, 0),
+            AnchorPoint = Vector2.new(0, 0.5),
+            Size = UDim2.new(1, 0, 0, 1),
+            BackgroundColor3 = themeColor("Divider"),
+            BorderSizePixel = 0,
+            ZIndex = 7,
+        }, holder)
+        win:_bind(line, "BackgroundColor3", "Divider")
+        win:_new("UIGradient", {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, flip and 0 or 1),
+                NumberSequenceKeypoint.new(1, flip and 1 or 0),
+            }),
+        }, line)
+        return line
+    end
+
+    if not hasCaption then
+        local single = makeLine(false)
+        local grad = single:FindFirstChildOfClass("UIGradient")
+        if grad then
+            grad.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.5, 0),
+                NumberSequenceKeypoint.new(1, 1),
+            })
+        end
+    else
+        local left = makeLine(false)
+        local right = makeLine(true)
+        local capLabel = win:_new("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0, 0, 1, 0),
+            AutomaticSize = Enum.AutomaticSize.X,
+            BackgroundTransparency = 1,
+            Text = caption,
+            FontFace = FONT_BOLD,
+            TextSize = TEXT_SIZE.Footer,
+            TextColor3 = themeColor("TextMuted"),
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            ZIndex = 8,
+        }, holder)
+        win:_bind(capLabel, "TextColor3", "TextMuted")
+        local function layout()
+            local capW = 40
+            local ok, bounds = pcall(function()
+                return TextService:GetTextSize(caption, TEXT_SIZE.Footer, FONT_ENUM.FONT_BOLD, Vector2.new(10000, 100))
+            end)
+            if ok and bounds and typeof(bounds) == "Vector2" then
+                capW = bounds.X
+            end
+            local holderW = holder.AbsoluteSize.X
+            local w = holderW > 0 and holderW or 280
+            local gap = 8
+            local half = math.floor(w * 0.5)
+            local capHalf = math.ceil(capW * 0.5) + gap
+            left.Position = UDim2.new(0, 0, 0.5, 0)
+            left.Size = UDim2.new(0, math.max(0, half - capHalf), 0, 1)
+            right.Position = UDim2.new(0, half + capHalf, 0.5, 0)
+            right.Size = UDim2.new(0, math.max(0, w - (half + capHalf)), 0, 1)
+        end
+        layout()
+        win._maid:Add(holder:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if holder.Parent then
+                layout()
+            end
+        end))
+    end
     table.insert(tab._decor, holder)
     local el: any = {
         Container = holder,
@@ -443,51 +497,136 @@ end
 
 function Elements.Label(win, tab, text: string, icon: any?)
     local theme = Library._theme
+    -- The 4th arg is the legacy icon; a table carries Oasis Label options.
+    local opts = type(icon) == "table" and icon or nil
+    if opts then
+        icon = opts.Icon
+    end
+    local textSize = opts and tonumber(opts.Size) or 12
+    local rich = not (opts and opts.RichText == false)
+    local titleColor = theme.TextDim or theme.SubText
+    local valueColor = theme.Text
+    if opts then
+        if typeof(opts.Color) == "Color3" then
+            titleColor = opts.Color
+        elseif type(opts.Color) == "string" and typeof(theme[opts.Color]) == "Color3" then
+            titleColor = theme[opts.Color]
+        end
+        if typeof(opts.ValueColor) == "Color3" then
+            valueColor = opts.ValueColor
+        elseif type(opts.ValueColor) == "string" and typeof(theme[opts.ValueColor]) == "Color3" then
+            valueColor = theme[opts.ValueColor]
+        end
+    end
+
     local holder = win:_new("Frame", {
-        Size = UDim2.new(1, 0, 0, 26),
+        Size = UDim2.new(1, 0, 0, 20),
         BackgroundTransparency = 1,
         LayoutOrder = win:_order(tab._page),
         ZIndex = 6,
     }, tab._page)
 
-    local textX = 2
+    local textX = 0
     if icon ~= nil then
-        local iconObj, isText, tintKey = createIcon(Library, holder, icon, 16, {
-            Position = UDim2.new(0, 10, 0.5, 0),
+        local iconObj, isText, tintKey = createIcon(Library, holder, icon, 14, {
+            Position = UDim2.new(0, 7, 0, 9),
             AnchorPoint = Vector2.new(0.5, 0.5),
             ZIndex = 7,
         })
         if isText then
-            win:_bind(iconObj, "TextColor3", "SubText")
+            win:_bind(iconObj, "TextColor3", "TextMuted")
         elseif tintKey then
             win:_bind(iconObj, "ImageColor3", tintKey)
         end
-        textX = 24
+        textX = 18
     end
 
     local label = win:_new("TextLabel", {
         Position = UDim2.fromOffset(textX, 0),
-        Size = UDim2.new(1, -(textX + 2), 1, 0),
+        Size = UDim2.new(1, -textX, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
         Text = tostring(text or ""),
-        Font = FONT,
-        TextSize = TEXT_SIZE.Body,
-        TextColor3 = theme.Text,
+        FontFace = FONT,
+        TextSize = textSize,
+        TextColor3 = titleColor,
+        RichText = rich,
+        TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
-        TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 7,
     }, holder)
-    win:_bind(label, "TextColor3", "Text")
+
+    local valueText: string? = opts and opts.Value ~= nil and tostring(opts.Value) or nil
+    local valueLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.new(0, 0, 0, 16),
+        BackgroundTransparency = 1,
+        Text = valueText or "",
+        FontFace = FONT_BOLD,
+        TextSize = textSize,
+        TextColor3 = valueColor,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Visible = valueText ~= nil,
+        ZIndex = 7,
+    }, holder)
 
     local current = tostring(text or "")
-    local el: any = {
+    local el: any
+
+    local function layout()
+        if el and el._destroyed then
+            return
+        end
+        local w = holder.AbsoluteSize.X
+        if w <= 0 then
+            w = 300
+        end
+        local reserve = 0
+        if valueText and valueText ~= "" then
+            local vw = 40
+            local ok, bounds = pcall(function()
+                return TextService:GetTextSize(valueText, textSize, FONT_ENUM.FONT_BOLD, Vector2.new(10000, 100))
+            end)
+            if ok and bounds and typeof(bounds) == "Vector2" then
+                vw = math.ceil(bounds.X)
+            end
+            vw = math.min(vw, math.floor(w * 0.6))
+            valueLabel.Size = UDim2.new(0, vw, 0, 16)
+            valueLabel.Visible = true
+            reserve = vw + 8
+        else
+            valueLabel.Visible = false
+        end
+        label.Size = UDim2.new(1, -(textX + reserve), 0, 0)
+    end
+
+    local function syncHeight()
+        if el and el._destroyed then
+            return
+        end
+        local th = math.max(20, math.ceil(label.AbsoluteSize.Y))
+        if math.abs(holder.Size.Y.Offset - th) > 0.5 then
+            holder.Size = UDim2.new(1, 0, 0, th)
+        end
+    end
+
+    el = {
         Container = holder,
         Name = tostring(text or "Label"),
         _titleLabel = label,
-        Set = function(self, value: string)
+        Set = function(self, value: any)
             if self._destroyed then
                 return
+            end
+            if type(value) == "table" then
+                if value.Title ~= nil then
+                    value = value.Title
+                elseif value.Text ~= nil then
+                    value = value.Text
+                end
             end
             local nextText = tostring(value or "")
             local changed = nextText ~= current
@@ -495,26 +634,50 @@ function Elements.Label(win, tab, text: string, icon: any?)
             label.Text = current
             self.Name = current
             if changed then
-                fireChange(self, nil, current)
+                fireChange(self, opts, current)
             end
         end,
         Get = function()
             return current
         end,
     }
-    return initElement(el, win, tab, true)
+    layout()
+    win._maid:Add(holder:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
+    win._maid:Add(label:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncHeight))
+    local result = initElement(el, win, tab, true)
+    result.SetValue = function(self, value: any)
+        if self._destroyed then
+            return self
+        end
+        valueText = value == nil and "" or tostring(value)
+        valueLabel.Text = valueText
+        layout()
+        return self
+    end
+    result.SetValueColor = function(self, color: any)
+        if self._destroyed then
+            return self
+        end
+        if typeof(color) == "Color3" then
+            valueLabel.TextColor3 = color
+        elseif type(color) == "string" and typeof(Library._theme[color]) == "Color3" then
+            valueLabel.TextColor3 = Library._theme[color]
+        end
+        return self
+    end
+    return result
 end
 
--- Card width (page 612 minus page padding 36) minus the card's own 24px inset.
--- Must match the live label width or wrapped paragraphs mis-size their cards.
-local PARAGRAPH_TEXT_WIDTH = WINDOW_WIDTH - SIDEBAR_WIDTH - 20 - 16 - 24
+-- Oasis paragraph box: padding top 9 / right 10 / bottom 10, left 32 with icon else 10.
+-- Oasis paragraph text width: card content 259 minus the box's 10px side pads = 239.
+local PARAGRAPH_TEXT_WIDTH = (WINDOW_WIDTH - SIDEBAR_WIDTH - 26 - CARD_GAP) / 2 - 7 - 2 * CARD_PAD_X - 20
 
 local function measureWrapped(text: string, size: number, width: number): number
     if text == "" then
         return 0
     end
     local ok, bounds = pcall(function()
-        return TextService:GetTextSize(text, size, FONT, Vector2.new(width, 10000))
+        return TextService:GetTextSize(text, size, FONT_ENUM.FONT, Vector2.new(width, 10000))
     end)
     if ok and bounds and typeof(bounds) == "Vector2" then
         return math.max(16, math.ceil(bounds.Y))
@@ -525,29 +688,49 @@ end
 function Elements.Paragraph(win, tab, opts: any)
     local theme = Library._theme
     opts = opts or {}
-    local title = tostring(opts.Title or "")
+    local title = tostring(opts.Title or opts.Name or "")
     local content = tostring(opts.Content or "")
-    local titleH = title ~= "" and 18 or 0
+    local hasIcon = opts.Icon ~= nil
+    local padTop, padRight, padBottom = 9, 10, 10
+    local padLeft = hasIcon and 32 or 10
+    local gap = 3
+    local titleH = title ~= "" and 17 or 0
 
-    local card = makeCard(win, tab, 14 + titleH + 18 + 14)
+    local card = makeCard(win, tab, padTop + titleH + 18 + padBottom)
+    card.BackgroundColor3 = theme.Elevated
+    card.BackgroundTransparency = 0.35
+    win:_corner(card, R_CHIP)
+    win:_bind(card, "BackgroundColor3", "Elevated")
+    if hasIcon then
+        local iconObj, isText, tintKey = createIcon(Library, card, opts.Icon, 14, {
+            Position = UDim2.fromOffset(11 + 7, 10 + 7),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 7,
+        })
+        if isText then
+            win:_bind(iconObj, "TextColor3", "Accent")
+        elseif tintKey then
+            win:_bind(iconObj, "ImageColor3", tintKey)
+        end
+    end
     local function liveContentWidth(): number
         local w = card.AbsoluteSize.X
-        if w > 24 then
-            return w - 24
+        if w > (padLeft + padRight) then
+            return w - padLeft - padRight
         end
         return PARAGRAPH_TEXT_WIDTH
     end
-    local contentH = measureWrapped(content, 12, liveContentWidth())
-    local y = 12
+    local contentH = measureWrapped(content, 11, liveContentWidth())
+    local y = padTop
     local titleLabel = nil
     if title ~= "" then
         titleLabel = win:_new("TextLabel", {
-            Position = UDim2.fromOffset(12, y),
-            Size = UDim2.new(1, -24, 0, titleH),
+            Position = UDim2.fromOffset(padLeft, y),
+            Size = UDim2.new(1, -(padLeft + padRight), 0, titleH),
             BackgroundTransparency = 1,
             Text = title,
-            Font = FONT_BOLD,
-            TextSize = 13,
+            FontFace = FONT_BOLD,
+            TextSize = 12,
             TextColor3 = theme.Text,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Center,
@@ -555,51 +738,52 @@ function Elements.Paragraph(win, tab, opts: any)
             ZIndex = 7,
         }, card)
         win:_bind(titleLabel, "TextColor3", "Text")
-        y += titleH + 4
+        y += titleH + gap
     end
     local contentLabel = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(12, y),
-        Size = UDim2.new(1, -24, 0, contentH),
+        Position = UDim2.fromOffset(padLeft, y),
+        Size = UDim2.new(1, -(padLeft + padRight), 0, contentH),
         BackgroundTransparency = 1,
         Text = content,
-        Font = FONT,
-        TextSize = 12,
-        TextColor3 = theme.SubText,
+        FontFace = FONT,
+        TextSize = 11,
+        TextColor3 = themeColor("TextDim"),
+        RichText = true,
         TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Top,
         ZIndex = 7,
     }, card)
-    win:_bind(contentLabel, "TextColor3", "SubText")
+    win:_bind(contentLabel, "TextColor3", "TextDim")
 
     local descriptionText = ""
     local descLabel = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(12, 0),
-        Size = UDim2.new(1, -24, 0, 16),
+        Position = UDim2.fromOffset(padLeft, 0),
+        Size = UDim2.new(1, -(padLeft + padRight), 0, 16),
         BackgroundTransparency = 1,
         Text = "",
-        Font = FONT,
+        FontFace = FONT,
         TextSize = 11,
-        TextColor3 = theme.SubText,
+        TextColor3 = themeColor("TextMuted"),
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Visible = false,
         ZIndex = 7,
     }, card)
-    win:_bind(descLabel, "TextColor3", "SubText")
+    win:_bind(descLabel, "TextColor3", "TextMuted")
 
     local el: any
     local function layoutParagraph()
         local hasDesc = descriptionText ~= ""
-        local bodyH = 14 + titleH + ((titleH > 0 and contentH > 0) and 4 or 0) + contentH
-        contentLabel.Size = UDim2.new(1, -24, 0, contentH)
+        local bodyH = padTop + titleH + ((titleH > 0 and contentH > 0) and gap or 0) + contentH + padBottom
+        contentLabel.Size = UDim2.new(1, -(padLeft + padRight), 0, contentH)
         descLabel.Visible = hasDesc
         if hasDesc then
             descLabel.Text = descriptionText
-            descLabel.Position = UDim2.fromOffset(12, bodyH + 2)
+            descLabel.Position = UDim2.fromOffset(padLeft, bodyH + 2)
         end
-        card.Size = UDim2.new(1, 0, 0, bodyH + 14 + (hasDesc and DESCRIPTION_EXTRA or 0))
+        card.Size = UDim2.new(1, 0, 0, bodyH + (hasDesc and DESCRIPTION_EXTRA or 0))
     end
     layoutParagraph()
 
@@ -621,7 +805,7 @@ function Elements.Paragraph(win, tab, opts: any)
             if title == "" then
                 self.Name = content ~= "" and content:sub(1, 24) or "Paragraph"
             end
-            contentH = measureWrapped(content, 12, liveContentWidth())
+            contentH = measureWrapped(content, 11, liveContentWidth())
             contentLabel.Text = content
             layoutParagraph()
             if changed then
@@ -632,11 +816,14 @@ function Elements.Paragraph(win, tab, opts: any)
             return content
         end,
     }
+    el.SetContent = function(self, text: any)
+        return self:Set(text)
+    end
     win._maid:Add(card:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
         if el._destroyed or not card.Parent then
             return
         end
-        local h = measureWrapped(content, 12, liveContentWidth())
+        local h = measureWrapped(content, 11, liveContentWidth())
         if h ~= contentH then
             contentH = h
             layoutParagraph()
@@ -659,11 +846,11 @@ function Elements.Stat(win, tab, opts: any)
     local trendText = opts.Trend and tostring(opts.Trend) or ""
     local trendLabel = win:_new("TextLabel", {
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -12, 0.5, 0),
+        Position = UDim2.new(1, 0, 0.5, 0),
         Size = UDim2.fromOffset(90, 16),
         BackgroundTransparency = 1,
         Text = trendText,
-        Font = FONT_CODE,
+        FontFace = FONT_CODE,
         TextSize = 11,
         TextColor3 = theme.Accent,
         TextXAlignment = Enum.TextXAlignment.Right,
@@ -673,18 +860,18 @@ function Elements.Stat(win, tab, opts: any)
 
     local valueLabel = win:_new("TextLabel", {
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -12, 0.5, 0),
+        Position = UDim2.new(1, 0, 0.5, 0),
         Size = UDim2.fromOffset(130, 18),
         BackgroundTransparency = 1,
         Text = tostring(opts.Value or ""),
-        Font = FONT_CODE,
-        TextSize = 13,
-        TextColor3 = theme.Text,
+        FontFace = FONT_CODE,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Right,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 7,
     }, card)
-    win:_bind(valueLabel, "TextColor3", "Text")
+    win:_bind(valueLabel, "TextColor3", "TextDim")
 
     -- Value then delta, flush right: measure both strings so the pair reads as
     -- one figure with a delta and never overlaps when the value grows.
@@ -693,7 +880,7 @@ function Elements.Stat(win, tab, opts: any)
             return 0
         end
         local ok, bounds = pcall(function()
-            return TextService:GetTextSize(text, size, FONT_CODE, Vector2.new(10000, 100))
+            return TextService:GetTextSize(text, size, FONT_ENUM.FONT_CODE, Vector2.new(10000, 100))
         end)
         if ok and bounds and typeof(bounds) == "Vector2" then
             return bounds.X
@@ -702,7 +889,7 @@ function Elements.Stat(win, tab, opts: any)
     end
     local rowCompact = false
     local function layoutTrend()
-        local valueW = measureStatText(valueLabel.Text, 13)
+        local valueW = measureStatText(valueLabel.Text, 12)
         local trendW = measureStatText(trendLabel.Text, 11)
         local trendBox = trendW > 0 and math.ceil(trendW) or 0
         local gap = trendBox > 0 and 8 or 0
@@ -710,8 +897,8 @@ function Elements.Stat(win, tab, opts: any)
         trendLabel.Size = UDim2.fromOffset(math.max(1, trendBox), 16)
         local yScale = rowCompact and 0 or 0.5
         local yOffset = rowCompact and 22 or 0
-        trendLabel.Position = UDim2.new(1, -12, yScale, yOffset)
-        valueLabel.Position = UDim2.new(1, -(12 + trendBox + gap), yScale, yOffset)
+        trendLabel.Position = UDim2.new(1, 0, yScale, yOffset)
+        valueLabel.Position = UDim2.new(1, -(trendBox + gap), yScale, yOffset)
         valueLabel.Size = UDim2.fromOffset(math.max(130, math.ceil(valueW) + 8), 18)
     end
     layoutTrend()
@@ -778,42 +965,47 @@ function Elements.ProgressBar(win, tab, opts: any)
     local flag = opts.Flag
     local percent = math.clamp(current / maxValue, 0, 1)
 
-    local card = makeCard(win, tab, 56)
-    local nameLabel = makeNameLabel(win, card, title, 148)
+    local card = makeCard(win, tab, 50)
+    local nameLabel = makeNameLabel(win, card, title, 140, 20)
 
     local valueLabel = win:_new("TextLabel", {
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -12, 0, 9),
-        Size = UDim2.fromOffset(130, 18),
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.fromOffset(130, 20),
         BackgroundTransparency = 1,
         Text = "",
-        Font = FONT_CODE,
+        FontFace = FONT_BOLD,
         TextSize = 11,
         TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Right,
+        TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 7,
     }, card)
-    win:_bind(valueLabel, "TextColor3", "SubText")
+    win:_bind(valueLabel, "TextColor3", "TextDim")
 
     local track = win:_new("Frame", {
-        Position = UDim2.fromOffset(12, 37),
-        Size = UDim2.new(1, -24, 0, 6),
-        BackgroundColor3 = theme.Interactive,
+        Position = UDim2.fromOffset(0, 28),
+        Size = UDim2.new(1, 0, 0, 6),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0,
         BorderSizePixel = 0,
         ZIndex = 7,
     }, card)
-    win:_corner(track, 3)
-    win:_bind(track, "BackgroundColor3", "Interactive")
+    win:_corner(track, 99)
+    win:_bind(track, "BackgroundColor3", "Elevated")
 
+    local customFill = typeof(opts.Color) == "Color3" and opts.Color or nil
     local fill = win:_new("Frame", {
         Size = UDim2.new(percent, 0, 1, 0),
-        BackgroundColor3 = theme.Accent,
+        BackgroundColor3 = customFill or theme.Accent,
         BorderSizePixel = 0,
         ZIndex = 8,
     }, track)
-    win:_corner(fill, 3)
-    win:_bind(fill, "BackgroundColor3", "Accent")
+    win:_corner(fill, 99)
+    if not customFill then
+        win:_bind(fill, "BackgroundColor3", "Accent")
+    end
 
     local function paintLabel()
         valueLabel.Text = (`{formatNumber(current)} / {formatNumber(maxValue)}{suffix}`)
@@ -835,7 +1027,7 @@ function Elements.ProgressBar(win, tab, opts: any)
             Library:_cancelTween(fill, "size")
             fill.Size = targetSize
         else
-            Library:_tween(fill, "size", TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = targetSize })
+            Library:_tween(fill, "size", TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = targetSize })
         end
         paintLabel()
         if flag then
@@ -883,16 +1075,17 @@ function Elements.Console(win, tab, opts: any)
     local maxLines = math.max(1, math.floor(tonumber(opts.MaxLines) or 100))
 
     local card = makeCard(win, tab, 178)
-    local nameLabel = makeNameLabel(win, card, title, 80, 38)
+    local nameLabel = makeNameLabel(win, card, title, 56, 24)
 
     local clearBtn = win:_new("TextButton", {
-        Position = UDim2.new(1, -58, 0, 10),
-        Size = UDim2.fromOffset(46, 24),
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 1),
+        Size = UDim2.fromOffset(46, 22),
         BackgroundColor3 = theme.Elevated,
-        BackgroundTransparency = 0,
+        BackgroundTransparency = 0.15,
         BorderSizePixel = 0,
         Text = "",
-        Font = FONT_MED,
+        FontFace = FONT_MED,
         TextSize = TEXT_SIZE.Caption,
         TextColor3 = theme.Text,
         AutoButtonColor = false,
@@ -908,8 +1101,8 @@ function Elements.Console(win, tab, opts: any)
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         Text = "Clear",
-        Font = FONT_MED,
-        TextSize = TEXT_SIZE.Caption,
+        FontFace = FONT_MED,
+        TextSize = 11,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Center,
@@ -921,7 +1114,7 @@ function Elements.Console(win, tab, opts: any)
             return
         end
         local t = Library._theme
-        local fill = clearPressed and t.Interactive:Lerp(t.Shadow, 0.12) or (clearHovered and t.Interactive or t.Elevated)
+        local fill = clearPressed and t.Elevated:Lerp(t.Shadow, 0.12) or (clearHovered and t.ElevatedHover or t.Elevated)
         clearBtn.BackgroundColor3 = fill
         clearBtn.TextColor3 = t.Text
         clearLabel.TextColor3 = t.Text
@@ -947,21 +1140,23 @@ function Elements.Console(win, tab, opts: any)
     end))
 
     local logFrame = win:_new("ScrollingFrame", {
-        Position = UDim2.fromOffset(12, 34),
-        Size = UDim2.new(1, -24, 0, 130),
-        BackgroundColor3 = theme.Input,
+        Position = UDim2.fromOffset(0, 28),
+        Size = UDim2.new(1, 0, 0, 140),
+        BackgroundColor3 = theme.Background,
+        BackgroundTransparency = 0.25,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(0, 0, 0, 0),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollingDirection = Enum.ScrollingDirection.Y,
-        ScrollBarThickness = 2,
-        ScrollBarImageColor3 = theme.Interactive,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = theme.Divider,
         ClipsDescendants = true,
         ZIndex = 7,
     }, card)
     win:_corner(logFrame, 6)
-    win:_bind(logFrame, "BackgroundColor3", "Input")
-    win:_bind(logFrame, "ScrollBarImageColor3", "Interactive")
+    win:_stroke(logFrame, 1)
+    win:_bind(logFrame, "BackgroundColor3", "Background")
+    win:_bind(logFrame, "ScrollBarImageColor3", "Divider")
     win:_new("UIListLayout", {
         FillDirection = Enum.FillDirection.Vertical,
         SortOrder = Enum.SortOrder.LayoutOrder,
@@ -969,26 +1164,26 @@ function Elements.Console(win, tab, opts: any)
         HorizontalAlignment = Enum.HorizontalAlignment.Left,
     }, logFrame)
     win:_new("UIPadding", {
-        PaddingTop = UDim.new(0, 6),
-        PaddingBottom = UDim.new(0, 6),
-        PaddingLeft = UDim.new(0, 8),
-        PaddingRight = UDim.new(0, 8),
+        PaddingTop = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 10),
     }, logFrame)
 
     local lines = {}
     local lineOrder = 0
     local VALID_COLOR_KEYS = {
-        SubText = true, Text = true, Accent = true, Danger = true,
+        SubText = true, TextDim = true, Text = true, Accent = true, Danger = true,
         Success = true, Warning = true,
     }
     local COLOR_ALIASES = {
-        info = "SubText", warn = "Warning", warning = "Warning",
+        info = "TextDim", warn = "Warning", warning = "Warning",
         error = "Danger", success = "Success", danger = "Danger",
-        accent = "Accent", text = "Text", subtext = "SubText",
+        accent = "Accent", text = "Text", subtext = "TextDim",
     }
     local function resolveColorKey(colorKey: any): string
         if type(colorKey) ~= "string" then
-            return "SubText"
+            return "TextDim"
         end
         if VALID_COLOR_KEYS[colorKey] then
             return colorKey
@@ -997,7 +1192,7 @@ function Elements.Console(win, tab, opts: any)
         if mapped and VALID_COLOR_KEYS[mapped] then
             return mapped
         end
-        return "SubText"
+        return "TextDim"
     end
 
     local function scrollToBottom()
@@ -1026,7 +1221,7 @@ function Elements.Console(win, tab, opts: any)
             AutomaticSize = Enum.AutomaticSize.Y,
             BackgroundTransparency = 1,
             Text = full,
-            Font = FONT_CODE,
+            FontFace = FONT_CODE,
             TextSize = 11,
             TextColor3 = theme[key],
             TextWrapped = true,
@@ -1121,25 +1316,25 @@ function Elements.Button(win, tab, opts: any)
     local currentTitle = title
 
     local btn = win:_new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 34),
+        Size = UDim2.new(1, 0, 0, 30),
         BackgroundColor3 = theme.Elevated,
-        BackgroundTransparency = 0,
+        BackgroundTransparency = 0.15,
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = win:_order(tab._page),
         ZIndex = 6,
     }, tab._page)
-    win:_corner(btn, R_CARD)
+    win:_corner(btn, R_CHIP)
     local stroke = win:_stroke(btn, 1)
 
-    -- Flat centered button: accent primary, elevated default, danger wash.
+    -- Oasis button: full-width h30 r6, 12 SemiBold, centered icon + label group.
     local label = win:_new("TextLabel", {
         Position = UDim2.fromOffset(12, 0),
         Size = UDim2.new(1, -24, 1, 0),
         BackgroundTransparency = 1,
         Text = title,
-        Font = FONT_MED,
+        FontFace = FONT_BOLD,
         TextSize = 12,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Center,
@@ -1150,10 +1345,26 @@ function Elements.Button(win, tab, opts: any)
 
     local el: any
     local iconObj: any = nil
+    local iconIsText = false
     local function layoutLabel()
         if iconObj then
-            label.Position = UDim2.fromOffset(32, 0)
-            label.Size = UDim2.new(1, -44, 1, 0)
+            local tw = 0
+            local ok, bounds = pcall(function()
+                return TextService:GetTextSize(label.Text, 12, FONT_ENUM.FONT_BOLD, Vector2.new(10000, 100))
+            end)
+            if ok and bounds and typeof(bounds) == "Vector2" then
+                tw = bounds.X
+            end
+            local bw = btn.AbsoluteSize.X
+            if bw <= 0 then
+                bw = 200
+            end
+            local total = 14 + 6 + tw
+            local x = math.max(8, math.floor((bw - total) * 0.5))
+            iconObj.Position = UDim2.new(0, x, 0.5, 0)
+            iconObj.AnchorPoint = Vector2.new(0, 0.5)
+            label.Position = UDim2.new(0, x + 14 + 6, 0, 0)
+            label.Size = UDim2.new(1, -(x + 14 + 6 + 8), 1, 0)
             label.TextXAlignment = Enum.TextXAlignment.Left
         else
             label.Position = UDim2.fromOffset(12, 0)
@@ -1166,25 +1377,25 @@ function Elements.Button(win, tab, opts: any)
             iconObj:Destroy()
         end
         iconObj = nil
+        iconIsText = false
         if icon ~= nil then
             local obj, isText, tintKey = createIcon(win, btn, icon, 14, {
-                Position = UDim2.fromOffset(12, 17),
+                Position = UDim2.fromOffset(12, 0),
                 AnchorPoint = Vector2.new(0, 0.5),
                 ZIndex = 8,
             })
             iconObj = obj
-            if isText then
-                win:_bind(iconObj, "TextColor3", "SubText")
-            elseif tintKey then
-                win:_bind(iconObj, "ImageColor3", tintKey)
-            else
-                win:_bind(iconObj, "ImageColor3", "SubText")
+            iconIsText = isText == true
+            -- Colour is owned by paint() so style/hover/disabled states land.
+            if not iconIsText then
+                local startColor = style == "Primary" and theme.OnAccent or (style == "Danger" and theme.Danger or theme.TextDim or theme.SubText)
+                iconObj.ImageColor3 = startColor
             end
         end
         layoutLabel()
         el._titleSize = label.Size
         if el._descLabel and el._descLabel.Visible then
-            label.Size = UDim2.new(label.Size.X.Scale, label.Size.X.Offset, 0, 34)
+            label.Size = UDim2.new(label.Size.X.Scale, label.Size.X.Offset, 0, 30)
         end
     end
 
@@ -1207,6 +1418,7 @@ function Elements.Button(win, tab, opts: any)
             currentTitle = tostring(value or "")
             label.Text = currentTitle
             self.Name = currentTitle
+            layoutLabel()
             return self
         end,
         Get = function()
@@ -1233,49 +1445,58 @@ function Elements.Button(win, tab, opts: any)
             return
         end
         local current = Library._theme
-        local fill, textColor
+        local fill, textColor, iconColor, bgTransp
         if style == "Primary" then
             textColor = current.OnAccent
+            iconColor = current.OnAccent
             fill = current.Accent
-            if hovered then
-                fill = blend(fill, current.Text, 0.1)
-            end
+            bgTransp = hovered and 0 or 0.08
             if pressed then
                 fill = blend(fill, current.Shadow, 0.18)
             end
         elseif style == "Danger" then
             textColor = current.Danger
-            fill = current.Elevated
-            if hovered then
-                fill = blend(fill, current.Danger, 0.16)
-            end
+            iconColor = current.Danger
+            fill = hovered and current.ElevatedHover or current.Elevated
+            bgTransp = 0.15
             if pressed then
                 fill = blend(fill, current.Danger, 0.28)
             end
         else
             textColor = current.Text
-            fill = current.Elevated
-            if hovered then
-                fill = current.Interactive
-            end
+            iconColor = current.TextDim or current.SubText
+            fill = hovered and current.ElevatedHover or current.Elevated
+            bgTransp = 0.15
             if pressed then
-                fill = blend(current.Interactive, current.Shadow, 0.25)
+                fill = blend(fill, current.Shadow, 0.25)
             end
         end
         if disabled then
             textColor = current.SubText
+            iconColor = current.SubText
         end
         btn.BackgroundColor3 = fill
-        btn.BackgroundTransparency = disabled and OPACITY.Disabled or 0
+        btn.BackgroundTransparency = disabled and math.min(1, bgTransp + 0.35) or bgTransp
         label.TextColor3 = textColor
         label.TextTransparency = disabled and OPACITY.Disabled or 0
+        if iconObj and iconObj.Parent then
+            if iconIsText then
+                iconObj.TextColor3 = iconColor
+                iconObj.TextTransparency = disabled and OPACITY.Disabled or 0
+            else
+                iconObj.ImageColor3 = iconColor
+                iconObj.ImageTransparency = disabled and OPACITY.Disabled or 0
+            end
+        end
         stroke.Color = style == "Danger" and current.Danger or current.Stroke
         stroke.Transparency = style == "Primary" and 1
-            or (hovered and math.max(0, current.StrokeTransparency - 0.08) or current.StrokeTransparency)
+            or (style == "Danger" and 0.6)
+            or (current.StrokeTransparency + 0.1)
     end
     win:_listen(paint)
     paint()
     applyIcon(opts.Icon)
+    win._maid:Add(btn:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutLabel))
 
     local function tweenScale(target: number, duration: number)
         Library:_tween(scale, "scale", TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Scale = target })
@@ -1334,27 +1555,26 @@ function Elements.Toggle(win, tab, opts: any)
     local card, cardPlate = makeCard(win, tab, 44)
     local nameLabel = makeNameLabel(win, card, title, 76)
 
-    -- Oasis pill switch: 34x18 track, 12px knob, 3px inset.
+    -- Oasis pill switch: 30x16 track, 10px knob, 3px inset.
     local track = win:_new("Frame", {
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -SPACE_3, 0.5, 0),
-        Size = UDim2.fromOffset(34, 18),
+        Position = UDim2.new(1, 0, 0.5, -8),
+        Size = UDim2.fromOffset(30, 16),
         BackgroundColor3 = theme.Elevated,
         BorderSizePixel = 0,
         ZIndex = 7,
     }, card)
-    win:_corner(track, R_PANEL)
+    win:_corner(track, 99)
     local trackStroke = win:_stroke(track, 1)
 
     local knob = win:_new("Frame", {
         Position = UDim2.fromOffset(3, 3),
-        Size = UDim2.fromOffset(12, 12),
-        BackgroundColor3 = theme.Knob,
+        Size = UDim2.fromOffset(10, 10),
+        BackgroundColor3 = theme.SubText,
         BorderSizePixel = 0,
         ZIndex = 8,
     }, track)
-    win:_corner(knob, R_PANEL)
-    win:_bind(knob, "BackgroundColor3", "Knob")
+    win:_corner(knob, 99)
 
     local hit = win:_new("TextButton", {
         Size = UDim2.fromScale(1, 1),
@@ -1368,46 +1588,30 @@ function Elements.Toggle(win, tab, opts: any)
     local pressed = false
 
     local function paintHover()
-        if not card.Parent then
-            return
-        end
-        local t = Library._theme
-        if pressed then
-            local base = t.Elevated
-            local fill = Color3.new(
-                base.R + (t.Interactive.R - base.R) * 0.5,
-                base.G + (t.Interactive.G - base.G) * 0.5,
-                base.B + (t.Interactive.B - base.B) * 0.5
-            )
-            card.BackgroundColor3 = fill
-            if cardPlate then
-                cardPlate.ImageColor3 = fill
-            end
-            return
-        end
-        tintCard(card, cardPlate, hovered and "Interactive" or "Elevated")
+        -- Row shell is transparent; hover leaves the switch itself unchanged.
     end
 
     local function paint(animated: boolean)
         local t = Library._theme
-        -- On light surfaces a white knob needs a deeper off-track to stay legible.
-        local bgLum = t.Background.R * 0.299 + t.Background.G * 0.587 + t.Background.B * 0.114
-        local offTrack = bgLum > 0.6 and t.Elevated:Lerp(t.SubText, 0.55) or t.Elevated
-        local trackColor = value and t.Accent or offTrack
-        local targetPos = UDim2.fromOffset(value and 19 or 3, 3)
+        local trackColor = value and t.Accent or t.Elevated
+        local knobColor = value and t.OnAccent or (t.TextDim or t.SubText)
+        local targetPos = UDim2.fromOffset(value and 17 or 3, 3)
         local targetStroke = value and 1 or t.StrokeTransparency
         if animated then
-            local info = TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            local info = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
             Library:_tween(track, "bg", info, { BackgroundColor3 = trackColor })
             Library:_tween(trackStroke, "transp", info, { Transparency = targetStroke })
             Library:_tween(knob, "pos", info, { Position = targetPos })
+            Library:_tween(knob, "bg", info, { BackgroundColor3 = knobColor })
         else
             Library:_cancelTween(track, "bg")
             Library:_cancelTween(trackStroke, "transp")
             Library:_cancelTween(knob, "pos")
+            Library:_cancelTween(knob, "bg")
             track.BackgroundColor3 = trackColor
             trackStroke.Transparency = targetStroke
             knob.Position = targetPos
+            knob.BackgroundColor3 = knobColor
         end
     end
 
@@ -1444,7 +1648,7 @@ function Elements.Toggle(win, tab, opts: any)
         Callback = opts.Callback,
         _titleLabel = nameLabel,
         _onDescription = function(hasDesc: boolean)
-            track.Position = hasDesc and UDim2.new(1, -SPACE_3, 0, 22) or UDim2.new(1, -SPACE_3, 0.5, 0)
+            track.Position = hasDesc and UDim2.new(1, 0, 0, 14) or UDim2.new(1, 0, 0.5, -8)
         end,
         Set = function(self, raw: any)
             if self._destroyed then
@@ -1527,34 +1731,59 @@ function Elements.Slider(win, tab, opts: any)
 
     local current = clampToStep(tonumber(opts.CurrentValue) or minValue)
 
-    local card, cardPlate = makeCard(win, tab, 64)
-    local nameLabel = makeNameLabel(win, card, title, 112)
+    local showRange = opts.ShowRange ~= false
+    local showButtons = opts.Buttons == true
+    local trackY = 26
+    local valueBox: any = nil
+    local card, cardPlate = makeCard(win, tab, showRange and 64 or 46)
+    local nameLabel = makeNameLabel(win, card, title, 112, 20)
 
-    local valueLabel = win:_new("TextButton", {
+    -- Oasis value box: h20 r5, min width 34, 11 SemiBold Text, editable.
+    valueBox = win:_new("TextButton", {
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -SPACE_3, 0, SPACE_2),
-        Size = UDim2.fromOffset(90, 18),
-        BackgroundTransparency = 1,
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.fromOffset(34, 20),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0.15,
+        BorderSizePixel = 0,
         Text = "",
-        Font = FONT_CODE,
-        TextSize = 12,
-        TextColor3 = theme.SubText,
-        TextXAlignment = Enum.TextXAlignment.Right,
+        FontFace = FONT_BOLD,
+        TextSize = 11,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         AutoButtonColor = false,
         ZIndex = 8,
     }, card)
-    win:_bind(valueLabel, "TextColor3", "SubText")
+    win:_corner(valueBox, 5)
+    win:_stroke(valueBox, 1)
+    win:_bind(valueBox, "BackgroundColor3", "Elevated")
+    win:_bind(valueBox, "TextColor3", "Text")
+    local valueLabel = valueBox
 
+    local hit = win:_new("TextButton", {
+        Position = UDim2.fromOffset(0, trackY),
+        Size = UDim2.new(1, 0, 0, 16),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, card)
+
+    -- Oasis rail: h4 pill, Elevated @0.15, Accent -> AccentAlt gradient fill.
+    local railLeft = showButtons and 22 or 0
+    local railRight = showButtons and -22 or 0
     local track = win:_new("Frame", {
-        Position = UDim2.fromOffset(SPACE_3, 40),
-        Size = UDim2.new(1, -24, 0, 4),
-        BackgroundColor3 = theme.Interactive,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, railLeft, 0.5, 0),
+        Size = UDim2.new(1, railRight - railLeft, 0, 4),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0.15,
         BorderSizePixel = 0,
         ZIndex = 7,
-    }, card)
-    win:_corner(track, 2)
-    win:_bind(track, "BackgroundColor3", "Interactive")
+    }, hit)
+    win:_corner(track, 99)
+    win:_bind(track, "BackgroundColor3", "Elevated")
 
     local fill = win:_new("Frame", {
         Size = UDim2.new(0, 0, 1, 0),
@@ -1562,84 +1791,124 @@ function Elements.Slider(win, tab, opts: any)
         BorderSizePixel = 0,
         ZIndex = 8,
     }, track)
-    win:_corner(fill, 2)
+    win:_corner(fill, 99)
     win:_bind(fill, "BackgroundColor3", "Accent")
+    local fillGradient = win:_new("UIGradient", {
+        Color = ColorSequence.new(theme.Accent, theme.AccentAlt),
+    }, fill)
 
-    -- Round white thumb with an accent ring; no bevel plates.
+    -- Oasis knob: 12x12 circle, Text fill, Accent 2px ring, UIScale 0.85 -> 1 -> 1.15.
     local handle = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0, 0, 0, 42),
+        Position = UDim2.new(0, 0, 0, trackY + 8),
         Size = UDim2.fromOffset(12, 12),
-        BackgroundColor3 = theme.Knob,
+        BackgroundColor3 = theme.Text,
         BorderSizePixel = 0,
         ZIndex = 9,
     }, card)
-    win:_corner(handle, R_PANEL)
-    win:_bind(handle, "BackgroundColor3", "Knob")
+    win:_corner(handle, 99)
+    win:_bind(handle, "BackgroundColor3", "Text")
     local handleRing = win:_new("UIStroke", {
         Thickness = 2,
         Color = theme.Accent,
         Transparency = 0,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, handle)
+    win:_bind(handleRing, "Color", "Accent")
+    local handleScale = win:_new("UIScale", { Scale = 0.85 }, handle)
 
-    local hit = win:_new("TextButton", {
-        Position = UDim2.fromOffset(SPACE_3, 29),
-        Size = UDim2.new(1, -24, 0, 30),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 10,
-    }, card)
+    -- Optional 16x16 minus/plus steppers inside the track row (opts.Buttons).
+    local minusBtn: any = nil
+    local plusBtn: any = nil
+    if showButtons then
+        local function makeStepper(icon: string, anchorX: number)
+            local btn = win:_new("TextButton", {
+                AnchorPoint = Vector2.new(anchorX, 0.5),
+                Position = UDim2.new(anchorX, 0, 0.5, 0),
+                Size = UDim2.fromOffset(16, 16),
+                BackgroundTransparency = 1,
+                Text = "",
+                AutoButtonColor = false,
+                ZIndex = 11,
+            }, hit)
+            local glyph, isText, tintKey = createIcon(win, btn, icon, 14, {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                ZIndex = 11,
+            })
+            local function tint(key: string)
+                local color = themeColor(key)
+                if isText then
+                    glyph.TextColor3 = color
+                else
+                    glyph.ImageColor3 = color
+                end
+            end
+            tint("TextMuted")
+            win._maid:Add(btn.MouseEnter:Connect(function()
+                if el and not el.Disabled then
+                    tint("Text")
+                end
+            end))
+            win._maid:Add(btn.MouseLeave:Connect(function()
+                tint("TextMuted")
+            end))
+            return btn
+        end
+        minusBtn = makeStepper("minus", 0)
+        plusBtn = makeStepper("plus", 1)
+    end
 
     -- Range captions under the track: tiny, quiet, always readable.
-    local showRange = opts.ShowRange ~= false
     local minCaption: any = nil
     local maxCaption: any = nil
     if showRange then
         minCaption = win:_new("TextLabel", {
-            Position = UDim2.fromOffset(SPACE_3, 48),
-            Size = UDim2.new(0.5, -SPACE_3, 0, 10),
+            Position = UDim2.fromOffset(0, 46),
+            Size = UDim2.new(0.5, 0, 0, 12),
             BackgroundTransparency = 1,
             Text = `{formatNumber(minValue)}{suffix}`,
-            Font = FONT,
+            FontFace = FONT,
             TextSize = 10,
-            TextColor3 = theme.SubText,
+            TextColor3 = themeColor("TextMuted"),
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 7,
         }, card)
-        win:_bind(minCaption, "TextColor3", "SubText")
+        win:_bind(minCaption, "TextColor3", "TextMuted")
         maxCaption = win:_new("TextLabel", {
             AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, -SPACE_3, 0, 48),
-            Size = UDim2.new(0.5, -SPACE_3, 0, 10),
+            Position = UDim2.new(1, 0, 0, 46),
+            Size = UDim2.new(0.5, 0, 0, 12),
             BackgroundTransparency = 1,
             Text = `{formatNumber(maxValue)}{suffix}`,
-            Font = FONT,
+            FontFace = FONT,
             TextSize = 10,
-            TextColor3 = theme.SubText,
+            TextColor3 = themeColor("TextMuted"),
             TextXAlignment = Enum.TextXAlignment.Right,
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 7,
         }, card)
-        win:_bind(maxCaption, "TextColor3", "SubText")
+        win:_bind(maxCaption, "TextColor3", "TextMuted")
     end
 
     local hovered = false
+    local valueHovered = false
     local dragging = false
     local function paintHover()
         if not card.Parent then
             return
         end
-        tintCard(card, cardPlate, hovered and "Interactive" or "Elevated")
+        valueBox.BackgroundColor3 = valueHovered and themeColor("ElevatedHover") or themeColor("Elevated")
+        local scale = dragging and 1.15 or (hovered and 1.0 or 0.85)
+        Library:_tween(handleScale, "scale", TweenInfo.new(0.1, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Scale = scale })
     end
 
     local function paint(animate: boolean)
         local t = Library._theme
         local percent = (current - minValue) / (maxValue - minValue)
         local targetSize = UDim2.new(percent, 0, 1, 0)
-        local targetPos = UDim2.new(percent, 0, 0, 42)
+        local targetPos = UDim2.new(percent, 0, 0, trackY + 8)
         if animate then
             local info = TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
             Library:_tween(fill, "size", info, { Size = targetSize })
@@ -1650,10 +1919,17 @@ function Elements.Slider(win, tab, opts: any)
             fill.Size = targetSize
             handle.Position = targetPos
         end
-        local active = hovered or dragging
-        handle.Size = active and UDim2.fromOffset(14, 14) or UDim2.fromOffset(12, 12)
-        handleRing.Transparency = active and 0 or 0.25
-        valueLabel.Text = `{formatNumber(current)}{suffix}`
+        fillGradient.Color = ColorSequence.new(t.Accent, t.AccentAlt)
+        local text = `{formatNumber(current)}{suffix}`
+        valueBox.Text = text
+        local textW = 24
+        local ok, bounds = pcall(function()
+            return TextService:GetTextSize(text, 11, FONT_ENUM.FONT_BOLD, Vector2.new(10000, 100))
+        end)
+        if ok and bounds and typeof(bounds) == "Vector2" then
+            textW = math.ceil(bounds.X)
+        end
+        valueBox.Size = UDim2.fromOffset(math.max(34, textW + 14), 20)
     end
 
     paint(false)
@@ -1724,8 +2000,8 @@ function Elements.Slider(win, tab, opts: any)
         if el.Disabled then
             return
         end
-        local abs = hit.AbsolutePosition
-        local width = hit.AbsoluteSize.X
+        local abs = track.AbsolutePosition
+        local width = track.AbsoluteSize.X
         if width <= 0 then
             return
         end
@@ -1806,6 +2082,17 @@ function Elements.Slider(win, tab, opts: any)
         paint(false)
     end
 
+    win._maid:Add(valueLabel.MouseEnter:Connect(function()
+        if el.Disabled then
+            return
+        end
+        valueHovered = true
+        paintHover()
+    end))
+    win._maid:Add(valueLabel.MouseLeave:Connect(function()
+        valueHovered = false
+        paintHover()
+    end))
     win._maid:Add(valueLabel.MouseButton1Click:Connect(function()
         if el._destroyed or el.Disabled or valueEdit then
             return
@@ -1816,19 +2103,21 @@ function Elements.Slider(win, tab, opts: any)
             AnchorPoint = Vector2.new(1, 0),
             Position = valueLabel.Position,
             Size = valueLabel.Size,
-            BackgroundColor3 = theme.Input,
+            BackgroundColor3 = theme.ElevatedHover,
             BorderSizePixel = 0,
             Text = formatNumber(current),
-            Font = FONT_CODE,
-            TextSize = 12,
+            FontFace = FONT_BOLD,
+            TextSize = 11,
             TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Right,
+            TextXAlignment = Enum.TextXAlignment.Center,
             ClearTextOnFocus = false,
             ZIndex = 12,
         }, card)
-        win:_corner(edit, R_CHIP)
-        win:_stroke(edit, 1)
-        win:_bind(edit, "BackgroundColor3", "Input")
+        win:_corner(edit, 5)
+        local editStroke = win:_stroke(edit, 1)
+        editStroke.Color = theme.Accent
+        editStroke.Transparency = 0.2
+        win:_bind(edit, "BackgroundColor3", "ElevatedHover")
         win:_bind(edit, "TextColor3", "Text")
         valueEdit = edit
         edit.FocusLost:Connect(function()
@@ -1840,6 +2129,23 @@ function Elements.Slider(win, tab, opts: any)
             end
         end)
     end))
+
+    if minusBtn then
+        win._maid:Add(minusBtn.MouseButton1Click:Connect(function()
+            if el._destroyed or el.Disabled then
+                return
+            end
+            setValue(clampToStep(current - increment), false)
+        end))
+    end
+    if plusBtn then
+        win._maid:Add(plusBtn.MouseButton1Click:Connect(function()
+            if el._destroyed or el.Disabled then
+                return
+            end
+            setValue(clampToStep(current + increment), false)
+        end))
+    end
 
     return el
 end
@@ -1882,16 +2188,21 @@ function Elements.Input(win, tab, opts: any)
     end
     local showClear = opts.ClearButton ~= false
 
-    -- Two-row tile: label on top, full-width field beneath. A side-by-side
-    -- field would collide with the label inside a narrow column card.
-    local card = makeCard(win, tab, 72)
+    -- Oasis input row: title line on top, field beneath (h28, or h72 multiline).
+    local multiline = opts.Multiline == true
+    local fieldH = multiline and 72 or 28
+    local fieldY = 26
+    local fieldBottom = fieldY + fieldH
+    local baseCardH = fieldBottom + 6
+    local icon = opts.Icon
+    local card = makeCard(win, tab, baseCardH)
     local titleLabel = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(SPACE_3, 8),
-        Size = UDim2.new(1, -24, 0, 18),
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 0, 20),
         BackgroundTransparency = 1,
         Text = title,
-        Font = FONT_MED,
-        TextSize = TEXT_SIZE.Control,
+        FontFace = FONT_MED,
+        TextSize = 12,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
@@ -1900,79 +2211,156 @@ function Elements.Input(win, tab, opts: any)
     }, card)
     win:_bind(titleLabel, "TextColor3", "Text")
 
+    if icon ~= nil then
+        local iconObj, isText, tintKey = createIcon(win, card, icon, 13, {
+            Position = UDim2.fromOffset(9 + 6.5, fieldY + fieldH * 0.5),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 9,
+        })
+        if isText then
+            win:_bind(iconObj, "TextColor3", "TextMuted")
+        elseif tintKey then
+            win:_bind(iconObj, "ImageColor3", tintKey)
+        end
+    end
+
     local box = win:_new("TextBox", {
-        Position = UDim2.fromOffset(SPACE_3, 32),
-        Size = UDim2.new(1, -24, 0, 30),
-        BackgroundColor3 = theme.Input,
+        Position = UDim2.fromOffset(0, fieldY),
+        Size = UDim2.new(1, 0, 0, fieldH),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0.15,
         BorderSizePixel = 0,
         Text = current,
-        PlaceholderText = tostring(opts.PlaceholderText or ""),
-        PlaceholderColor3 = theme.SubText,
+        PlaceholderText = tostring(opts.PlaceholderText or opts.Placeholder or ""),
+        PlaceholderColor3 = themeColor("TextMuted"),
         TextColor3 = theme.Text,
-        Font = FONT,
+        FontFace = FONT_MED,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Left,
-        TextYAlignment = Enum.TextYAlignment.Center,
+        TextYAlignment = multiline and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
+        TextWrapped = multiline,
         ClearTextOnFocus = false,
         ZIndex = 8,
     }, card)
     if numbersOnly then
-        box.Font = FONT_CODE
+        box.FontFace = FONT_CODE
     end
     win:_corner(box, R_CHIP)
     local boxStroke = win:_stroke(box, 1)
     win:_new("UIPadding", {
-        PaddingLeft = UDim.new(0, 10),
-        PaddingRight = UDim.new(0, showClear and 26 or 8),
+        PaddingTop = UDim.new(0, multiline and 6 or 0),
+        PaddingBottom = UDim.new(0, multiline and 6 or 0),
+        PaddingLeft = UDim.new(0, icon ~= nil and 28 or 10),
+        PaddingRight = UDim.new(0, showClear and 26 or 10),
     }, box)
-    win:_bind(box, "BackgroundColor3", "Input")
+    win:_bind(box, "BackgroundColor3", "Elevated")
     win:_bind(box, "TextColor3", "Text")
-    win:_bind(box, "PlaceholderColor3", "SubText")
+    win:_bind(box, "PlaceholderColor3", "TextMuted")
 
     local clearBtn: any = nil
     if showClear then
         clearBtn = win:_new("TextButton", {
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, -4, 0.5, 0),
-            Size = UDim2.fromOffset(20, 20),
+            AnchorPoint = Vector2.new(1, multiline and 0 or 0.5),
+            Position = multiline and UDim2.new(1, -8, 0, fieldY + 4) or UDim2.new(1, -8, 0, fieldY + fieldH * 0.5),
+            Size = UDim2.fromOffset(18, 18),
             BackgroundTransparency = 1,
             Text = "×",
-            Font = FONT_MED,
-            TextSize = 15,
+            FontFace = FONT_MED,
+            TextSize = 14,
             TextColor3 = theme.SubText,
             AutoButtonColor = false,
             Visible = current ~= "",
             ZIndex = 9,
-        }, box)
-        win:_bind(clearBtn, "TextColor3", "SubText")
+        }, card)
+        win:_bind(clearBtn, "TextColor3", "TextMuted")
+    end
+
+    -- Error label (h12, 10 Danger) sits between the field and the description.
+    local errorLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(0, fieldBottom + 2),
+        Size = UDim2.new(1, 0, 0, 12),
+        BackgroundTransparency = 1,
+        Text = "",
+        FontFace = FONT,
+        TextSize = 10,
+        TextColor3 = theme.Danger,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Visible = false,
+        ZIndex = 9,
+    }, card)
+    win:_bind(errorLabel, "TextColor3", "Danger")
+    local errorExtra = 0
+
+    local el: any
+    local function applyLayout()
+        if el and el._destroyed then
+            return
+        end
+        local hasDesc = (el and el.Description or "") ~= ""
+        card.Size = UDim2.new(1, 0, 0, baseCardH + errorExtra + (hasDesc and DESCRIPTION_EXTRA or 0))
+        errorLabel.Visible = errorLabel.Text ~= ""
+        if el and el._descLabel then
+            el._descLabel.Position = UDim2.new(0, 0, 0, math.max(0, baseCardH + errorExtra - 4))
+        end
+    end
+    local function setError(text: string?)
+        local value = text == nil and "" or tostring(text)
+        errorLabel.Text = value
+        errorExtra = value ~= "" and 14 or 0
+        applyLayout()
     end
 
     local focused = false
-    local function paintStroke()
+    local hovered = false
+    local function paintStroke(animated: boolean)
         if not box.Parent then
             return
         end
         local t = Library._theme
-        box.BackgroundColor3 = focused and t.Input:Lerp(t.Elevated, 0.5) or t.Input
-        boxStroke.Color = focused and t.Accent or t.Stroke
-        boxStroke.Transparency = focused and 0.15 or t.StrokeTransparency
+        box.BackgroundColor3 = hovered and t.ElevatedHover or t.Elevated
+        local targetColor = focused and t.Accent or t.Stroke
+        local targetTrans = focused and 0.2 or (t.StrokeTransparency + 0.1)
+        if animated then
+            local info = TweenInfo.new(0.15, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            Library:_tween(boxStroke, "focusColor", info, { Color = targetColor })
+            Library:_tween(boxStroke, "focusTransp", info, { Transparency = targetTrans })
+        else
+            Library:_cancelTween(boxStroke, "focusColor")
+            Library:_cancelTween(boxStroke, "focusTransp")
+            boxStroke.Color = targetColor
+            boxStroke.Transparency = targetTrans
+        end
     end
-    win:_listen(paintStroke)
-    paintStroke()
+    win:_listen(function()
+        paintStroke(false)
+    end)
+    paintStroke(false)
     win._maid:Add(box.Focused:Connect(function()
         focused = true
-        paintStroke()
+        paintStroke(true)
     end))
     win._maid:Add(box.FocusLost:Connect(function()
         focused = false
-        paintStroke()
+        paintStroke(true)
+    end))
+    win._maid:Add(box.MouseEnter:Connect(function()
+        if el and el.Disabled then
+            return
+        end
+        hovered = true
+        paintStroke(false)
+    end))
+    win._maid:Add(box.MouseLeave:Connect(function()
+        hovered = false
+        paintStroke(false)
     end))
 
     if flag then
         Library:_setFlag(win, flag, current)
     end
 
-    local el: any
     local function coerce(raw: any, validate: boolean): string
         local value = tostring(raw or "")
         if numbersOnly then
@@ -1994,12 +2382,14 @@ function Elements.Input(win, tab, opts: any)
             local ok, verdict = pcall(opts.Validate, value)
             if ok then
                 if verdict == false then
+                    setError(opts.ErrorMessage or "Invalid value")
                     return current
                 elseif type(verdict) == "string" then
                     value = verdict
                 end
             end
         end
+        setError("")
         return value
     end
 
@@ -2036,7 +2426,7 @@ function Elements.Input(win, tab, opts: any)
             clearBtn.TextColor3 = Library._theme.Text
         end))
         win._maid:Add(clearBtn.MouseLeave:Connect(function()
-            clearBtn.TextColor3 = Library._theme.SubText
+            clearBtn.TextColor3 = Library._theme.TextMuted or Library._theme.SubText
         end))
         win._maid:Add(clearBtn.MouseButton1Click:Connect(function()
             if el._destroyed or el.Disabled then
@@ -2079,7 +2469,28 @@ function Elements.Input(win, tab, opts: any)
             setValue(raw, true, false)
         end,
     }
-    return initElement(el, win, tab, true, opts)
+    local result = initElement(el, win, tab, true, opts)
+    result._layoutDescriptionCustom = function()
+        applyLayout()
+    end
+    result.SetError = function(self, text: any)
+        if self._destroyed then
+            return self
+        end
+        setError(text)
+        return self
+    end
+    result.SetPlaceholder = function(self, text: any)
+        if self._destroyed then
+            return self
+        end
+        box.PlaceholderText = tostring(text or "")
+        return self
+    end
+    if opts.Error ~= nil then
+        setError(opts.Error)
+    end
+    return result
 end
 
 --==================================================================================
@@ -2242,36 +2653,75 @@ function Elements.Keybind(win, tab, opts: any)
     local card = makeCard(win, tab, 44)
     local nameLabel = makeNameLabel(win, card, title, 104)
 
-    -- Flat keycap: sized to its glyphs with a 44px floor, no bevel plate.
+    -- Oasis key pill: h20, r4, min-width 30, pad 0,7, 10 SemiBold, optional mode glyph.
     local keyBtn = win:_new("TextButton", {
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -SPACE_3, 0.5, 0),
-        Size = UDim2.fromOffset(44, 24),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.fromOffset(30, 20),
         BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0.15,
         BorderSizePixel = 0,
-        Text = formatCombo(keyName),
-        Font = FONT_MED,
-        TextSize = 12,
-        TextColor3 = theme.Text,
+        Text = "",
         AutoButtonColor = false,
         ZIndex = 7,
     }, card)
-    win:_corner(keyBtn, R_CHIP)
+    win:_corner(keyBtn, R_MICRO)
     local keyStroke = win:_stroke(keyBtn, 1)
 
-    local function layoutChip()
-        local text = keyBtn.Text
-        local width = 0
+    local keyLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 7, 0.5, 0),
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
+        Text = formatCombo(keyName),
+        FontFace = FONT_BOLD,
+        TextSize = 10,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 8,
+    }, keyBtn)
+    win:_bind(keyLabel, "TextColor3", "Text")
+
+    local modeLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
+        Text = "",
+        FontFace = FONT_BOLD,
+        TextSize = 9,
+        TextColor3 = theme.Accent,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Visible = false,
+        ZIndex = 8,
+    }, keyBtn)
+    win:_bind(modeLabel, "TextColor3", "Accent")
+
+    local function measureText(text: string, size: number): number
         local ok, bounds = pcall(function()
-            return TextService:GetTextSize(text, 12, FONT_MED, Vector2.new(10000, 100))
+            return TextService:GetTextSize(text, size, FONT_ENUM.FONT_BOLD, Vector2.new(10000, 100))
         end)
         if ok and bounds and typeof(bounds) == "Vector2" then
-            width = bounds.X
+            return math.ceil(bounds.X)
         end
-        local chipW = math.max(44, math.ceil(width) + 24)
-        keyBtn.Size = UDim2.fromOffset(chipW, 24)
+        return 0
     end
-    layoutChip()
+
+    local function layoutChip()
+        local textW = measureText(keyLabel.Text, 10)
+        local glyphW = modeLabel.Visible and measureText(modeLabel.Text, 9) or 0
+        local gap = glyphW > 0 and 4 or 0
+        local inner = textW + gap + glyphW
+        local chipW = math.max(30, inner + 14)
+        keyBtn.Size = UDim2.fromOffset(chipW, 20)
+        local startX = math.max(7, math.floor((chipW - inner) * 0.5))
+        keyLabel.Position = UDim2.new(0, startX, 0.5, 0)
+        modeLabel.Position = UDim2.new(0, startX + textW + gap, 0.5, 0)
+    end
 
     if flag then
         Library:_setFlag(win, flag, keyName)
@@ -2284,21 +2734,23 @@ function Elements.Keybind(win, tab, opts: any)
             return
         end
         local t = Library._theme
+        local hasKey = keyName ~= nil and keyName ~= "" and keyName ~= "None"
+        local showMode = not capturing and hasKey and mode ~= "Always"
+        modeLabel.Visible = showMode
+        modeLabel.Text = showMode and mode:sub(1, 1) or ""
+        layoutChip()
+        keyBtn.BackgroundColor3 = buttonHovered and t.ElevatedHover or t.Elevated
+        keyBtn.BackgroundTransparency = math.min(t.ElevatedTransparency or 0.15, 0.2)
+        keyLabel.TextColor3 = (capturing or hasKey) and t.Text or t.TextMuted
         if capturing then
-            keyBtn.BackgroundColor3 = t.Accent
-            keyBtn.TextColor3 = t.OnAccent
             keyStroke.Color = t.Accent
-            keyStroke.Transparency = 1
+            keyStroke.Transparency = 0
+        elseif mode == "Toggle" and toggleState then
+            keyStroke.Color = t.Accent
+            keyStroke.Transparency = 0.25
         else
-            keyBtn.BackgroundColor3 = buttonHovered and t.Interactive or t.Elevated
-            keyBtn.TextColor3 = t.Text
-            if mode == "Toggle" and toggleState then
-                keyStroke.Color = t.Accent
-                keyStroke.Transparency = 0.25
-            else
-                keyStroke.Color = t.Stroke
-                keyStroke.Transparency = buttonHovered and math.max(0, t.StrokeTransparency - 0.1) or t.StrokeTransparency
-            end
+            keyStroke.Color = t.Stroke
+            keyStroke.Transparency = buttonHovered and math.max(0, t.StrokeTransparency - 0.05) or (t.StrokeTransparency + 0.15)
         end
     end
 
@@ -2311,7 +2763,7 @@ function Elements.Keybind(win, tab, opts: any)
             win._capturingKeybind = nil
         end
         keyName = normalized
-        keyBtn.Text = formatCombo(keyName)
+        keyLabel.Text = formatCombo(keyName)
         layoutChip()
         paintChip()
         if flag then
@@ -2341,7 +2793,7 @@ function Elements.Keybind(win, tab, opts: any)
         end
         capturing = true
         win._capturingKeybind = el
-        keyBtn.Text = "Press a key"
+        keyLabel.Text = "Press a key"
         layoutChip()
         paintChip()
     end
@@ -2354,7 +2806,7 @@ function Elements.Keybind(win, tab, opts: any)
         if el._destroyed then
             return
         end
-        keyBtn.Text = formatCombo(keyName)
+        keyLabel.Text = formatCombo(keyName)
         layoutChip()
         paintChip()
     end
@@ -2409,7 +2861,7 @@ function Elements.Keybind(win, tab, opts: any)
         _titleLabel = nameLabel,
         _chip = keyBtn,
         _onDescription = function(hasDesc: boolean)
-            keyBtn.Position = hasDesc and UDim2.new(1, -SPACE_3, 0, 22) or UDim2.new(1, -SPACE_3, 0.5, 0)
+            keyBtn.Position = hasDesc and UDim2.new(1, 0, 0, 12) or UDim2.new(1, 0, 0.5, 0)
         end,
         _onDisabledChanged = function(value: boolean)
             if value then
@@ -2533,7 +2985,7 @@ function Elements.Keybind(win, tab, opts: any)
                 if KEY_MODIFIERS[pressed] then
                     -- Wait for the non-modifier half of the chord.
                     local held = heldModifiers()
-                    keyBtn.Text = #held > 0 and formatCombo(table.concat(held, "+")) or "Press a key"
+                    keyLabel.Text = #held > 0 and formatCombo(table.concat(held, "+")) or "Press a key"
                     layoutChip()
                     return
                 end
@@ -2602,9 +3054,10 @@ function Elements.Dropdown(win, tab, opts: any)
     local flag = opts.Flag
     local multiple = opts.MultipleOptions == true
     local MAX_VISIBLE_ROWS = 8
-    local rowH = 30
-    local listPad = SPACE_1
-    local filterH = 32
+    local rowH = 26
+    local rowGap = 4
+    local listPad = 5
+    local filterH = 36
 
     local optionsList: { string } = {}
     if type(opts.Options) == "table" then
@@ -2613,7 +3066,10 @@ function Elements.Dropdown(win, tab, opts: any)
         end
     end
 
-    local headerH = 44
+    local titleH = 20
+    local fieldY = 26
+    local fieldH = 28
+    local headerH = fieldY + fieldH
     local descExtra = 0
 
     local singleValue: string? = nil
@@ -2649,26 +3105,70 @@ function Elements.Dropdown(win, tab, opts: any)
     end
 
     local card, cardPlate = makeCard(win, tab, headerH)
-    local nameLabel = makeNameLabel(win, card, title, 120, headerH)
+    local nameLabel = makeNameLabel(win, card, title, 120, titleH)
+
+    -- Oasis dropdown: title line on top, full-width field (h28 r6) beneath.
+    local headerHit = win:_new("TextButton", {
+        Position = UDim2.fromOffset(0, fieldY),
+        Size = UDim2.new(1, 0, 0, fieldH),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0.15,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, card)
+    win:_corner(headerHit, R_CHIP)
+    local fieldStroke = win:_stroke(headerHit, 1)
 
     local selectedLabel = win:_new("TextLabel", {
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -34, 0, headerH / 2),
-        Size = UDim2.fromOffset(116, 18),
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -54, 1, 0),
         BackgroundTransparency = 1,
         Text = "None",
-        Font = FONT_MED,
+        FontFace = FONT_MED,
         TextSize = 12,
-        TextColor3 = theme.SubText,
-        TextXAlignment = Enum.TextXAlignment.Right,
+        TextColor3 = theme.TextMuted,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 7,
-    }, card)
+        ZIndex = 11,
+    }, headerHit)
 
-    local chevron, chevronIsText, chevronTintKey = createIcon(win, card, "chevron-down", 12, {
+    local badge = win:_new("Frame", {
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -SPACE_3, 0, headerH / 2),
-        ZIndex = 7,
+        Position = UDim2.new(1, -28, 0.5, 0),
+        Size = UDim2.fromOffset(0, 16),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 12,
+    }, headerHit)
+    win:_corner(badge, 99)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 5),
+        PaddingRight = UDim.new(0, 5),
+    }, badge)
+    local badgeLabel = win:_new("TextLabel", {
+        Size = UDim2.fromScale(1, 1),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
+        Text = "",
+        FontFace = FONT_BOLD,
+        TextSize = 10,
+        TextColor3 = theme.OnAccent,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 13,
+    }, badge)
+    win:_bind(badge, "BackgroundColor3", "Accent")
+    win:_bind(badgeLabel, "TextColor3", "OnAccent")
+
+    local chevron, chevronIsText, chevronTintKey = createIcon(win, headerHit, "chevron-down", 14, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -8, 0.5, 0),
+        ZIndex = 11,
     })
     local chevronTintable = chevronIsText or chevronTintKey ~= nil
     local function paintChevron(expandedNow: boolean, t: any)
@@ -2679,7 +3179,7 @@ function Elements.Dropdown(win, tab, opts: any)
         if not chevronTintable then
             return
         end
-        local tint = expandedNow and t.Accent or t.SubText
+        local tint = expandedNow and t.Accent or (t.TextMuted or t.SubText)
         if chevronIsText then
             chevron.TextColor3 = tint
         else
@@ -2687,10 +3187,10 @@ function Elements.Dropdown(win, tab, opts: any)
         end
     end
 
-    -- Floating list: one step lifted off the card, hairline edge.
+    -- Inline list styled like the Oasis popup: Elevated r8, pad 5, gap 4 rows h26 r5.
     local optionsFrame = win:_new("Frame", {
-        Position = UDim2.fromOffset(SPACE_2, headerH),
-        Size = UDim2.new(1, -16, 0, 0),
+        Position = UDim2.fromOffset(0, headerH + 6),
+        Size = UDim2.new(1, 0, 0, 0),
         BackgroundColor3 = theme.Elevated,
         BorderSizePixel = 0,
         Visible = false,
@@ -2698,19 +3198,20 @@ function Elements.Dropdown(win, tab, opts: any)
         ZIndex = 8,
     }, card)
     win:_corner(optionsFrame, R_CARD)
-    win:_stroke(optionsFrame, 1)
+    local optionsStroke = win:_stroke(optionsFrame, 1)
     win:_bind(optionsFrame, "BackgroundColor3", "Elevated")
 
     -- Filter field appears only when the list is long enough to need it.
     local filterBox = win:_new("TextBox", {
-        Position = UDim2.fromOffset(6, 6),
-        Size = UDim2.new(1, -12, 0, 24),
-        BackgroundColor3 = theme.Input,
+        Position = UDim2.fromOffset(5, 5),
+        Size = UDim2.new(1, -10, 0, 26),
+        BackgroundColor3 = theme.ElevatedHover,
+        BackgroundTransparency = 0.55,
         BorderSizePixel = 0,
         Text = "",
-        PlaceholderText = "Filter...",
-        PlaceholderColor3 = theme.SubText,
-        Font = FONT,
+        PlaceholderText = "Search...",
+        PlaceholderColor3 = theme.TextMuted,
+        FontFace = FONT_MED,
         TextSize = 12,
         TextColor3 = theme.Text,
         ClearTextOnFocus = false,
@@ -2718,15 +3219,15 @@ function Elements.Dropdown(win, tab, opts: any)
         Visible = false,
         ZIndex = 12,
     }, optionsFrame)
-    win:_corner(filterBox, R_CHIP)
+    win:_corner(filterBox, 5)
     win:_stroke(filterBox, 1)
     win:_new("UIPadding", {
-        PaddingLeft = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 10),
         PaddingRight = UDim.new(0, 8),
     }, filterBox)
-    win:_bind(filterBox, "BackgroundColor3", "Input")
+    win:_bind(filterBox, "BackgroundColor3", "ElevatedHover")
     win:_bind(filterBox, "TextColor3", "Text")
-    win:_bind(filterBox, "PlaceholderColor3", "SubText")
+    win:_bind(filterBox, "PlaceholderColor3", "TextMuted")
 
     local listScroll = win:_new("ScrollingFrame", {
         Position = UDim2.fromOffset(0, 0),
@@ -2734,22 +3235,28 @@ function Elements.Dropdown(win, tab, opts: any)
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(),
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = theme.SubText,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = theme.TextMuted,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ScrollBarImageTransparency = 0.4,
         ZIndex = 8,
     }, optionsFrame)
-    win:_bind(listScroll, "ScrollBarImageColor3", "SubText")
+    win:_bind(listScroll, "ScrollBarImageColor3", "TextMuted")
 
-    local headerHit = win:_new("TextButton", {
-        Position = UDim2.fromOffset(0, 0),
-        Size = UDim2.new(1, 0, 0, headerH),
+    local emptyLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(0, listPad),
+        Size = UDim2.new(1, 0, 0, 24),
         BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 10,
-    }, card)
+        Text = "No results",
+        FontFace = FONT,
+        TextSize = 11,
+        TextColor3 = theme.TextMuted,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Visible = false,
+        ZIndex = 9,
+    }, optionsFrame)
+    win:_bind(emptyLabel, "TextColor3", "TextMuted")
 
     local expanded = false
     local headerHovered = false
@@ -2776,16 +3283,19 @@ function Elements.Dropdown(win, tab, opts: any)
 
     local function relayout()
         local visibleRows = math.min(#filtered, MAX_VISIBLE_ROWS)
-        local rowsH = visibleRows * rowH + listPad * 2
+        local isEmpty = #filtered == 0
+        local rowsH = isEmpty and 24 or (visibleRows * rowH + math.max(0, visibleRows - 1) * rowGap)
+        rowsH = rowsH + listPad * 2
         local filterOffset = showFilter and filterH or 0
         listHeight = filterOffset + rowsH
         filterBox.Visible = showFilter
-        optionsFrame.Position = UDim2.fromOffset(SPACE_2, headerH + descExtra)
-        optionsFrame.Size = UDim2.new(1, -16, 0, listHeight)
+        emptyLabel.Visible = isEmpty
+        optionsFrame.Position = UDim2.fromOffset(0, headerH + descExtra + 6)
+        optionsFrame.Size = UDim2.new(1, 0, 0, listHeight)
         listScroll.Position = UDim2.fromOffset(0, filterOffset)
         listScroll.Size = UDim2.new(1, 0, 0, rowsH)
-        listScroll.CanvasSize = UDim2.new(0, 0, 0, #filtered * rowH + listPad * 2)
-        card.Size = UDim2.new(1, 0, 0, headerH + descExtra + (expanded and listHeight or 0))
+        listScroll.CanvasSize = UDim2.new(0, 0, 0, isEmpty and 0 or (#filtered * (rowH + rowGap) - rowGap + listPad * 2))
+        card.Size = UDim2.new(1, 0, 0, headerH + descExtra + (expanded and (6 + listHeight) or 0))
     end
 
     local function getSelectedArray(): { string }
@@ -2821,14 +3331,21 @@ function Elements.Dropdown(win, tab, opts: any)
             return
         end
         local t = Library._theme
-        local fill = (headerHovered or expanded) and t.Elevated or t.Surface
-        card.BackgroundColor3 = fill
-        if cardPlate then
-            cardPlate.ImageColor3 = fill
-        end
+        local active = headerHovered or expanded
+        headerHit.BackgroundColor3 = active and t.ElevatedHover or t.Elevated
+        headerHit.BackgroundTransparency = 0.15
+        fieldStroke.Color = expanded and t.Accent or t.Stroke
+        fieldStroke.Transparency = expanded and 0.2 or (active and math.max(0, t.StrokeTransparency - 0.1) or (t.StrokeTransparency + 0.1))
+        optionsStroke.Transparency = math.max(0, t.StrokeTransparency - 0.15)
+        optionsFrame.BackgroundColor3 = t.Elevated
         selectedLabel.Text = displayText()
-        local hasSelection = multiple and (#getSelectedArray() > 0) or (not multiple and singleValue ~= nil)
-        selectedLabel.TextColor3 = hasSelection and t.Text or t.SubText
+        local selectedCount = multiple and #getSelectedArray() or 0
+        local hasSelection = multiple and (selectedCount > 0) or (not multiple and singleValue ~= nil)
+        selectedLabel.TextColor3 = hasSelection and t.Text or (t.TextMuted or t.SubText)
+        local many = multiple and selectedCount > 0
+        badge.Visible = many
+        badgeLabel.Text = many and tostring(selectedCount) or ""
+        selectedLabel.Size = UDim2.new(1, many and -76 or -54, 1, 0)
         paintChevron(expanded, t)
         for index, row in ipairs(rows) do
             local isSelected
@@ -2837,10 +3354,15 @@ function Elements.Dropdown(win, tab, opts: any)
             else
                 isSelected = singleValue == row.option
             end
-            row.button.BackgroundColor3 = t.Interactive
-            row.button.BackgroundTransparency = (hoveredRow == index) and 0.45 or 1
-            row.button.TextColor3 = isSelected and t.Accent or t.SubText
+            row.button.BackgroundColor3 = t.ElevatedHover
+            row.button.BackgroundTransparency = (hoveredRow == index) and 0 or (isSelected and 0.55 or 1)
+            row.button.TextColor3 = isSelected and t.Text or (t.TextDim or t.SubText)
             row.tick.Visible = isSelected == true
+            if row.tickIsText then
+                row.tick.TextColor3 = t.Accent
+            else
+                row.tick.ImageColor3 = t.Accent
+            end
         end
     end
 
@@ -2860,36 +3382,38 @@ function Elements.Dropdown(win, tab, opts: any)
         hoveredRow = nil
         for index, option in ipairs(filtered) do
             local rowBtn = win:_new("TextButton", {
-                Position = UDim2.fromOffset(0, listPad + (index - 1) * rowH),
-                Size = UDim2.new(1, 0, 0, rowH),
-                BackgroundColor3 = theme.Interactive,
+                Position = UDim2.fromOffset(5, listPad + (index - 1) * (rowH + rowGap)),
+                Size = UDim2.new(1, -10, 0, rowH),
+                BackgroundColor3 = theme.ElevatedHover,
                 BackgroundTransparency = 1,
                 BorderSizePixel = 0,
                 Text = option,
-                Font = FONT_MED,
+                FontFace = FONT_MED,
                 TextSize = 12,
-                TextColor3 = theme.SubText,
+                TextColor3 = theme.TextDim,
                 TextXAlignment = Enum.TextXAlignment.Left,
+                TextYAlignment = Enum.TextYAlignment.Center,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 AutoButtonColor = false,
                 ZIndex = 9,
             }, listScroll)
+            win:_corner(rowBtn, 5)
             win:_new("UIPadding", {
-                PaddingLeft = UDim.new(0, SPACE_4),
-                PaddingRight = UDim.new(0, 26),
+                PaddingLeft = UDim.new(0, 26),
+                PaddingRight = UDim.new(0, 8),
             }, rowBtn)
-            local tick = win:_new("Frame", {
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -13, 0.5, 0),
-                Size = UDim2.fromOffset(6, 6),
-                BackgroundColor3 = theme.Accent,
-                BorderSizePixel = 0,
+            local tick, tickIsText = createIcon(win, rowBtn, "check", 12, {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0, 13, 0.5, 0),
                 Visible = false,
                 ZIndex = 10,
-            }, rowBtn)
-            win:_corner(tick, R_PANEL)
-            win:_bind(tick, "BackgroundColor3", "Accent")
-            local row = { button = rowBtn, tick = tick, option = option }
+            })
+            if tickIsText then
+                tick.TextColor3 = theme.Accent
+            else
+                tick.ImageColor3 = theme.Accent
+            end
+            local row = { button = rowBtn, tick = tick, tickIsText = tickIsText == true, option = option }
             rows[index] = row
             rowConns[#rowConns + 1] = rowBtn.MouseEnter:Connect(function()
                 hoveredRow = index
@@ -3216,34 +3740,36 @@ function Elements.ColorPicker(win, tab, opts: any)
     local currentColor = Color3.fromHSV(h, s, v)
     local lastCommitted = currentColor
 
-    local headerH = 44
-    local pickerH = 214
+    local titleH = 20
+    local fieldY = 26
+    local fieldH = 28
+    local headerH = fieldY + fieldH
+    local pickerH = 218
 
     local card, cardPlate = makeCard(win, tab, headerH)
-    -- 124 keeps the label 8 px clear of the 104 px swatch chip at the right edge.
-    local nameLabel = makeNameLabel(win, card, title, 124, headerH)
+    local nameLabel = makeNameLabel(win, card, title, 124, titleH)
 
-    -- Neutral readout chip: colour lives in a 12 px square, hex in mono text.
-    local SWATCH_W = 104
-    local swatchChip = win:_new("Frame", {
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -SPACE_3, 0, 22),
-        Size = UDim2.fromOffset(SWATCH_W, 24),
-        BackgroundColor3 = theme.Input,
+    -- Oasis field: full-width h28 r6 with a 32x18 colour swatch and hex readout.
+    local swatchChip = win:_new("TextButton", {
+        Position = UDim2.fromOffset(0, fieldY),
+        Size = UDim2.new(1, 0, 0, fieldH),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0.15,
         BorderSizePixel = 0,
-        ZIndex = 8,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
     }, card)
     win:_corner(swatchChip, R_CHIP)
-    win:_stroke(swatchChip, 1)
-    win:_bind(swatchChip, "BackgroundColor3", "Input")
+    local fieldStroke = win:_stroke(swatchChip, 1)
     local swatch = win:_new("Frame", {
-        Position = UDim2.fromOffset(8, 6),
-        Size = UDim2.fromOffset(12, 12),
+        Position = UDim2.fromOffset(10, 5),
+        Size = UDim2.fromOffset(32, 18),
         BackgroundColor3 = currentColor,
         BorderSizePixel = 0,
-        ZIndex = 9,
+        ZIndex = 11,
     }, swatchChip)
-    win:_corner(swatch, R_MICRO)
+    win:_corner(swatch, 5)
     win:_new("UIStroke", {
         Thickness = 1,
         Color = theme.Shadow,
@@ -3251,24 +3777,24 @@ function Elements.ColorPicker(win, tab, opts: any)
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, swatch)
     local swatchLabel = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(26, 0),
-        Size = UDim2.fromOffset(56, 24),
+        Position = UDim2.fromOffset(50, 0),
+        Size = UDim2.new(1, -100, 1, 0),
         BackgroundTransparency = 1,
         Text = "",
-        Font = FONT_CODE,
+        FontFace = FONT_CODE,
         TextSize = 11,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 9,
+        ZIndex = 11,
     }, swatchChip)
     win:_bind(swatchLabel, "TextColor3", "Text")
 
-    local chevron, chevronIsText, chevronTintKey = createIcon(win, card, "chevron-down", 11, {
+    local chevron, chevronIsText, chevronTintKey = createIcon(win, swatchChip, "chevron-down", 14, {
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -(SPACE_3 + 10), 0, 22),
-        ZIndex = 9,
+        Position = UDim2.new(1, -8, 0.5, 0),
+        ZIndex = 11,
     })
     local chevronTintable = chevronIsText or chevronTintKey ~= nil
     local function paintChevron(expandedNow: boolean, t: any)
@@ -3279,7 +3805,7 @@ function Elements.ColorPicker(win, tab, opts: any)
         if not chevronTintable then
             return
         end
-        local tint = expandedNow and t.Accent or t.SubText
+        local tint = expandedNow and t.Accent or (t.TextMuted or t.SubText)
         if chevronIsText then
             chevron.TextColor3 = tint
         else
@@ -3287,36 +3813,30 @@ function Elements.ColorPicker(win, tab, opts: any)
         end
     end
 
-    local headerHit = win:_new("TextButton", {
-        Size = UDim2.new(1, 0, 0, headerH),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 10,
-    }, card)
+    local headerHit = swatchChip
 
     local picker = win:_new("Frame", {
-        Position = UDim2.fromOffset(0, headerH),
+        Position = UDim2.fromOffset(0, headerH + 6),
         Size = UDim2.new(1, 0, 0, pickerH),
         BackgroundColor3 = theme.Elevated,
         BorderSizePixel = 0,
         Visible = false,
         ZIndex = 7,
     }, card)
-    win:_corner(picker, R_PANEL)
-    win:_stroke(picker, 1)
+    win:_corner(picker, R_CARD)
+    local pickerStroke = win:_stroke(picker, 1)
     win:_bind(picker, "BackgroundColor3", "Elevated")
 
     -- SV square (saturation X, value Y): hue base + white and black washes.
     local sv = win:_new("Frame", {
-        Position = UDim2.fromOffset(12, 10),
-        Size = UDim2.new(1, -24, 0, 92),
+        Position = UDim2.fromOffset(8, 8),
+        Size = UDim2.new(1, -16, 0, 132),
         BackgroundColor3 = Color3.fromHSV(h, 1, 1),
         BorderSizePixel = 0,
         ClipsDescendants = true,
         ZIndex = 8,
     }, picker)
-    win:_corner(sv, R_CHIP)
+    win:_corner(sv, 5)
     win:_new("UIGradient", {
         Color = ColorSequence.new(Color3.new(1, 1, 1)),
         Transparency = NumberSequence.new({
@@ -3341,28 +3861,29 @@ function Elements.ColorPicker(win, tab, opts: any)
     local svMarker = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(s, 1 - v),
-        Size = UDim2.fromOffset(12, 12),
-        BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(10, 10),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
         ZIndex = 11,
     }, sv)
-    win:_corner(svMarker, 6)
+    win:_corner(svMarker, 99)
     win:_new("UIStroke", {
-        Thickness = 2,
-        Color = Color3.new(1, 1, 1),
-        Transparency = 0.1,
+        Thickness = 1,
+        Color = Color3.new(0, 0, 0),
+        Transparency = 0.35,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, svMarker)
 
-    -- Hue spectrum bar: fixed slices, no gradients.
+    -- Hue spectrum bar: fixed slices, no gradients. h10 pill at y148.
     local hueBar = win:_new("Frame", {
-        Position = UDim2.fromOffset(12, 108),
-        Size = UDim2.new(1, -24, 0, 12),
+        Position = UDim2.fromOffset(8, 148),
+        Size = UDim2.new(1, -16, 0, 10),
         BackgroundColor3 = Color3.fromRGB(255, 0, 0),
         BorderSizePixel = 0,
         ClipsDescendants = true,
         ZIndex = 8,
     }, picker)
-    win:_corner(hueBar, 6)
+    win:_corner(hueBar, 99)
     local HUE_SLICES = 24
     for sliceIndex = 0, HUE_SLICES - 1 do
         win:_new("Frame", {
@@ -3376,133 +3897,82 @@ function Elements.ColorPicker(win, tab, opts: any)
 
     local hueMarker = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0, 12, 0, 114),
-        Size = UDim2.fromOffset(8, 16),
-        BackgroundColor3 = theme.Knob,
+        Position = UDim2.new(0, 8, 0, 153),
+        Size = UDim2.fromOffset(6, 14),
+        BackgroundColor3 = Color3.new(1, 1, 1),
         BorderSizePixel = 0,
         ZIndex = 12,
     }, picker)
-    win:_corner(hueMarker, R_CHIP)
-    win:_bind(hueMarker, "BackgroundColor3", "Knob")
-    local hueStroke = win:_new("UIStroke", {
+    win:_corner(hueMarker, 99)
+    win:_new("UIStroke", {
         Thickness = 1,
-        Color = theme.Shadow,
-        Transparency = 0.45,
+        Color = Color3.new(0, 0, 0),
+        Transparency = 0.35,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, hueMarker)
-    win:_bind(hueStroke, "Color", "Shadow")
 
-    -- RGB row: three equal columns that stretch with the card width, so the
-    -- picker fits a 2-column module card (~300 px) and a floating panel alike.
-    local function makePickerLabel(parent: Instance, text: string, x: UDim, y: number, height: number)
-        local label = win:_new("TextLabel", {
-            Position = UDim2.new(x.Scale, x.Offset, 0, y),
-            Size = UDim2.new(parent == picker and 1 or 1, 0, 0, height),
-            BackgroundTransparency = 1,
-            Text = text,
-            Font = FONT_MED,
-            TextSize = 11,
-            TextColor3 = theme.SubText,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextYAlignment = Enum.TextYAlignment.Center,
-            ZIndex = 8,
-        }, parent)
-        win:_bind(label, "TextColor3", "SubText")
-        return label
-    end
-
-    local function makePickerBox(x: UDim2, width: UDim2, y: number, height: number, codeFont: boolean?)
+    -- Inputs row h24: hex flex field + R/G/B 34px fields, matching Oasis popup.
+    local function makePickerBox(x: UDim2, widthScale: number, widthOffset: number, anchorX: number)
         local box = win:_new("TextBox", {
+            AnchorPoint = Vector2.new(anchorX, 0),
             Position = x,
-            Size = UDim2.new(width.Scale, width.Offset, 0, height),
-            BackgroundColor3 = theme.Input,
+            Size = UDim2.new(widthScale, widthOffset, 0, 24),
+            BackgroundColor3 = theme.Elevated,
+            BackgroundTransparency = 0.15,
             BorderSizePixel = 0,
             Text = "",
-            Font = FONT,
-            TextSize = 12,
+            FontFace = FONT_MED,
+            TextSize = 11,
             TextColor3 = theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
             ClearTextOnFocus = false,
             ZIndex = 8,
         }, picker)
-        if codeFont then
-            box.Font = FONT_CODE
-        end
-        win:_corner(box, R_CHIP)
+        win:_corner(box, 5)
         win:_stroke(box, 1)
         win:_new("UIPadding", {
-            PaddingLeft = UDim.new(0, 7),
-            PaddingRight = UDim.new(0, 7),
+            PaddingLeft = UDim.new(0, 4),
+            PaddingRight = UDim.new(0, 4),
         }, box)
-        win:_bind(box, "BackgroundColor3", "Input")
+        win:_bind(box, "BackgroundColor3", "Elevated")
         win:_bind(box, "TextColor3", "Text")
         return box
     end
 
-    local function colX(index: number): UDim
-        -- Columns start at 12 px + index * (W - 16) / 3.
-        return UDim.new(index / 3, 12 - index * (16 / 3))
-    end
-
-    local rgbY = 130
-    local colW = UDim.new(1 / 3, -(40 / 3))
-    local rBox, gBox, bBox
-    do
-        local channels = { { "R", 0 }, { "G", 1 }, { "B", 2 } }
-        local boxes = {}
-        for _, ch in ipairs(channels) do
-            local label = makePickerLabel(picker, ch[1], colX(ch[2]), rgbY, 14)
-            label.Size = UDim2.new(1 / 3, -(40 / 3), 0, 14)
-            label.TextXAlignment = Enum.TextXAlignment.Left
-            boxes[ch[2]] = makePickerBox(UDim2.new(colX(ch[2]).Scale, colX(ch[2]).Offset, 0, rgbY + 16), colW, rgbY + 16, 26, false)
-            boxes[ch[2]].TextXAlignment = Enum.TextXAlignment.Center
-        end
-        rBox, gBox, bBox = boxes[0], boxes[1], boxes[2]
-    end
-
-    local hexRowY = 178
-    local hexLabel = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(12, hexRowY),
-        Size = UDim2.fromOffset(26, 26),
-        BackgroundTransparency = 1,
-        Text = "Hex",
-        Font = FONT_MED,
-        TextSize = 11,
-        TextColor3 = theme.SubText,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextYAlignment = Enum.TextYAlignment.Center,
-        ZIndex = 8,
-    }, picker)
-    win:_bind(hexLabel, "TextColor3", "SubText")
-    local hexBox = makePickerBox(UDim2.new(0, 40, 0, hexRowY), UDim.new(0, 92), hexRowY, 26, true)
-    hexBox.TextXAlignment = Enum.TextXAlignment.Center
+    local rgbY = 166
+    local hexBox = makePickerBox(UDim2.new(0, 8, 0, rgbY), 1, -130, 0)
+    local rBox = makePickerBox(UDim2.new(1, -118, 0, rgbY), 0, 34, 1)
+    local gBox = makePickerBox(UDim2.new(1, -80, 0, rgbY), 0, 34, 1)
+    local bBox = makePickerBox(UDim2.new(1, -42, 0, rgbY), 0, 34, 1)
 
     local hsvLabel = win:_new("TextLabel", {
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -12, 0, hexRowY),
-        Size = UDim2.new(0, 160, 0, 26),
+        Position = UDim2.new(1, -8, 0, 196),
+        Size = UDim2.new(1, -16, 0, 14),
         BackgroundTransparency = 1,
         Text = "",
-        Font = FONT,
-        TextSize = 11,
-        TextColor3 = theme.SubText,
+        FontFace = FONT,
+        TextSize = 10,
+        TextColor3 = theme.TextMuted,
         TextXAlignment = Enum.TextXAlignment.Right,
         TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 8,
     }, picker)
-    win:_bind(hsvLabel, "TextColor3", "SubText")
+    win:_bind(hsvLabel, "TextColor3", "TextMuted")
 
     local svHit = win:_new("TextButton", {
-        Position = UDim2.fromOffset(12, 10),
-        Size = UDim2.new(1, -24, 0, 92),
+        Position = UDim2.fromOffset(8, 8),
+        Size = UDim2.new(1, -16, 0, 132),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
         ZIndex = 13,
     }, picker)
     local hueHit = win:_new("TextButton", {
-        Position = UDim2.fromOffset(12, 102),
-        Size = UDim2.new(1, -24, 0, 24),
+        Position = UDim2.fromOffset(8, 141),
+        Size = UDim2.new(1, -16, 0, 24),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
@@ -3517,8 +3987,8 @@ function Elements.ColorPicker(win, tab, opts: any)
     local el: any
 
     local function relayoutPicker()
-        picker.Position = UDim2.fromOffset(0, headerH + descExtra)
-        card.Size = UDim2.new(1, 0, 0, headerH + descExtra + (expanded and pickerH or 0))
+        picker.Position = UDim2.fromOffset(0, headerH + descExtra + 6)
+        card.Size = UDim2.new(1, 0, 0, headerH + descExtra + (expanded and (6 + pickerH) or 0))
     end
 
     local function paintHeader()
@@ -3526,11 +3996,12 @@ function Elements.ColorPicker(win, tab, opts: any)
             return
         end
         local t = Library._theme
-        local fill = (headerHovered or expanded) and t.Interactive or t.Elevated
-        card.BackgroundColor3 = fill
-        if cardPlate then
-            cardPlate.ImageColor3 = fill
-        end
+        local active = headerHovered or expanded
+        headerHit.BackgroundColor3 = active and t.ElevatedHover or t.Elevated
+        headerHit.BackgroundTransparency = 0.15
+        fieldStroke.Color = expanded and t.Accent or t.Stroke
+        fieldStroke.Transparency = expanded and 0.2 or (active and math.max(0, t.StrokeTransparency - 0.1) or (t.StrokeTransparency + 0.1))
+        pickerStroke.Transparency = math.max(0, t.StrokeTransparency - 0.15)
         paintChevron(expanded, t)
     end
 
@@ -3542,9 +4013,9 @@ function Elements.ColorPicker(win, tab, opts: any)
         svMarker.Position = UDim2.fromScale(s, 1 - v)
         local barWidth = hueBar.AbsoluteSize.X
         if barWidth <= 0 then
-            barWidth = math.max(40, picker.AbsoluteSize.X - 24)
+            barWidth = math.max(40, picker.AbsoluteSize.X - 16)
         end
-        hueMarker.Position = UDim2.new(0, 12 + h * barWidth, 0, 114)
+        hueMarker.Position = UDim2.new(0, 8 + h * barWidth, 0, 153)
         swatch.BackgroundColor3 = currentColor
         local ri = math.clamp(math.floor(currentColor.R * 255 + 0.5), 0, 255)
         local gi = math.clamp(math.floor(currentColor.G * 255 + 0.5), 0, 255)
@@ -3562,7 +4033,7 @@ function Elements.ColorPicker(win, tab, opts: any)
             math.floor(s * 100 + 0.5),
             math.floor(v * 100 + 0.5)
         )
-        hsvLabel.TextColor3 = t.SubText
+        hsvLabel.TextColor3 = t.TextMuted or t.SubText
         paintHeader()
     end
 
@@ -3719,8 +4190,8 @@ function Elements.ColorPicker(win, tab, opts: any)
     -- Swatch chip doubles as a copy-hex button: click copies RRGGBB, label
     -- confirms for a beat, then restores the live hex readout.
     local copyHit = win:_new("TextButton", {
-        Position = UDim2.fromOffset(0, 0),
-        Size = UDim2.fromScale(1, 1),
+        Position = UDim2.fromOffset(10, 5),
+        Size = UDim2.fromOffset(32, 18),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,

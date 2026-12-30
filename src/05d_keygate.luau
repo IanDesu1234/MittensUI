@@ -63,13 +63,12 @@
     local function buildKeyOverlay(): Frame
         local overlay = win:_new("Frame", {
             Size = UDim2.fromScale(1, 1),
-            BackgroundColor3 = theme.Background,
-            BackgroundTransparency = 0.72,
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = 0.45,
             BorderSizePixel = 0,
             Active = true,
             ZIndex = 200,
         }, gui)
-        win:_bind(overlay, "BackgroundColor3", "Background")
         winMaid:Add(overlay)
 
         local cardShadow = win:_new("Frame", {
@@ -89,10 +88,11 @@
             Position = UDim2.fromScale(0.5, 0.5),
             Size = UDim2.fromOffset(380, 304),
             BackgroundColor3 = theme.Elevated,
+            BackgroundTransparency = 0,
             BorderSizePixel = 0,
             ZIndex = 201,
         }, overlay)
-        win:_corner(card, R_SHEET)
+        win:_corner(card, R_PANEL)
         win:_stroke(card, 1)
         win:_bind(card, "BackgroundColor3", "Elevated")
 
@@ -123,8 +123,8 @@
             Size = UDim2.new(1, 0, 0, 22),
             BackgroundTransparency = 1,
             Text = tostring(keySettings.Title or "Key System"),
-            Font = FONT_BOLD,
-            TextSize = 18,
+            FontFace = FONT_BOLD,
+            TextSize = 15,
             TextColor3 = theme.Text,
             TextXAlignment = Enum.TextXAlignment.Center,
             ZIndex = 202,
@@ -136,43 +136,44 @@
             Size = UDim2.new(1, 0, 0, 16),
             BackgroundTransparency = 1,
             Text = tostring(keySettings.Subtitle or "Enter your key to continue"),
-            Font = FONT,
-            TextSize = 13,
-            TextColor3 = theme.SubText,
+            FontFace = FONT,
+            TextSize = 12,
+            TextColor3 = theme.TextDim,
             TextXAlignment = Enum.TextXAlignment.Center,
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 202,
         }, card)
-        win:_bind(kSub, "TextColor3", "SubText")
+        win:_bind(kSub, "TextColor3", "TextDim")
 
         local keyBox = win:_new("TextBox", {
             Position = UDim2.new(0, 40, 0, 126),
             Size = UDim2.new(1, -80, 0, 36),
-            BackgroundColor3 = theme.Input,
+            BackgroundColor3 = theme.Surface,
+            BackgroundTransparency = 0,
             BorderSizePixel = 0,
             Text = "",
             PlaceholderText = "Paste key",
-            PlaceholderColor3 = theme.SubText,
+            PlaceholderColor3 = theme.TextMuted,
             TextColor3 = theme.Text,
-            Font = FONT_CODE,
-            TextSize = 13,
+            FontFace = FONT_MED,
+            TextSize = 12,
             ClearTextOnFocus = false,
             ZIndex = 202,
         }, card)
-        win:_corner(keyBox, R_CHIP)
+        win:_corner(keyBox, R_CARD)
         local keyStroke = win:_stroke(keyBox, 1)
         win:_new("UIPadding", {
-            PaddingLeft = UDim.new(0, 10),
-            PaddingRight = UDim.new(0, 10),
+            PaddingLeft = UDim.new(0, 12),
+            PaddingRight = UDim.new(0, 12),
         }, keyBox)
-        win:_bind(keyBox, "BackgroundColor3", "Input")
+        win:_bind(keyBox, "BackgroundColor3", "Surface")
         win:_bind(keyBox, "TextColor3", "Text")
-        win:_bind(keyBox, "PlaceholderColor3", "SubText")
+        win:_bind(keyBox, "PlaceholderColor3", "TextMuted")
 
         local keyFocused = false
         local function paintKeyStroke()
             local current = lib._theme
-            keyBox.BackgroundColor3 = keyFocused and current.Input:Lerp(current.Elevated, 0.5) or current.Input
+            keyBox.BackgroundColor3 = keyFocused and current.Surface:Lerp(current.Elevated, 0.5) or current.Surface
             keyStroke.Color = keyFocused and current.Accent or current.Stroke
             keyStroke.Transparency = keyFocused and 0.15 or current.StrokeTransparency
         end
@@ -191,7 +192,7 @@
             Size = UDim2.new(1, -80, 0, 16),
             BackgroundTransparency = 1,
             Text = "",
-            Font = FONT,
+            FontFace = FONT,
             TextSize = 11,
             TextColor3 = theme.Danger,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -204,16 +205,16 @@
             Size = UDim2.new(1, -80, 0, 40),
             BackgroundTransparency = 1,
             Text = tostring(keySettings.Note or "Enter a valid key above to unlock the interface."),
-            Font = FONT,
+            FontFace = FONT,
             TextSize = 11,
-            TextColor3 = theme.SubText,
+            TextColor3 = theme.TextDim,
             TextWrapped = true,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Top,
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 202,
         }, card)
-        win:_bind(noteLabel, "TextColor3", "SubText")
+        win:_bind(noteLabel, "TextColor3", "TextDim")
 
         local btnRow = win:_new("Frame", {
             Position = UDim2.fromOffset(0, 246),
@@ -231,13 +232,13 @@
 
         local function makeKeyButton(text: string, primary: boolean, order: number)
             local btn = win:_new("TextButton", {
-                Size = UDim2.new(0, 0, 0, 32),
+                Size = UDim2.new(0, 0, 0, 34),
                 AutomaticSize = Enum.AutomaticSize.X,
-                BackgroundColor3 = primary and theme.Accent or theme.Interactive,
+                BackgroundColor3 = primary and theme.Accent or theme.ElevatedHover,
                 BorderSizePixel = 0,
                 Text = text,
-                Font = FONT_MED,
-                TextSize = 13,
+                FontFace = FONT_MED,
+                TextSize = 12,
                 TextColor3 = primary and theme.OnAccent or theme.Text,
                 AutoButtonColor = false,
                 LayoutOrder = order,
@@ -252,7 +253,7 @@
                 win:_bind(btn, "BackgroundColor3", "Accent")
                 win:_bind(btn, "TextColor3", "OnAccent")
             else
-                win:_bind(btn, "BackgroundColor3", "Interactive")
+                win:_bind(btn, "BackgroundColor3", "ElevatedHover")
                 win:_bind(btn, "TextColor3", "Text")
             end
             return btn

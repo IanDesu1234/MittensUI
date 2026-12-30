@@ -9,15 +9,25 @@ local Players = game:GetService("Players")
 local TextService = game:GetService("TextService")
 local RunService = game:GetService("RunService")
 
--- Typography — four font tokens (§5). Nothing else in this file assigns Enum.Font.
---   FONT      body, paragraphs, inputs, notification content, footer
---   FONT_MED  card labels, tab labels, buttons, chips, captions
---   FONT_BOLD window name, loading/page titles, section headers, card titles, toast title
---   FONT_CODE numeric readouts, console lines, keybind names, key-gate input
-local FONT = Enum.Font.Gotham
-local FONT_MED = Enum.Font.GothamMedium
-local FONT_BOLD = Enum.Font.GothamBold
-local FONT_CODE = Enum.Font.Code
+-- Typography — four FontFace tokens (Ubuntu family, Oasis parity §5). Every text
+-- object assigns FontFace = FONT*; TextService measurement uses FONT_ENUM.
+--   FONT      body, paragraphs, inputs, notification content, footer (Ubuntu Regular)
+--   FONT_MED  card labels, tab labels, buttons, chips, captions  (Ubuntu Medium)
+--   FONT_BOLD window name, loading/page titles, section headers, card titles (Ubuntu SemiBold)
+--   FONT_CODE numeric readouts, console lines, keybind names, key-gate input (Roboto Mono)
+local UBUNTU_FAMILY = "rbxasset://fonts/families/Ubuntu.json"
+local MONO_FAMILY = "rbxasset://fonts/families/RobotoMono.json"
+local FONT = Font.new(UBUNTU_FAMILY, Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+local FONT_MED = Font.new(UBUNTU_FAMILY, Enum.FontWeight.Medium, Enum.FontStyle.Normal)
+local FONT_BOLD = Font.new(UBUNTU_FAMILY, Enum.FontWeight.SemiBold, Enum.FontStyle.Normal)
+local FONT_CODE = Font.new(MONO_FAMILY, Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+-- Enum equivalents purely for TextService:GetTextSize (it takes Enum.Font, not Font).
+local FONT_ENUM = {
+    FONT = Enum.Font.Ubuntu,
+    FONT_MED = Enum.Font.Ubuntu,
+    FONT_BOLD = Enum.Font.Ubuntu,
+    FONT_CODE = Enum.Font.RobotoMono,
+}
 
 -- Resolved theme shape after normalizeTheme(): every field present and typed.
 -- WindowTransparency and Radius are style tokens carried with the theme.
@@ -122,74 +132,83 @@ local METRICS = {
 --==================================================================================
 
 local CONFIG_SCHEMA_VERSION = 3
-local WINDOW_WIDTH = 920
-local WINDOW_HEIGHT = 580
-local WINDOW_MIN_WIDTH = 660
-local WINDOW_MIN_HEIGHT = 420
-local SIDEBAR_WIDTH = 168
-local TOPBAR_HEIGHT = 52
-local PAGE_HEADER_HEIGHT = 54
-local ELEMENT_GAP = 8
+-- Oasis parity geometry (OasisUI components/Window.lua, Page.lua, Module.lua).
+local WINDOW_WIDTH = 780
+local WINDOW_HEIGHT = 520
+local WINDOW_MIN_WIDTH = 560
+local WINDOW_MIN_HEIGHT = 380
+local SIDEBAR_WIDTH = 164
+local TOPBAR_HEIGHT = 50
+local PAGE_HEADER_HEIGHT = 12
+local ELEMENT_GAP = 6
 
--- Card grid (Oasis-inspired module cards inside tabs and sub-tabs).
+-- Card grid (Oasis module cards: 2 columns, 10px gap, 1/6/14/1 column padding).
 local CARD_HEADER_HEIGHT = METRICS.CardHeader
-local CARD_GAP = 12
-local CARD_PAD_X = 8
-local CARD_PAD_BOTTOM = 8
+local CARD_GAP = 10
+local CARD_PAD_X = 12
+local CARD_PAD_BOTTOM = 12
 local CARD_PLACEHOLDER_HEIGHT = METRICS.Row
-local FLOAT_WIDTH = 288
-local FLOAT_MIN_WIDTH = 220
+local CARD_OPTIONS_PAD_TOP = 2
+local CARD_OPTIONS_GAP = 9
+local FLOAT_WIDTH = 260
+local FLOAT_MIN_WIDTH = 180
 local FLOAT_MAX_WIDTH = 560
 local FLOAT_GRIP = 14
 local FLOAT_SNAP_DIST = 14
 local FLOAT_EDGE = 8
-local FLOAT_HEADER_HEIGHT = 32
-local FLOAT_PAD = 6
-local COLUMN_3_MIN_WIDTH = 820
--- Stage 5B responsive thresholds: single-column content, compact sidebar rail,
--- and the minimum window size used by fit-to-viewport and resize handles.
-local COLUMN_1_MAX_WIDTH = 520
-local COMPACT_WIDTH = 760
+local FLOAT_HEADER_HEIGHT = 34
+local FLOAT_PAD = 10
+-- Oasis pages are always two columns; the 3-col / 1-col breakpoints are disabled.
+local COLUMN_3_MIN_WIDTH = 1e9
+local COLUMN_1_MAX_WIDTH = 0
+local COMPACT_WIDTH = 680
 local SIDEBAR_COMPACT_WIDTH = 56
 local WINDOW_MARGIN = 12
 local WINDOW_FIT_MIN_WIDTH = 320
 local WINDOW_FIT_MIN_HEIGHT = 280
 local WINDOW_RESIZE_GRIP = 8
-local SUBTAB_HEIGHT = 44
+local SUBTAB_HEIGHT = 30
+local SUBTAB_PAGE_OFFSET = 38
 local SEARCH_DEBOUNCE = 0.05
 
--- Spacing scale (4-pt grid, §6.1).
+-- Oasis surface-tint constants (tokens, not colours).
+local SURFACE_TRANSPARENCY = 0.30
+local ELEVATED_TRANSPARENCY = 0.15
+local WINDOW_TRANSPARENCY = 0.06
+
+-- Spacing (Oasis 4-pt-ish scale).
 local SPACE_1 = 4
 local SPACE_2 = 8
 local SPACE_3 = 12
 local SPACE_4 = 16
 local SPACE_5 = 20
 
--- Radius scale (§6.2). These are the only corner radii the file is allowed to use.
-local R_MICRO = 3
+-- Radius scale (Oasis: micro 4-5, chip/field/element 6-8, panel/window 12).
+local R_MICRO = 4
 local R_CHIP = 6
 local R_CARD = 8
 local R_PANEL = 12
-local R_SHEET = 14
+local R_SHEET = 12
+local R_WINDOW = 12
 
--- Notification geometry (§7.2).
-local NOTIFY_WIDTH = 320
+-- Notification geometry (Oasis: 300px wide, 14px corner inset, 8px gap).
+local NOTIFY_WIDTH = 300
 local NOTIFY_GAP = 8
-local NOTIFY_EDGE = 16
+local NOTIFY_EDGE = 14
 
--- Motion (§9). Durations in seconds; Quart Out unless noted.
+-- Motion (§9), Oasis parity timings in seconds. Quint Out unless noted.
 local MOTION = {
-    Show = 0.18,
-    Hover = 0.08,
+    Show = 0.30,
+    Hover = 0.18,
     Press = 0.08,
-    Release = 0.10,
-    PageFade = 0.10,
-    ToastIn = 0.35,
-    ToastOut = 0.22,
-    Collapse = 0.20,
+    Release = 0.14,
+    PageFade = 0.30,
+    ToastIn = 0.45,
+    ToastOut = 0.35,
+    Collapse = 0.28,
     Reorder = 0.20,
     SubTab = 0.18,
-    Float = 0.20,
+    Float = 0.25,
     Snap = 0.14,
     SubTabFade = 0.15,
 }
@@ -540,42 +559,48 @@ local Themes: { [string]: any } = {
         Name = "Default",
         Background = Color3.fromRGB(6, 6, 9),
         BackgroundAlt = Color3.fromRGB(36, 38, 46),
-        Surface = Color3.fromRGB(13, 14, 19),
-        Elevated = Color3.fromRGB(25, 27, 35),
-        Interactive = Color3.fromRGB(34, 35, 44),
-        Input = Color3.fromRGB(18, 20, 27),
+        Surface = Color3.fromRGB(12, 12, 16),
+        Elevated = Color3.fromRGB(24, 25, 32),
+        Interactive = Color3.fromRGB(33, 34, 43),
+        Input = Color3.fromRGB(17, 18, 24),
         Text = Color3.fromRGB(232, 233, 240),
-        SubText = Color3.fromRGB(154, 156, 174),
+        SubText = Color3.fromRGB(152, 154, 168),
         Accent = Color3.fromRGB(78, 132, 255),
         AccentAlt = Color3.fromRGB(140, 205, 255),
-        OnAccent = Color3.fromRGB(12, 12, 14),
+        OnAccent = Color3.fromRGB(255, 255, 255),
         Knob = Color3.fromRGB(255, 255, 255),
         Stroke = Color3.fromRGB(88, 92, 110),
-        StrokeTransparency = 0.88,
+        StrokeTransparency = 0.55,
         Danger = Color3.fromRGB(236, 88, 88),
-        Success = Color3.fromRGB(69, 194, 131),
-        Warning = Color3.fromRGB(229, 172, 78),
+        Success = Color3.fromRGB(74, 200, 122),
+        Warning = Color3.fromRGB(244, 182, 62),
+        Divider = Color3.fromRGB(52, 54, 66),
+        SurfaceHover = Color3.fromRGB(20, 20, 26),
+        TextMuted = Color3.fromRGB(98, 100, 114),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
     Slate = {
         Name = "Slate",
         Background = Color3.fromRGB(5, 5, 6),
         BackgroundAlt = Color3.fromRGB(48, 48, 52),
-        Surface = Color3.fromRGB(12, 13, 15),
-        Elevated = Color3.fromRGB(24, 25, 28),
-        Interactive = Color3.fromRGB(34, 35, 41),
-        Input = Color3.fromRGB(19, 20, 23),
+        Surface = Color3.fromRGB(11, 11, 12),
+        Elevated = Color3.fromRGB(24, 24, 27),
+        Interactive = Color3.fromRGB(34, 34, 38),
+        Input = Color3.fromRGB(20, 20, 22),
         Text = Color3.fromRGB(232, 233, 240),
-        SubText = Color3.fromRGB(154, 156, 174),
+        SubText = Color3.fromRGB(152, 154, 168),
         Accent = Color3.fromRGB(222, 222, 228),
         AccentAlt = Color3.fromRGB(120, 120, 130),
         OnAccent = Color3.fromRGB(12, 12, 14),
         Knob = Color3.fromRGB(255, 255, 255),
         Stroke = Color3.fromRGB(92, 92, 100),
-        StrokeTransparency = 0.88,
+        StrokeTransparency = 0.55,
         Danger = Color3.fromRGB(236, 88, 88),
-        Success = Color3.fromRGB(69, 194, 131),
-        Warning = Color3.fromRGB(229, 172, 78),
+        Success = Color3.fromRGB(74, 200, 122),
+        Warning = Color3.fromRGB(244, 182, 62),
+        Divider = Color3.fromRGB(55, 55, 60),
+        SurfaceHover = Color3.fromRGB(20, 20, 22),
+        TextMuted = Color3.fromRGB(98, 100, 110),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
     Light = {
@@ -588,7 +613,7 @@ local Themes: { [string]: any } = {
         Input = Color3.fromRGB(244, 246, 250),
         Text = Color3.fromRGB(24, 26, 34),
         SubText = Color3.fromRGB(92, 98, 116),
-        Accent = Color3.fromRGB(42, 88, 220),
+        Accent = Color3.fromRGB(52, 104, 242),
         AccentAlt = Color3.fromRGB(116, 168, 255),
         OnAccent = Color3.fromRGB(255, 255, 255),
         Knob = Color3.fromRGB(255, 255, 255),
@@ -597,6 +622,9 @@ local Themes: { [string]: any } = {
         Danger = Color3.fromRGB(189, 52, 52),
         Success = Color3.fromRGB(20, 118, 68),
         Warning = Color3.fromRGB(138, 90, 0),
+        Divider = Color3.fromRGB(214, 218, 228),
+        SurfaceHover = Color3.fromRGB(246, 247, 251),
+        TextMuted = Color3.fromRGB(146, 152, 168),
         Shadow = Color3.fromRGB(0, 0, 0),
     },
 }

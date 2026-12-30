@@ -375,45 +375,21 @@ function Library:_notifMount(rec: any)
     rec._colorKey = colorKey
     local typeColor = theme[colorKey] or theme.Accent
 
+    local BODY_TOP = 11
+    local BODY_BOTTOM = 13
+    local TITLE_H = 18
+    local BODY_GAP = 3
+    local leftPad = 46
+
     local title = rec.Title
     local content = rec.Content
     local hasContent = content ~= ""
     local actions = rec.Actions
     local hasActions = type(actions) == "table" and #actions > 0
-    local leftPad = 52
-    local textWidth = NOTIFY_WIDTH - leftPad - 34
-    local contentHeight = 0
-    if hasContent then
-        local ok, bounds = pcall(function()
-            return TextService:GetTextSize(content, 12, FONT, Vector2.new(textWidth, 1000))
-        end)
-        if ok and bounds and typeof(bounds) == "Vector2" then
-            contentHeight = math.clamp(bounds.Y, 16, 68)
-        else
-            contentHeight = 34
-        end
-    end
-
-    local cursor = 12
-    local titleY = cursor
-    cursor += 18
-    local contentY = 0
-    if hasContent then
-        cursor += 4
-        contentY = cursor
-        cursor += contentHeight
-    end
-    local actionsY = 0
-    if hasActions then
-        cursor += 6
-        actionsY = cursor
-        cursor += 24
-    end
-    cursor += 10
-    local toastHeight = cursor + 4
 
     local holder = lib:_new("Frame", {
-        Size = UDim2.new(1, 0, 0, toastHeight),
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
         LayoutOrder = lib._notifOrder,
         ZIndex = 401,
@@ -422,32 +398,32 @@ function Library:_notifMount(rec: any)
     lib._notifOrder += 1
 
     local card = lib:_new("Frame", {
-        Size = UDim2.fromScale(1, 1),
-        Position = UDim2.fromScale(1.15, 0),
+        Size = UDim2.new(1, 0, 0, 0),
+        Position = UDim2.fromOffset(330, 0),
         BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = math.min(ELEVATED_TRANSPARENCY or 0.15, 0.08),
         BorderSizePixel = 0,
         ZIndex = 402,
         ClipsDescendants = false,
     }, holder)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_PANEL) }, card)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, card)
     local cardStroke = lib:_new("UIStroke", {
         Thickness = 1,
         Color = theme.Stroke,
-        Transparency = theme.StrokeTransparency,
+        Transparency = 0.55,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, card)
     bind(card, "BackgroundColor3", "Elevated")
     bind(cardStroke, "Color", "Stroke")
-    bind(cardStroke, "Transparency", "StrokeTransparency")
 
     local accentBar = lib:_new("Frame", {
-        Size = UDim2.new(0, 3, 1, -16),
-        Position = UDim2.new(0, 0, 0, 8),
+        Size = UDim2.new(0, 3, 1, -18),
+        Position = UDim2.fromOffset(9, 9),
         BackgroundColor3 = typeColor,
         BorderSizePixel = 0,
         ZIndex = 403,
     }, card)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_MICRO) }, accentBar)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, 2) }, accentBar)
     rec._accentBar = accentBar
 
     local iconSource = rec.Image
@@ -457,9 +433,9 @@ function Library:_notifMount(rec: any)
     if iconSource == nil or iconSource == "" then
         iconSource = defaultIcon
     end
-    local iconObj, iconIsText = createIcon(lib, card, iconSource, 26, {
+    local iconObj, iconIsText = createIcon(lib, card, iconSource, 16, {
         AnchorPoint = Vector2.new(0, 0),
-        Position = UDim2.fromOffset(14, 13),
+        Position = UDim2.fromOffset(21, 12),
         ZIndex = 404,
     })
     iconObj.ZIndex = 404
@@ -472,11 +448,11 @@ function Library:_notifMount(rec: any)
     rec._iconIsText = iconIsText
 
     local titleLabel = lib:_new("TextLabel", {
-        Position = UDim2.fromOffset(leftPad, titleY),
-        Size = UDim2.new(1, -(leftPad + 34), 0, 18),
+        Position = UDim2.fromOffset(leftPad, BODY_TOP),
+        Size = UDim2.new(1, -(leftPad + 30), 0, TITLE_H),
         BackgroundTransparency = 1,
         Text = title,
-        Font = FONT_BOLD,
+        FontFace = FONT_BOLD,
         TextSize = 13,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -487,24 +463,39 @@ function Library:_notifMount(rec: any)
     bind(titleLabel, "TextColor3", "Text")
     rec._titleLabel = titleLabel
 
+    local textWidth = NOTIFY_WIDTH - leftPad - 30
+    local contentHeight = 0
+    if hasContent then
+        local ok, bounds = pcall(function()
+            return TextService:GetTextSize(content, 12, FONT_ENUM.FONT, Vector2.new(textWidth, 1000))
+        end)
+        if ok and bounds and typeof(bounds) == "Vector2" then
+            contentHeight = math.max(14, math.ceil(bounds.Y))
+        else
+            contentHeight = 16
+        end
+    end
+
     local contentLabel = lib:_new("TextLabel", {
-        Position = UDim2.fromOffset(leftPad, contentY),
-        Size = UDim2.new(1, -(leftPad + 16), 0, hasContent and contentHeight or 0),
+        Position = UDim2.fromOffset(leftPad, BODY_TOP + TITLE_H + BODY_GAP),
+        Size = UDim2.new(1, -(leftPad + 30), 0, contentHeight),
         BackgroundTransparency = 1,
         Text = content,
-        Font = FONT,
+        FontFace = FONT,
         TextSize = 12,
-        TextColor3 = theme.SubText,
+        TextColor3 = theme.TextDim or theme.SubText,
         TextWrapped = true,
+        RichText = true,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Top,
         Visible = hasContent,
         ZIndex = 404,
     }, card)
-    bind(contentLabel, "TextColor3", "SubText")
+    bind(contentLabel, "TextColor3", "TextDim")
     rec._contentLabel = contentLabel
     rec._leftPad = leftPad
 
+    local track, fill
     -- Type color follows theme refreshes and live SetType calls.
     lib:_listenTheme(notifMaid, function(t)
         local c = t[rec._colorKey] or t.Accent
@@ -518,13 +509,19 @@ function Library:_notifMount(rec: any)
                 iconObj.ImageColor3 = c
             end
         end
+        if track and track.Parent then
+            track.BackgroundColor3 = c
+        end
+        if fill and fill.Parent then
+            fill.BackgroundColor3 = c
+        end
     end)
 
     local actionRow = nil
     if hasActions then
         actionRow = lib:_new("Frame", {
-            Position = UDim2.fromOffset(leftPad, actionsY),
-            Size = UDim2.new(1, -(leftPad + 14), 0, 24),
+            Position = UDim2.fromOffset(leftPad, BODY_TOP),
+            Size = UDim2.new(1, -(leftPad + 30), 0, 24),
             BackgroundTransparency = 1,
             ZIndex = 404,
         }, card)
@@ -535,44 +532,39 @@ function Library:_notifMount(rec: any)
             Padding = UDim.new(0, 6),
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, actionRow)
-        rec._relayout = function(extra: number)
-            holder.Size = UDim2.new(1, 0, 0, toastHeight + extra)
-            if actionRow and actionRow.Parent then
-                actionRow.Position = UDim2.fromOffset(leftPad, actionsY + extra)
-            end
-        end
-        local function hoverFill(): Color3
-            local current = lib._theme
-            local light = (current.Background.R * 0.299 + current.Background.G * 0.587 + current.Background.B * 0.114) > 0.6
-            return light and current.Background or current.Elevated
-        end
         for index, action in ipairs(actions) do
+            local style = action.Style ~= nil and string.lower(tostring(action.Style)) or nil
+            local danger = action.Danger == true or style == "danger"
+            local primary = not danger and (style == "primary" or (style == nil and index == 1))
+            local bgKey = danger and "Danger" or (primary and "Accent" or "ElevatedHover")
+            local fgKey = (danger or primary) and "OnAccent" or "Text"
             local btn = lib:_new("TextButton", {
-                Size = UDim2.new(0, 0, 0, 24),
+                Size = UDim2.new(0, 0, 0, 22),
                 AutomaticSize = Enum.AutomaticSize.X,
-                BackgroundColor3 = theme.Interactive,
+                BackgroundColor3 = theme[bgKey],
                 BackgroundTransparency = 0,
                 BorderSizePixel = 0,
                 Text = tostring(action.Name or "Action"),
-                Font = FONT_MED,
+                FontFace = FONT_MED,
                 TextSize = 11,
-                TextColor3 = theme.Text,
+                TextColor3 = theme[fgKey],
                 AutoButtonColor = false,
                 LayoutOrder = index,
                 ZIndex = 405,
             }, actionRow)
-            lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CHIP) }, btn)
+            lib:_new("UICorner", { CornerRadius = UDim.new(0, 5) }, btn)
             lib:_new("UIPadding", {
                 PaddingLeft = UDim.new(0, 10),
                 PaddingRight = UDim.new(0, 10),
             }, btn)
-            bind(btn, "BackgroundColor3", "Interactive")
-            bind(btn, "TextColor3", "Text")
+            bind(btn, "BackgroundColor3", bgKey)
+            bind(btn, "TextColor3", fgKey)
             notifMaid:Add(btn.MouseEnter:Connect(function()
-                btn.BackgroundColor3 = hoverFill()
+                local t = lib._theme
+                btn.BackgroundColor3 = t[bgKey]:Lerp(t.Text, 0.12)
             end))
             notifMaid:Add(btn.MouseLeave:Connect(function()
-                btn.BackgroundColor3 = themeColor("Interactive")
+                btn.BackgroundColor3 = themeColor(bgKey)
             end))
             notifMaid:Add(btn.MouseButton1Click:Connect(function()
                 safeCall(action.Callback)
@@ -581,33 +573,28 @@ function Library:_notifMount(rec: any)
         end
     end
 
-    -- Progress track sits in the reserved bottom strip and hides when unused.
-    local track = lib:_new("Frame", {
-        Position = UDim2.new(0, leftPad, 1, -12),
-        Size = UDim2.new(1, -(leftPad + 14), 0, 3),
-        BackgroundColor3 = theme.Interactive,
+    -- Progress bar: 2px strip inset at the bottom, tinted at 0.35 transparency.
+    track = lib:_new("Frame", {
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 10, 1, -3),
+        Size = UDim2.new(1, -20, 0, 2),
+        BackgroundColor3 = typeColor,
+        BackgroundTransparency = 0.35,
         BorderSizePixel = 0,
         ZIndex = 404,
         Visible = rec.Indeterminate or type(rec.Progress) == "number",
     }, card)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_MICRO) }, track)
-    bind(track, "BackgroundColor3", "Interactive")
-    local fill = lib:_new("Frame", {
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, 1) }, track)
+    fill = lib:_new("Frame", {
         Position = UDim2.fromOffset(0, 0),
         Size = UDim2.new(0, 0, 1, 0),
         BackgroundColor3 = typeColor,
+        BackgroundTransparency = 0,
         BorderSizePixel = 0,
         ZIndex = 405,
     }, track)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_MICRO) }, fill)
-    notifMaid:Add(lib:_listenTheme(notifMaid, function(t)
-        local c = t[rec._colorKey] or t.Accent
-        if fill and fill.Parent then
-            fill.BackgroundColor3 = c
-        end
-    end))
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, 1) }, fill)
     local indetMaid = Maid.new()
-    local indetKick = 0
     local function paintProgress()
         if not fill or not fill.Parent then
             return
@@ -634,9 +621,8 @@ function Library:_notifMount(rec: any)
         paintProgress()
         if rec.Indeterminate then
             local owner = indetMaid
-            local still = false
             owner:Add(task.spawn(function()
-                while rec._alive and not rec.Dismissed and rec.Indeterminate and owner == indetMaid and not still do
+                while rec._alive and not rec.Dismissed and rec.Indeterminate and owner == indetMaid do
                     fill.Position = UDim2.new(-0.3, 0, 0, 0)
                     local tw = TweenService:Create(
                         fill,
@@ -652,7 +638,6 @@ function Library:_notifMount(rec: any)
             end))
         end
     end
-    -- Kick indeterminate animation when the toast mounts in that state.
     if rec.Indeterminate then
         local kick = task.spawn(function()
             task.wait(0)
@@ -664,31 +649,27 @@ function Library:_notifMount(rec: any)
     else
         paintProgress()
     end
-    local _ = indetKick
 
     local closeBtn = lib:_new("TextButton", {
-        Position = UDim2.new(1, -30, 0, 8),
-        Size = UDim2.fromOffset(22, 22),
-        BackgroundColor3 = theme.Interactive,
+        Position = UDim2.new(1, -22, 0, 13),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundColor3 = theme.ElevatedHover,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Text = ICON_GLYPHS.close,
-        Font = FONT_MED,
-        TextSize = 14,
-        TextColor3 = theme.SubText,
+        FontFace = FONT_MED,
+        TextSize = 13,
+        TextColor3 = theme.TextMuted,
         AutoButtonColor = false,
         ZIndex = 405,
     }, card)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CHIP) }, closeBtn)
-    bind(closeBtn, "BackgroundColor3", "Interactive")
-    bind(closeBtn, "TextColor3", "SubText")
+    bind(closeBtn, "BackgroundColor3", "ElevatedHover")
+    bind(closeBtn, "TextColor3", "TextMuted")
     notifMaid:Add(closeBtn.MouseEnter:Connect(function()
-        closeBtn.BackgroundTransparency = 0
         closeBtn.TextColor3 = themeColor("Text")
     end))
     notifMaid:Add(closeBtn.MouseLeave:Connect(function()
-        closeBtn.BackgroundTransparency = 1
-        closeBtn.TextColor3 = themeColor("SubText")
+        closeBtn.TextColor3 = themeColor("TextMuted")
     end))
     notifMaid:Add(closeBtn.MouseButton1Click:Connect(function()
         rec:_dismissImpl()
@@ -701,6 +682,47 @@ function Library:_notifMount(rec: any)
     notifMaid:Add(card.MouseLeave:Connect(function()
         rec._hovered = false
     end))
+
+    local function measureContent(text: string): number
+        local ok, bounds = pcall(function()
+            return TextService:GetTextSize(text, 12, FONT_ENUM.FONT, Vector2.new(textWidth, 1000))
+        end)
+        if ok and bounds and typeof(bounds) == "Vector2" then
+            return math.max(14, math.ceil(bounds.Y))
+        end
+        return 16
+    end
+
+    -- Manual vertical flow: 11 top, title 18, gap 3, content, gap 3, actions 24, 13 bottom.
+    local function syncLayout()
+        local cursor = BODY_TOP + TITLE_H
+        if hasContent then
+            cursor += BODY_GAP
+            contentHeight = measureContent(contentLabel.Text)
+            contentLabel.Position = UDim2.fromOffset(leftPad, cursor)
+            contentLabel.Size = UDim2.new(1, -(leftPad + 30), 0, contentHeight)
+            contentLabel.Visible = true
+            cursor += contentHeight
+        else
+            contentLabel.Visible = false
+            contentLabel.Size = UDim2.new(1, -(leftPad + 30), 0, 0)
+        end
+        if actionRow and actionRow.Parent then
+            cursor += BODY_GAP
+            actionRow.Position = UDim2.fromOffset(leftPad, cursor)
+            cursor += 24
+        end
+        cursor += BODY_BOTTOM
+        holder.Size = UDim2.new(1, 0, 0, cursor)
+        card.Size = UDim2.new(1, 0, 0, cursor)
+    end
+    rec._syncLayout = syncLayout
+    rec._relayout = function()
+        if rec._syncLayout then
+            rec._syncLayout()
+        end
+    end
+    syncLayout()
 
     local function dismiss()
         if rec.Dismissed then
@@ -725,13 +747,14 @@ function Library:_notifMount(rec: any)
         if indetMaid then
             indetMaid:Destroy()
         end
+        local outTime = (MOTION and tonumber(MOTION.ToastOut)) or 0.35
         local slideOut = TweenService:Create(
             card,
-            TweenInfo.new(MOTION.ToastOut, Enum.EasingStyle.Quart, Enum.EasingDirection.In),
-            { Position = UDim2.fromScale(1.2, 0) }
+            TweenInfo.new(outTime, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+            { Position = UDim2.fromOffset(330, 0) }
         )
         slideOut:Play()
-        task.delay(MOTION.ToastOut + 0.02, function()
+        task.delay(outTime + 0.02, function()
             notifMaid:Destroy()
         end)
         if type(rec.OnDismiss) == "function" then
@@ -757,9 +780,10 @@ function Library:_notifMount(rec: any)
         lib._notifById[rec.Id] = rec
     end
 
+    local inTime = (MOTION and tonumber(MOTION.ToastIn)) or 0.45
     local slideIn = TweenService:Create(
         card,
-        TweenInfo.new(MOTION.ToastIn, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+        TweenInfo.new(inTime, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
         { Position = UDim2.fromOffset(0, 0) }
     )
     notifMaid:Add(slideIn)

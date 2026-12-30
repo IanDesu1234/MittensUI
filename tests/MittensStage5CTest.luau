@@ -259,7 +259,7 @@ if type(writefile) == "function" then
         lib:_loadConfigStore(true)
         check("store loaded", lib._profiles.good ~= nil)
         check("store drops junk profile", lib._profiles.junk == nil and lib._profiles.badshape == nil)
-        check("store sanitizes good profile", lib._profiles.good and lib._profiles.good.Flags.a == 1 and lib._profiles.good.Floating.c.X == 20000 and lib._profiles.good.Floating.c.W == 220)
+        check("store sanitizes good profile", lib._profiles.good and lib._profiles.good.Flags.a == 1 and lib._profiles.good.Floating.c.X == 20000 and lib._profiles.good.Floating.c.W == 180)
         check("store sanitizes presets", lib._themePresets.okPreset ~= nil and lib._themePresets.okPreset.Overrides.Radius == 18 and lib._themePresets.badPreset == nil)
     else
         print("INFO could not write store test file; skipping store checks")

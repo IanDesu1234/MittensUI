@@ -456,7 +456,7 @@ local function createIcon(owner: any, parent: Instance, icon: any, size: number,
     end
     base.Text = glyphFor(icon)
     base.TextColor3 = themeColor("SubText")
-    base.Font = FONT_MED
+    base.FontFace = FONT_MED
     base.TextSize = math.floor(size * 0.8)
     base.TextXAlignment = Enum.TextXAlignment.Center
     base.TextYAlignment = Enum.TextYAlignment.Center

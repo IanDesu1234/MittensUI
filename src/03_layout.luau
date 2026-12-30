@@ -51,8 +51,16 @@ local function trimSpaces(text: any): string
 end
 
 --==================================================================================
--- ColumnLayout — responsive 2/3-column masonry grid with tweened placement
+-- ColumnLayout — Oasis two-column grid (one column only under 300px page width)
 --==================================================================================
+
+-- Oasis page column padding: 1 top, 6 right, 14 bottom, 1 left (Page.lua).
+local COL_PAD_TOP = 1
+local COL_PAD_RIGHT = 6
+local COL_PAD_BOTTOM = 14
+local COL_PAD_LEFT = 1
+local COL_SINGLE_MIN_WIDTH = 300
+local EASE_CARD = TweenInfo.new(MOTION.Collapse, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 function ColumnLayout.new(win: any, scroll: ScrollingFrame)
     local layer = win:_new("Frame", {
@@ -105,24 +113,18 @@ function ColumnLayout:_metrics(): (number, number, number, number)
     if width <= 0 then
         width = 716
     end
-    local inner = width - 36
-    local wanted
-    if inner < COLUMN_1_MAX_WIDTH then
-        wanted = 1
-    elseif inner >= COLUMN_3_MIN_WIDTH then
-        wanted = 3
-    else
-        wanted = 2
-    end
+    -- Oasis pages hold two columns of 50%-5; the single-column fallback only
+    -- kicks in when the page itself is narrower than 300px.
+    local wanted = if width < COL_SINGLE_MIN_WIDTH then 1 else 2
     if wanted ~= self.colCount then
         self:_rebalance(wanted)
     end
-    local colW = (inner - CARD_GAP * (wanted - 1)) / wanted
-    return wanted, colW, 20, width
+    local colW = (width - CARD_GAP * (wanted - 1)) / wanted
+    return wanted, colW, 0, width
 end
 
 function ColumnLayout:_colX(ci: number, colW: number): number
-    return 20 + (ci - 1) * (colW + CARD_GAP)
+    return (ci - 1) * (colW + CARD_GAP)
 end
 
 function ColumnLayout:_colHeight(ci: number): number
@@ -287,8 +289,8 @@ function ColumnLayout:_place(target: Instance, pos: UDim2, size: UDim2, animate:
         pending:Cancel()
         self._tweens[target] = nil
     end
-    if animate and target.Position ~= pos then
-        local tween = TweenService:Create(target, EASE_MOTION, { Position = pos, Size = size })
+    if animate and (target.Position ~= pos or target.Size ~= size) then
+        local tween = TweenService:Create(target, EASE_CARD, { Position = pos, Size = size })
         self._tweens[target] = tween
         tween:Play()
     else
@@ -300,18 +302,19 @@ end
 function ColumnLayout:Relayout(animate: boolean, dragged: any?)
     self._relayoutQueued = false
     local count, colW = self:_metrics()
-    local top = 8
+    local top = COL_PAD_TOP
     local maxBottom = top
+    local cardW = math.max(1, colW - COL_PAD_LEFT - COL_PAD_RIGHT)
 
     for ci = 1, count do
         local y = top
-        local x = self:_colX(ci, colW)
+        local x = self:_colX(ci, colW) + COL_PAD_LEFT
         for _, card in ipairs(self.cols[ci]) do
             if card._floating then
                 local ph = card._placeholder
                 if ph then
                     ph.Visible = true
-                    self:_place(ph, UDim2.fromOffset(x, y), UDim2.fromOffset(colW, CARD_PLACEHOLDER_HEIGHT), animate)
+                    self:_place(ph, UDim2.fromOffset(x, y), UDim2.fromOffset(cardW, CARD_PLACEHOLDER_HEIGHT), animate)
                 end
                 y += CARD_PLACEHOLDER_HEIGHT + CARD_GAP
             elseif card._viewLayout == self and not card._destroyed then
@@ -319,7 +322,7 @@ function ColumnLayout:Relayout(animate: boolean, dragged: any?)
                     card._placeholder.Visible = false
                 end
                 local h = card:_layoutHeight()
-                self:_place(card.frame, UDim2.fromOffset(x, y), UDim2.fromOffset(colW, h), animate)
+                self:_place(card.frame, UDim2.fromOffset(x, y), UDim2.fromOffset(cardW, h), animate)
                 y += h + CARD_GAP
             end
         end
@@ -328,7 +331,7 @@ function ColumnLayout:Relayout(animate: boolean, dragged: any?)
         end
     end
 
-    local canvasH = math.max(maxBottom - CARD_GAP + 18, self.scroll.AbsoluteSize.Y)
+    local canvasH = math.max(maxBottom - CARD_GAP + COL_PAD_BOTTOM, self.scroll.AbsoluteSize.Y)
     self.scroll.CanvasSize = UDim2.new(0, 0, 0, canvasH)
 end
 
@@ -357,7 +360,7 @@ function ColumnLayout:AddCard(card: any, ci: number?, index: number?)
         self:_markUserArranged()
     end
     local col = ci or self:_shortestColumn()
-    col = math.clamp(col, 1, 3)
+    col = math.clamp(col, 1, self.colCount)
     self.cols[col] = self.cols[col] or {}
     if index then
         table.insert(self.cols[col], math.clamp(index, 1, #self.cols[col] + 1), card)
@@ -423,7 +426,7 @@ function ColumnLayout:DropTarget(px: number, py: number): (number, number, numbe
             bestCi, bestDist = ci, d
         end
     end
-    local y = 8
+    local y = COL_PAD_TOP
     local idx = #self.cols[bestCi] + 1
     for i, card in ipairs(self.cols[bestCi]) do
         local h = card._floating and CARD_PLACEHOLDER_HEIGHT or card:_layoutHeight()
@@ -439,8 +442,10 @@ end
 function ColumnLayout:ShowIndicator(px: number, py: number)
     local count, colW = self:_metrics()
     local ci, idx, y = self:DropTarget(px, py)
-    self.indicator.Position = UDim2.fromOffset(self:_colX(ci, colW), y - 7)
-    self.indicator.Size = UDim2.fromOffset(colW, 2)
+    local x = self:_colX(ci, colW) + COL_PAD_LEFT
+    local cardW = math.max(1, colW - COL_PAD_LEFT - COL_PAD_RIGHT)
+    self.indicator.Position = UDim2.fromOffset(x, math.max(0, y - 6))
+    self.indicator.Size = UDim2.fromOffset(cardW, 2)
     self.indicator.Visible = true
 end
 
@@ -537,9 +542,23 @@ end
 
 function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     opts = opts or {}
-    local theme = Library._theme
     local id = uniqueName(sub.ID .. ":" .. slugify(title), win._ids)
 
+    local keyText: string? = nil
+    if opts.Keybind ~= nil and opts.Keybind ~= false and opts.Keybind ~= "" then
+        if type(opts.Keybind) == "table" then
+            local rawKey = opts.Keybind.Key or opts.Keybind[1]
+            if rawKey ~= nil and rawKey ~= "" then
+                keyText = tostring(rawKey)
+            end
+        else
+            keyText = tostring(opts.Keybind)
+        end
+    elseif opts.Key ~= nil and opts.Key ~= false and opts.Key ~= "" then
+        keyText = tostring(opts.Key)
+    end
+
+    local theme = Library._theme
     local card: any = setmetatable({
         ID = id,
         Name = title,
@@ -559,25 +578,399 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         _adoptedBy = nil,
         _destroyed = false,
         _bodyHeight = 0,
+        _headerHeight = CARD_HEADER_HEIGHT,
         _dragOrigin = nil,
         _panel = nil,
         _sourceLabel = nil,
+        _icon = opts.Icon,
+        _keybind = keyText,
+        _risky = opts.Risky == true,
+        _locked = opts.Locked == true,
+        _enabled = opts.Enabled == true or opts.Active == true,
+        _hovered = false,
+        _description = nil,
     }, ModuleCard)
 
     local frame = win:_new("Frame", {
         Name = "Card_" .. id,
         Size = UDim2.new(1, 0, 0, CARD_HEADER_HEIGHT),
         BackgroundColor3 = theme.Surface,
-        BackgroundTransparency = 0,
+        BackgroundTransparency = SURFACE_TRANSPARENCY,
         BorderSizePixel = 0,
         ClipsDescendants = true,
         ZIndex = 6,
     }, sub._layout.layer)
     win:_corner(frame, R_CARD)
     win:_bind(frame, "BackgroundColor3", "Surface")
-    local frameStroke = win:_stroke(frame, 1)
-    frameStroke.Transparency = 0.9
 
+    -- Oasis card outline: state driven (hover / accent for enabled cards) and
+    -- tweened over 0.12s rather than theme-bound directly.
+    local frameStroke = win:_new("UIStroke", {
+        Thickness = 1,
+        Color = theme.Stroke,
+        Transparency = theme.StrokeTransparency or 0.55,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, frame)
+
+    -- Header ----------------------------------------------------------------------
+    -- Auto-height stack: padding 11/12/10/12, gap 3, title row 18, description,
+    -- 11px divider strip, 18px footer row.
+    local header = win:_new("Frame", {
+        Name = "Header",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        Active = true,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, frame)
+    win:_new("UIPadding", {
+        PaddingTop = UDim.new(0, 11),
+        PaddingRight = UDim.new(0, 12),
+        PaddingBottom = UDim.new(0, 10),
+        PaddingLeft = UDim.new(0, 12),
+    }, header)
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+        VerticalAlignment = Enum.VerticalAlignment.Top,
+        Padding = UDim.new(0, 3),
+    }, header)
+
+    local titleRow = win:_new("Frame", {
+        Name = "TitleRow",
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        LayoutOrder = 1,
+        ZIndex = 8,
+    }, header)
+
+    local titleX = 0
+    local iconObj: Instance? = nil
+    local iconIsText = false
+    if opts.Icon ~= nil and opts.Icon ~= "" then
+        iconObj, iconIsText = createIcon(win, titleRow, opts.Icon, 15, {
+            Position = UDim2.fromOffset(0, 1.5),
+            AnchorPoint = Vector2.new(0, 0),
+            ZIndex = 9,
+        })
+        paintIcon(iconObj, iconIsText, theme.Accent)
+        titleX = 21
+    end
+
+    local hasCollapse = card._collapsible
+    local hasStar = card._isUserTab and opts.Favorite ~= false
+    local hasPop = card._isUserTab
+    local rightCount = (hasCollapse and 1 or 0) + (hasStar and 1 or 0) + (hasPop and 1 or 0)
+    local rightWidth = 0
+    if hasCollapse then
+        rightWidth += 16
+    end
+    if hasStar then
+        rightWidth += 14
+    end
+    if hasPop then
+        rightWidth += 14
+    end
+    if rightCount > 1 then
+        rightWidth += 4 * (rightCount - 1)
+    end
+
+    -- Fixed fill width: AutomaticSize.X + TextTruncate truncated short titles to
+    -- "Quick..." on first render, because the auto-measure ran before the font face loaded.
+    local titleLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(titleX, 0),
+        Size = UDim2.new(1, -(titleX + (rightCount > 0 and rightWidth + 6 or 0)), 1, 0),
+        BackgroundTransparency = 1,
+        Text = title,
+        FontFace = FONT_BOLD,
+        TextSize = 13,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 9,
+    }, titleRow)
+    win:_new("UISizeConstraint", { MaxSize = Vector2.new(190, 18) }, titleLabel)
+    local descShown = card.Description ~= ""
+
+    -- Right action cluster: gap 4, 14px star/pop icons, 16px chevron.
+    local right = win:_new("Frame", {
+        Name = "Actions",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.fromOffset(0, 18),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 9,
+    }, titleRow)
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 4),
+    }, right)
+
+    local function makeHeaderButton(iconKey: string, size: number, iconSize: number, order: number, onClick: any): (TextButton, Instance, boolean)
+        local btn = win:_new("TextButton", {
+            Size = UDim2.fromOffset(size, size),
+            LayoutOrder = order,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 10,
+        }, right)
+        local obj, isText = createIcon(win, btn, iconKey, iconSize, {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            ZIndex = 11,
+        })
+        btn.MouseButton1Click:Connect(function()
+            if not card._destroyed then
+                onClick()
+            end
+        end)
+        return btn, obj, isText
+    end
+
+    local function setIconAlpha(obj: Instance?, isText: boolean, alpha: number)
+        if not obj then
+            return
+        end
+        if isText then
+            obj.TextTransparency = alpha
+        else
+            obj.ImageTransparency = alpha
+        end
+    end
+
+    -- Description -----------------------------------------------------------------
+    local description = win:_new("TextLabel", {
+        Name = "Description",
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        Text = card.Description,
+        FontFace = FONT,
+        TextSize = 11,
+        TextColor3 = theme.TextMuted,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Visible = descShown,
+        LayoutOrder = 2,
+        ZIndex = 8,
+    }, header)
+    win:_bind(description, "TextColor3", "TextMuted")
+    card._description = description
+
+    -- Divider strip: 11px tall, 1px Divider rule fading at both ends ---------------
+    local dividerStrip = win:_new("Frame", {
+        Name = "Divider",
+        Size = UDim2.new(1, 0, 0, 11),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        LayoutOrder = 3,
+        ZIndex = 8,
+    }, header)
+    local rule = win:_new("Frame", {
+        Name = "Rule",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(1, 24, 0, 1),
+        BackgroundColor3 = theme.Divider,
+        BorderSizePixel = 0,
+        ZIndex = 8,
+    }, dividerStrip)
+    win:_bind(rule, "BackgroundColor3", "Divider")
+    win:_new("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.65),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(1, 0.65),
+        }),
+    }, rule)
+
+    -- Footer row: key pill left, 16px collapse chevron right ----------------------
+    local footer = win:_new("Frame", {
+        Name = "Footer",
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        LayoutOrder = 4,
+        ZIndex = 8,
+    }, header)
+    if keyText ~= nil then
+        local keyPill = win:_new("Frame", {
+            Name = "KeyPill",
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 0, 0.5, 0),
+            Size = UDim2.fromOffset(0, 18),
+            AutomaticSize = Enum.AutomaticSize.X,
+            BackgroundColor3 = theme.Elevated,
+            BackgroundTransparency = ELEVATED_TRANSPARENCY,
+            BorderSizePixel = 0,
+            ZIndex = 9,
+        }, footer)
+        win:_corner(keyPill, R_MICRO)
+        win:_bind(keyPill, "BackgroundColor3", "Elevated")
+        win:_new("UIPadding", {
+            PaddingLeft = UDim.new(0, 7),
+            PaddingRight = UDim.new(0, 7),
+        }, keyPill)
+        local pillStroke = win:_new("UIStroke", {
+            Thickness = 1,
+            Color = theme.Stroke,
+            Transparency = 0.7,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, keyPill)
+        win:_bind(pillStroke, "Color", "Stroke")
+        local keyLabel = win:_new("TextLabel", {
+            Size = UDim2.new(0, 0, 1, 0),
+            AutomaticSize = Enum.AutomaticSize.X,
+            BackgroundTransparency = 1,
+            Text = keyText,
+            FontFace = FONT_BOLD,
+            TextSize = 10,
+            TextColor3 = theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            ZIndex = 10,
+        }, keyPill)
+        win:_bind(keyLabel, "TextColor3", "Text")
+        card._keyPill = keyPill
+        card._keyLabel = keyLabel
+    end
+
+    -- Footer collapse chevron (16px, right-aligned).
+    local footerCollapseBtn: TextButton? = nil
+    local footerCollapseObj: Instance? = nil
+    local footerCollapseIsText = false
+    if hasCollapse then
+        footerCollapseBtn = win:_new("TextButton", {
+            Name = "FooterCollapse",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, 0, 0.5, 0),
+            Size = UDim2.fromOffset(16, 16),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 9,
+        }, footer)
+        footerCollapseObj, footerCollapseIsText = createIcon(win, footerCollapseBtn, "chevron-up", 16, {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            ZIndex = 10,
+        })
+        footerCollapseBtn.MouseButton1Click:Connect(function()
+            if not card._destroyed then
+                card:SetCollapsed(not card._collapsed)
+            end
+        end)
+    end
+    card._footerCollapseBtn = footerCollapseBtn
+    card._footerCollapseObj = footerCollapseObj
+    card._footerCollapseIsText = footerCollapseIsText
+
+    -- Collapse / expand arrow ------------------------------------------------------
+    if hasCollapse then
+        local function paintCollapse()
+            local collapsed = card._collapsed
+            local function paintOne(obj: Instance?, isText: boolean)
+                if not obj then
+                    return
+                end
+                if isText then
+                    obj.Text = collapsed and "+" or "−"
+                else
+                    local asset = Library:_asset(collapsed and "chevron-down" or "chevron-up")
+                    if asset then
+                        obj.Image = asset
+                    end
+                end
+                paintIcon(obj, isText, themeColor("TextMuted"))
+                setIconAlpha(obj, isText, 0)
+            end
+            paintOne(card._collapseObj, card._collapseIsText)
+            paintOne(card._footerCollapseObj, card._footerCollapseIsText)
+        end
+        local collapseBtn, collapseObj, collapseIsText = makeHeaderButton("chevron-up", 16, 16, 3, function()
+            card:SetCollapsed(not card._collapsed)
+        end)
+        card._collapseBtn, card._collapseObj, card._collapseIsText = collapseBtn, collapseObj, collapseIsText
+        card._paintCollapse = paintCollapse
+        paintCollapse()
+    end
+
+    -- Favorite star ----------------------------------------------------------------
+    if hasStar then
+        local starHovered = false
+        local function paintStar()
+            if not card._starObj then
+                return
+            end
+            local t = Library._theme
+            local on = card._favorite
+            local shown = on or card._hovered
+            local col = on and t.Warning or (starHovered and t.Text or t.TextMuted)
+            paintIcon(card._starObj, card._starIsText, col)
+            setIconAlpha(card._starObj, card._starIsText, shown and 0 or 1)
+        end
+        local starBtn, starObj, starIsText = makeHeaderButton("star", 14, 14, 1, function()
+            card:SetFavorite(not card._favorite)
+        end)
+        card._starBtn, card._starObj, card._starIsText = starBtn, starObj, starIsText
+        card._paintStar = paintStar
+        starBtn.MouseEnter:Connect(function()
+            starHovered = true
+            paintStar()
+        end)
+        starBtn.MouseLeave:Connect(function()
+            starHovered = false
+            paintStar()
+        end)
+        paintStar()
+    end
+
+    -- Pop-out ----------------------------------------------------------------------
+    if hasPop then
+        local popHovered = false
+        local function paintPop()
+            if not card._popObj then
+                return
+            end
+            local t = Library._theme
+            local shown = card._hovered or card._floating
+            paintIcon(card._popObj, card._popIsText, popHovered and t.Text or t.TextMuted)
+            setIconAlpha(card._popObj, card._popIsText, shown and 0 or 1)
+        end
+        local popBtn, popObj, popIsText = makeHeaderButton("package", 14, 14, 2, function()
+            if card._floating then
+                card:SetFloating(false)
+            else
+                card:SetFloating(true)
+            end
+        end)
+        card._popBtn, card._popObj, card._popIsText = popBtn, popObj, popIsText
+        card._paintPop = paintPop
+        popBtn.MouseEnter:Connect(function()
+            popHovered = true
+            paintPop()
+        end)
+        popBtn.MouseLeave:Connect(function()
+            popHovered = false
+            paintPop()
+        end)
+        paintPop()
+    end
+
+    -- Body -------------------------------------------------------------------------
     local body = win:_new("Frame", {
         Name = "Body",
         Position = UDim2.fromOffset(0, CARD_HEADER_HEIGHT),
@@ -585,63 +978,29 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ClipsDescendants = false,
+        ClipsDescendants = true,
         ZIndex = 6,
     }, frame)
     win:_new("UIPadding", {
         PaddingLeft = UDim.new(0, CARD_PAD_X),
         PaddingRight = UDim.new(0, CARD_PAD_X),
         PaddingBottom = UDim.new(0, CARD_PAD_BOTTOM),
-        PaddingTop = UDim.new(0, 0),
+        PaddingTop = UDim.new(0, CARD_OPTIONS_PAD_TOP),
     }, body)
     win:_new("UIListLayout", {
         FillDirection = Enum.FillDirection.Vertical,
         SortOrder = Enum.SortOrder.LayoutOrder,
         HorizontalAlignment = Enum.HorizontalAlignment.Left,
         VerticalAlignment = Enum.VerticalAlignment.Top,
-        Padding = UDim.new(0, 6),
+        Padding = UDim.new(0, CARD_OPTIONS_GAP),
     }, body)
-
-    local header = win:_new("Frame", {
-        Name = "Header",
-        Size = UDim2.new(1, 0, 0, CARD_HEADER_HEIGHT),
-        BackgroundTransparency = 1,
-        Active = true,
-        BorderSizePixel = 0,
-        ZIndex = 7,
-    }, frame)
-
-    local titleLabel = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(12, 0),
-        Size = UDim2.new(1, -96, 0, CARD_HEADER_HEIGHT),
-        BackgroundTransparency = 1,
-        Text = title,
-        Font = FONT_BOLD,
-        TextSize = 12,
-        TextColor3 = theme.Text,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextYAlignment = Enum.TextYAlignment.Center,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 8,
-    }, header)
-    win:_bind(titleLabel, "TextColor3", "Text")
-
-    local hairline = win:_new("Frame", {
-        Position = UDim2.new(0, 10, 0, CARD_HEADER_HEIGHT - 1),
-        Size = UDim2.new(1, -20, 0, 1),
-        BackgroundColor3 = theme.Stroke,
-        BackgroundTransparency = 0.9,
-        BorderSizePixel = 0,
-        ZIndex = 8,
-    }, header)
-    win:_bind(hairline, "BackgroundColor3", "Stroke")
 
     local sourceLabel = win:_new("TextLabel", {
         Name = "SourceCaption",
         Size = UDim2.new(1, 0, 0, 14),
         BackgroundTransparency = 1,
         Text = "",
-        Font = FONT_BOLD,
+        FontFace = FONT_MED,
         TextSize = 10,
         TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -653,7 +1012,12 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     }, body)
     win:_bind(sourceLabel, "TextColor3", "Accent")
 
+    -- Default icon for pop-out floats / placeholders.
+    local fallbackIcon: Instance? = nil
+    local fallbackIconIsText = false
+
     card._page = body
+    card._options = body
     card._frame = frame
     card.frame = frame
     card._header = header
@@ -662,6 +1026,93 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     card._frameStroke = frameStroke
     card._sourceLabel = sourceLabel
     card._favorite = opts.Favorited == true
+    card._iconObj = iconObj
+    card._iconIsText = iconIsText
+    card._headerHeight = 74 + (descShown and 17 or 0)
+
+    -- Stroke paint -----------------------------------------------------------------
+    local function paintStroke(animate: boolean?)
+        if card._destroyed then
+            return
+        end
+        local t = Library._theme
+        local col: Color3
+        local transparency: number
+        if card._enabled then
+            col = t.Accent
+            transparency = math.clamp((t.StrokeTransparency or 0.55) + 0.10, 0.35, 0.75)
+        else
+            local base = t.StrokeTransparency or 0.55
+            col = t.Stroke
+            transparency = card._hovered and math.max(0, base - 0.15) or base
+        end
+        if animate == true then
+            Library:_tween(frameStroke, "cardStroke", TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                Color = col,
+                Transparency = transparency,
+            })
+        else
+            Library:_cancelTween(frameStroke, "cardStroke")
+            frameStroke.Color = col
+            frameStroke.Transparency = transparency
+        end
+    end
+    card._paintStroke = paintStroke
+    paintStroke(false)
+
+    local function paintTitle()
+        local t = Library._theme
+        if card._locked then
+            titleLabel.TextColor3 = t.TextDim or t.SubText
+        elseif card._risky then
+            titleLabel.TextColor3 = t.Danger
+        else
+            titleLabel.TextColor3 = t.Text
+        end
+        if iconObj then
+            paintIcon(iconObj, iconIsText, t.Accent)
+        end
+    end
+    paintTitle()
+
+    local function refreshReveal()
+        if card._paintStar then
+            card._paintStar()
+        end
+        if card._paintPop then
+            card._paintPop()
+        end
+    end
+    -- _favorite is assigned after the star block was built, so paint once with it set.
+    refreshReveal()
+
+    frame.MouseEnter:Connect(function()
+        if card._hovered or card._destroyed then
+            return
+        end
+        card._hovered = true
+        paintStroke(true)
+        refreshReveal()
+    end)
+    frame.MouseLeave:Connect(function()
+        if not card._hovered or card._destroyed then
+            return
+        end
+        card._hovered = false
+        paintStroke(true)
+        refreshReveal()
+    end)
+
+    win:_listen(function()
+        if not card._destroyed then
+            paintStroke(false)
+            paintTitle()
+            if card._paintCollapse then
+                card._paintCollapse()
+            end
+            refreshReveal()
+        end
+    end)
 
     win._cardsById[id] = card
     win._cards[#win._cards + 1] = card
@@ -675,133 +1126,6 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         win:_invalidateSearchIndex()
     end
 
-    local function makeHeaderButton(iconKey: string, xOffset: number, onClick: any): (TextButton, Instance, boolean)
-        local btn = win:_new("TextButton", {
-            Position = UDim2.new(1, xOffset, 0, 7),
-            Size = UDim2.fromOffset(24, 24),
-            BackgroundColor3 = theme.Interactive,
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            Text = "",
-            AutoButtonColor = false,
-            ZIndex = 10,
-        }, header)
-        win:_corner(btn, R_CHIP)
-        local obj, isText = createIcon(win, btn, iconKey, 13, {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0.5, 0.5),
-            ZIndex = 11,
-        })
-        btn.MouseButton1Click:Connect(function()
-            if not card._destroyed then
-                onClick()
-            end
-        end)
-        return btn, obj, isText
-    end
-
-    -- Header actions claim slots from the right edge inward: the rightmost button
-    -- ends 10 px inside the card, each earlier slot sits 28 px left. A fixed
-    -- xOffset for the pop-out button hung 14 px past the frame and was clipped away.
-    local headerCursor = -10
-    local function claimHeaderSlot(): number
-        local x = headerCursor - 24
-        headerCursor = x - 4
-        return x
-    end
-    local hasCollapse = card._collapsible
-    local hasStar = card._isUserTab and opts.Favorite ~= false
-    local hasPop = card._isUserTab
-    local slotPop = hasPop and claimHeaderSlot() or -34
-    local slotStar = hasStar and claimHeaderSlot() or -34
-    local slotCollapse = hasCollapse and claimHeaderSlot() or -34
-
-    -- Collapse / expand arrow ------------------------------------------------------
-    if hasCollapse then
-        local function paintCollapse(hovered: boolean)
-            local collapsed = card._collapsed
-            if card._collapseIsText then
-                card._collapseObj.Text = collapsed and "+" or "−"
-            else
-                local asset = collapsed and Library:_asset("chevron-right") or Library:_asset("chevron-down")
-                if asset then
-                    card._collapseObj.Image = asset
-                end
-            end
-            paintIcon(card._collapseObj, card._collapseIsText, hovered and themeColor("Text") or themeColor("SubText"))
-            card._collapseBtn.BackgroundTransparency = hovered and 0.55 or 1
-        end
-        local collapseBtn, collapseObj, collapseIsText = makeHeaderButton("chevron-down", slotCollapse, function()
-            card:SetCollapsed(not card._collapsed)
-        end)
-        card._collapseBtn, card._collapseObj, card._collapseIsText = collapseBtn, collapseObj, collapseIsText
-        card._paintCollapse = paintCollapse
-        collapseBtn.MouseEnter:Connect(function()
-            paintCollapse(true)
-        end)
-        collapseBtn.MouseLeave:Connect(function()
-            paintCollapse(false)
-        end)
-        paintCollapse(false)
-    end
-
-    -- Favorite star ----------------------------------------------------------------
-    if hasStar then
-        local function paintStar(hovered: boolean)
-            local on = card._favorite
-            paintIcon(card._starObj, card._starIsText, on and themeColor("Accent") or (hovered and themeColor("Text") or themeColor("SubText")))
-            card._starBtn.BackgroundTransparency = hovered and 0.55 or 1
-        end
-        local starBtn, starObj, starIsText = makeHeaderButton("star", slotStar, function()
-            card:SetFavorite(not card._favorite)
-        end)
-        card._starBtn, card._starObj, card._starIsText = starBtn, starObj, starIsText
-        card._paintStar = paintStar
-        starBtn.MouseEnter:Connect(function()
-            paintStar(true)
-        end)
-        starBtn.MouseLeave:Connect(function()
-            paintStar(false)
-        end)
-        paintStar(false)
-    end
-
-    -- Pop-out ----------------------------------------------------------------------
-    if hasPop then
-        local function paintPop(hovered: boolean)
-            paintIcon(card._popObj, card._popIsText, hovered and themeColor("Text") or themeColor("SubText"))
-            card._popBtn.BackgroundTransparency = hovered and 0.55 or 1
-        end
-        local popBtn, popObj, popIsText = makeHeaderButton("package", slotPop, function()
-            if card._floating then
-                card:SetFloating(false)
-            else
-                card:SetFloating(true)
-            end
-        end)
-        card._popBtn, card._popObj, card._popIsText = popBtn, popObj, popIsText
-        card._paintPop = paintPop
-        popBtn.MouseEnter:Connect(function()
-            paintPop(true)
-        end)
-        popBtn.MouseLeave:Connect(function()
-            paintPop(false)
-        end)
-        paintPop(false)
-    end
-
-    -- Header hover affordance -------------------------------------------------------
-    header.MouseEnter:Connect(function()
-        if not card._dragging then
-            frame.BackgroundColor3 = themeColor("Elevated")
-        end
-    end)
-    header.MouseLeave:Connect(function()
-        if not card._dragging then
-            frame.BackgroundColor3 = themeColor("Surface")
-        end
-    end)
-
     -- Placeholder shown in the home grid while the card floats ----------------------
     local placeholder = win:_new("Frame", {
         Name = "FloatingSlot",
@@ -811,8 +1135,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         BorderSizePixel = 0,
         Visible = false,
         ZIndex = 4,
-        Parent = sub._layout.layer,
-    })
+    }, sub._layout.layer)
     win:_corner(placeholder, R_CARD)
     win:_stroke(placeholder, 1)
     local phIcon, phIsText = createIcon(win, placeholder, "package", 13, {
@@ -826,7 +1149,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         Size = UDim2.new(1, -40, 1, 0),
         BackgroundTransparency = 1,
         Text = title,
-        Font = FONT_MED,
+        FontFace = FONT_MED,
         TextSize = 11,
         TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -851,7 +1174,35 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     card._placeholderIcon = phIcon
     card._placeholderIconIsText = phIsText
 
-    -- Body size tracking ------------------------------------------------------------
+    -- Header/body measurement tracking ----------------------------------------------
+    local function onHeaderResized()
+        if card._destroyed then
+            return
+        end
+        local h = header.AbsoluteSize.Y
+        if h < 1 then
+            return
+        end
+        if math.abs(h - card._headerHeight) > 0.25 then
+            card._headerHeight = h
+            if not card._floating then
+                body.Position = UDim2.fromOffset(0, h)
+            end
+            if card._floating then
+                if card._panel then
+                    card._panel:_syncSize(true)
+                end
+            elseif card._collapsed then
+                if card._layout then
+                    card._layout:ScheduleRelayout()
+                end
+            else
+                card:_refreshHeight()
+            end
+        end
+    end
+    header:GetPropertyChangedSignal("AbsoluteSize"):Connect(onHeaderResized)
+
     body:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
         if card._destroyed then
             return
@@ -876,7 +1227,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         end
         local localPos = Vector2.new(input.Position.X, input.Position.Y) - layout.layer.AbsolutePosition - grabOffset
         card.frame.Position = UDim2.fromOffset(localPos.X, localPos.Y)
-        layout:ShowIndicator(localPos.X + grabOffset.X, localPos.Y + card.frame.AbsoluteSize.Y / 2)
+        layout:ShowIndicator(localPos.X + grabOffset.X + 1, localPos.Y + card.frame.AbsoluteSize.Y / 2)
     end
 
     local function startDrag(input: InputObject)
@@ -1040,10 +1391,11 @@ function ModuleCard:_layoutHeight(): number
     if self._floating then
         return CARD_PLACEHOLDER_HEIGHT
     end
+    local headerH = self._headerHeight or CARD_HEADER_HEIGHT
     if self._collapsed then
-        return CARD_HEADER_HEIGHT
+        return headerH
     end
-    return CARD_HEADER_HEIGHT + math.max(0, self._bodyHeight)
+    return headerH + math.max(0, self._bodyHeight)
 end
 
 function ModuleCard:_refreshHeight()
@@ -1091,6 +1443,9 @@ function ModuleCard:SetCollapsed(state: boolean, instant: boolean?): ()
     if self._collapsible and self._paintCollapse then
         self._paintCollapse(false)
     end
+    if self._panel and self._panel._paintCollapseBtn then
+        self._panel._paintCollapseBtn()
+    end
     if not state then
         self._body.Visible = true
     end
@@ -1106,6 +1461,13 @@ function ModuleCard:SetCollapsed(state: boolean, instant: boolean?): ()
         task.delay(MOTION.Collapse + 0.02, function()
             if not self._destroyed and self._collapsed then
                 self._body.Visible = false
+                -- Delayed re-fit: once the clipped body is gone the card snaps to
+                -- the measured header while the frame height tween has settled.
+                if self._layout and not self._floating then
+                    self._layout:ScheduleRelayout()
+                elseif self._panel then
+                    self._panel:_syncSize(false)
+                end
             end
         end)
     end
@@ -1201,6 +1563,9 @@ function ModuleCard:SetFloating(state: boolean, storedPos: any?): ()
         if self._frameStroke then
             self._frameStroke.Enabled = false
         end
+        if self._paintPop then
+            self._paintPop()
+        end
         self._viewLayout = self._layout
         self.frame.Parent = self._panel._body
         self.frame.Position = UDim2.fromOffset(0, 0)
@@ -1226,17 +1591,23 @@ function ModuleCard:SetFloating(state: boolean, storedPos: any?): ()
         self._viewLayout = self._layout
         self.frame.Parent = self._layout.layer
         self.frame.ZIndex = 6
-        self.frame.BackgroundTransparency = 0
+        self.frame.BackgroundTransparency = SURFACE_TRANSPARENCY
         if self._frameStroke then
             self._frameStroke.Enabled = true
+        end
+        if self._paintStroke then
+            self._paintStroke(false)
         end
         if self._header then
             self._header.Visible = true
         end
-        self._body.Position = UDim2.fromOffset(0, CARD_HEADER_HEIGHT)
+        self._body.Position = UDim2.fromOffset(0, self._headerHeight or CARD_HEADER_HEIGHT)
         self._body.Visible = not self._collapsed
         if self._popBtn then
             self._popBtn.Visible = true
+        end
+        if self._paintPop then
+            self._paintPop()
         end
         if self._placeholder then
             self._placeholder.Visible = false
@@ -1264,6 +1635,9 @@ function ModuleCard:Destroy(): ()
         return
     end
     self._destroyed = true
+    if self._frameStroke then
+        Library:_cancelTween(self._frameStroke, "cardStroke")
+    end
     local win = self._win
     if win._pointer then
         win._pointer:End(self)
@@ -1325,15 +1699,15 @@ function SubTab.new(win: any, tab: any, name: string, icon: any?)
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(0, 0, 0, 0),
         ScrollingDirection = Enum.ScrollingDirection.Y,
-        ScrollBarThickness = 4,
-        ScrollBarImageColor3 = theme.Interactive,
-        ScrollBarImageTransparency = 0.35,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = theme.TextMuted,
+        ScrollBarImageTransparency = 0.4,
         ClipsDescendants = true,
         Active = true,
         Visible = false,
         ZIndex = 5,
     }, tab._subHolder)
-    win:_bind(page, "ScrollBarImageColor3", "Interactive")
+    win:_bind(page, "ScrollBarImageColor3", "TextMuted")
     win:_corner(page, 0)
 
     local self = setmetatable({
@@ -1428,18 +1802,19 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         Visible = false,
         ZIndex = 6,
     }, page)
+    -- Oasis Tab.lua sub-tab bar: Padding(0, 2, 0, 2), horizontal list gap 4.
     win:_new("UIPadding", {
-        PaddingLeft = UDim.new(0, 20),
-        PaddingRight = UDim.new(0, 16),
-        PaddingTop = UDim.new(0, 8),
-        PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 2),
+        PaddingRight = UDim.new(0, 2),
+        PaddingTop = UDim.new(0, 0),
+        PaddingBottom = UDim.new(0, 0),
     }, strip)
     win:_new("UIListLayout", {
         FillDirection = Enum.FillDirection.Horizontal,
         SortOrder = Enum.SortOrder.LayoutOrder,
         VerticalAlignment = Enum.VerticalAlignment.Center,
         HorizontalAlignment = Enum.HorizontalAlignment.Left,
-        Padding = UDim.new(0, 6),
+        Padding = UDim.new(0, 4),
     }, strip)
 
     local subHolder = win:_new("Frame", {
@@ -1472,11 +1847,12 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         _defaultSub = nil,
     }, Tab)
 
-    -- Sidebar entry ---------------------------------------------------------------
+    -- Sidebar entry: Oasis tab row — 30px, r7, Elevated wash, icon at x12,
+    -- 13px Medium label at x36.
     local btn = win:_new("TextButton", {
         Name = "Tab_" .. tab.ID,
-        Size = UDim2.new(1, 0, 0, 34),
-        BackgroundColor3 = theme.Interactive,
+        Size = UDim2.new(1, 0, 0, 30),
+        BackgroundColor3 = theme.Elevated,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Text = "",
@@ -1484,22 +1860,22 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         LayoutOrder = win:_order(win._tabsScroll),
         ZIndex = 4,
     }, win._tabsScroll)
-    win:_corner(btn, R_CHIP)
+    win:_corner(btn, 7)
     tab._section = win._currentSection
 
     local iconSize = 15
     local iconObj, iconIsText = createIcon(win, btn, icon or "circle", iconSize, {
-        Position = UDim2.fromOffset(20, 17),
-        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(12, 7.5),
+        AnchorPoint = Vector2.new(0, 0),
         ZIndex = 5,
     })
     local label = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(34, 0),
-        Size = UDim2.new(1, -40, 1, 0),
+        Position = UDim2.fromOffset(36, 0),
+        Size = UDim2.new(1, -44, 1, 0),
         BackgroundTransparency = 1,
         Text = name,
-        Font = FONT_MED,
-        TextSize = 12,
+        FontFace = FONT_MED,
+        TextSize = 13,
         TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
@@ -1515,7 +1891,7 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
     if win._compactSidebar == true then
         label.Visible = false
         btn.Size = UDim2.new(1, 0, 0, 40)
-        iconObj.Position = UDim2.fromOffset(20, 20)
+        iconObj.Position = UDim2.fromOffset(12.5, 12.5)
     end
 
     tab._paintSidebar = function(hovered: boolean?)
@@ -1525,17 +1901,17 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         local t = lib._theme
         local active = win._mode == "tab" and win.ActiveTab == tab
         local hover = hovered == true or tab._hovered
-        btn.BackgroundColor3 = t.Interactive
-        btn.BackgroundTransparency = active and 0.35 or (hover and 0.72 or 1)
+        btn.BackgroundColor3 = t.Elevated
+        btn.BackgroundTransparency = active and ELEVATED_TRANSPARENCY or (hover and 0.60 or 1)
+        local dim = t.TextDim or t.SubText
+        local muted = t.TextMuted or t.SubText
         if active then
             paintIcon(iconObj, iconIsText, t.Accent)
-            label.TextColor3 = t.Text
-            label.Font = FONT_BOLD
         else
-            paintIcon(iconObj, iconIsText, hover and t.Text or t.SubText)
-            label.TextColor3 = hover and t.Text or t.SubText
-            label.Font = FONT_MED
+            paintIcon(iconObj, iconIsText, hover and dim or muted)
         end
+        label.TextColor3 = (active or hover) and t.Text or dim
+        label.FontFace = FONT_MED
     end
 
     win:_listen(function()
@@ -1581,7 +1957,7 @@ function Tab:_refreshStrip()
     local count = #self._subs
     local show = count > 1
     self._strip.Visible = show
-    local offset = show and SUBTAB_HEIGHT or 0
+    local offset = show and SUBTAB_PAGE_OFFSET or 0
     self._subHolder.Position = UDim2.fromOffset(0, offset)
     self._subHolder.Size = UDim2.new(1, 0, 1, -offset)
     self._strip.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -1620,8 +1996,8 @@ function Tab:_selectSub(sub: any, silent: boolean?)
         -- Tracked via the shared tween manager so rapid pill clicks replace the
         -- in-flight page tween instead of stacking on Position (Stage 5C, R7).
         Library:_cancelTween(sub._page, "subSelect")
-        sub._page.Position = UDim2.fromOffset(0, 8)
-        Library:_tween(sub._page, "subSelect", TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        sub._page.Position = UDim2.fromOffset(0, 10)
+        Library:_tween(sub._page, "subSelect", TweenInfo.new(MOTION.PageFade, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
             Position = UDim2.fromOffset(0, 0),
         })
         sub._layout:Relayout(false)
@@ -1657,8 +2033,8 @@ function Tab:SetDefaultSubTabTitle(title: string): any
         clean = "General"
     end
     sub.Name = clean
-    if sub._pill then
-        sub._pill.Text = clean
+    if sub._pillLabel then
+        sub._pillLabel.Text = clean
     end
     self:_updateHeader()
     if self == self._win.ActiveTab then
@@ -1674,11 +2050,14 @@ function Tab:_makePill(sub: any)
     local strip = self._strip
     local win = self._win
     local theme = Library._theme
+    -- Oasis sub-tab chip: 26px tall, r6, auto width, 11px side padding
+    -- (9px on the icon side), 6 gap.
+    local hasIcon = sub.Icon ~= nil and sub.Icon ~= ""
     local pill = win:_new("TextButton", {
         Name = "Pill_" .. sub.ID,
-        Size = UDim2.new(0, 0, 0, 28),
+        Size = UDim2.new(0, 0, 0, 26),
         AutomaticSize = Enum.AutomaticSize.X,
-        BackgroundColor3 = theme.Interactive,
+        BackgroundColor3 = theme.Elevated,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Text = "",
@@ -1687,8 +2066,8 @@ function Tab:_makePill(sub: any)
         ZIndex = 7,
     }, strip)
     win:_new("UIPadding", {
-        PaddingLeft = UDim.new(0, 13),
-        PaddingRight = UDim.new(0, 13),
+        PaddingLeft = UDim.new(0, hasIcon and 9 or 11),
+        PaddingRight = UDim.new(0, 11),
     }, pill)
     win:_new("UIListLayout", {
         FillDirection = Enum.FillDirection.Horizontal,
@@ -1697,13 +2076,18 @@ function Tab:_makePill(sub: any)
         HorizontalAlignment = Enum.HorizontalAlignment.Center,
         Padding = UDim.new(0, 6),
     }, pill)
-    win:_corner(pill, R_PANEL)
+    win:_corner(pill, R_CHIP)
+    local pillStroke = win:_new("UIStroke", {
+        Thickness = 1,
+        Color = theme.Stroke,
+        Transparency = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, pill)
 
-    local hasIcon = sub.Icon ~= nil and sub.Icon ~= ""
     local iconObj: Instance? = nil
     local iconIsText = false
     if hasIcon then
-        local o, isText = createIcon(win, pill, sub.Icon, 12, {
+        local o, isText = createIcon(win, pill, sub.Icon, 13, {
             AnchorPoint = Vector2.new(0, 0),
             LayoutOrder = 1,
             ZIndex = 8,
@@ -1715,7 +2099,7 @@ function Tab:_makePill(sub: any)
         AutomaticSize = Enum.AutomaticSize.X,
         BackgroundTransparency = 1,
         Text = sub.Name,
-        Font = FONT_MED,
+        FontFace = FONT_MED,
         TextSize = 12,
         TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -1728,8 +2112,10 @@ function Tab:_makePill(sub: any)
     sub._pillLabel = label
     sub._pillIcon = iconObj
     sub._pillIconIsText = iconIsText
+    sub._pillStroke = pillStroke
     sub._pillHovered = false
     sub._pillTween = nil
+    sub._pillStrokeTween = nil
 
     sub._paintPill = function(animate: boolean?)
         if self._destroyed or sub._destroyed or not pill.Parent then
@@ -1737,19 +2123,21 @@ function Tab:_makePill(sub: any)
         end
         local t = Library._theme
         local active = self._activeSub == sub
-        local bg, transp, fg, font
-        if active then
-            bg, transp, fg, font = t.Accent, 0, t.OnAccent, FONT_BOLD
-        else
-            bg = t.Interactive
-            transp = sub._pillHovered and 0.5 or 1
-            fg = sub._pillHovered and t.Text or t.SubText
-            font = FONT_MED
-        end
-        label.Font = font
-        label.TextColor3 = fg
+        local hover = sub._pillHovered == true
+        local dim = t.TextDim or t.SubText
+        local muted = t.TextMuted or t.SubText
+        local bg = t.Elevated
+        local bgTrans = if active then ELEVATED_TRANSPARENCY else (if hover then 0.60 else 1)
+        local strokeColor = if active then t.Accent else t.Stroke
+        local strokeTrans = if active then 0.55 else 1
+        -- Oasis Tab.lua chip label: Text when selected, TextDim on hover, TextMuted otherwise.
+        local labelColor = if active then t.Text elseif hover then dim else muted
+        -- Oasis chip icon: Accent when selected, TextMuted otherwise (no hover swap).
+        local iconColor = if active then t.Accent else muted
+
+        label.TextColor3 = labelColor
         if iconObj then
-            paintIcon(iconObj, iconIsText, fg)
+            paintIcon(iconObj, iconIsText, iconColor)
         end
         if sub._pillTween then
             pcall(function()
@@ -1757,16 +2145,31 @@ function Tab:_makePill(sub: any)
             end)
             sub._pillTween = nil
         end
+        if sub._pillStrokeTween then
+            pcall(function()
+                sub._pillStrokeTween:Cancel()
+            end)
+            sub._pillStrokeTween = nil
+        end
         if animate == true then
-            local tw = TweenService:Create(pill, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+            local info = TweenInfo.new(MOTION.SubTab, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            local tw = TweenService:Create(pill, info, {
                 BackgroundColor3 = bg,
-                BackgroundTransparency = transp,
+                BackgroundTransparency = bgTrans,
             })
             tw:Play()
             sub._pillTween = tw
+            local st = TweenService:Create(pillStroke, info, {
+                Color = strokeColor,
+                Transparency = strokeTrans,
+            })
+            st:Play()
+            sub._pillStrokeTween = st
         else
             pill.BackgroundColor3 = bg
-            pill.BackgroundTransparency = transp
+            pill.BackgroundTransparency = bgTrans
+            pillStroke.Color = strokeColor
+            pillStroke.Transparency = strokeTrans
         end
     end
     sub._paintPill(false)
@@ -1778,15 +2181,11 @@ function Tab:_makePill(sub: any)
     end)
     win._maid:Add(pill.MouseEnter:Connect(function()
         sub._pillHovered = true
-        if self._activeSub ~= sub then
-            sub._paintPill(true)
-        end
+        sub._paintPill(true)
     end))
     win._maid:Add(pill.MouseLeave:Connect(function()
         sub._pillHovered = false
-        if self._activeSub ~= sub then
-            sub._paintPill(true)
-        end
+        sub._paintPill(true)
     end))
     win._maid:Add(pill.MouseButton1Down:Connect(function(x: number)
         if win.Destroyed then
@@ -1813,6 +2212,7 @@ function Tab:_makePill(sub: any)
         win:_ensurePillDrag()
     end
 end
+
 
 function Tab:CreateSubTab(name: string, icon: any?): any
     if self._win.Destroyed then
@@ -1903,6 +2303,12 @@ local function panelViewport(win: any): Vector2
     return Vector2.new(1280, 720)
 end
 
+-- Oasis Panel: default 260x320, min resize 180x120, collapse settles at the
+-- 34px header strip. Width comes from FLOAT_WIDTH in the shared constants.
+local FLOAT_DEFAULT_HEIGHT = 320
+local FLOAT_MIN_HEIGHT = 120
+local EASE_FLOAT = TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
 function FloatingPanel.new(win: any, card: any, storedPos: any?)
     local theme = Library._theme
     win._floatZ = (win._floatZ or 200) + 1
@@ -1924,24 +2330,27 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     local panelMaid = Maid.new()
     local panel = win:_new("Frame", {
         Name = "Float_" .. card.ID,
-        Size = UDim2.fromOffset(initW, 120),
-        BackgroundColor3 = theme.Surface,
-        BackgroundTransparency = 0,
+        Size = UDim2.fromOffset(initW, FLOAT_DEFAULT_HEIGHT),
+        BackgroundColor3 = theme.Background,
+        BackgroundTransparency = math.min(theme.WindowTransparency or 0, 0.15),
         BorderSizePixel = 0,
         Active = true,
         ZIndex = z,
         Visible = true,
     }, win._floatLayer)
-    win:_corner(panel, R_CARD)
-    Library:_bindTheme(panel, "BackgroundColor3", "Surface", panelMaid)
-    Library:_bindTheme(panel, "BackgroundTransparency", "WindowTransparency", panelMaid)
+    win:_corner(panel, R_PANEL)
+    Library:_bindTheme(panel, "BackgroundColor3", "Background", panelMaid)
+    Library:_listenTheme(panelMaid, function(t)
+        panel.BackgroundTransparency = math.min(t.WindowTransparency or 0, 0.15)
+    end)
     local stroke = win:_new("UIStroke", {
         Thickness = 1,
         Color = theme.Stroke,
-        Transparency = 0.82,
+        Transparency = theme.StrokeTransparency or 0.55,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, panel)
     Library:_bindTheme(stroke, "Color", "Stroke", panelMaid)
+    Library:_bindTheme(stroke, "Transparency", "StrokeTransparency", panelMaid)
 
     local header = win:_new("Frame", {
         Name = "Header",
@@ -1952,13 +2361,20 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         ZIndex = z + 1,
     }, panel)
 
+    local headerIcon, headerIconIsText = createIcon(win, header, card._icon or "package", 15, {
+        Position = UDim2.fromOffset(12, (FLOAT_HEADER_HEIGHT - 15) / 2),
+        AnchorPoint = Vector2.new(0, 0),
+        ZIndex = z + 2,
+    })
+    paintIcon(headerIcon, headerIconIsText, theme.Accent)
+
     local titleLabel = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(12, 0),
-        Size = UDim2.new(1, -48, 0, FLOAT_HEADER_HEIGHT),
+        Position = UDim2.fromOffset(34, 0),
+        Size = UDim2.new(1, -94, 0, FLOAT_HEADER_HEIGHT),
         BackgroundTransparency = 1,
         Text = card.Title,
-        Font = FONT_BOLD,
-        TextSize = 11,
+        FontFace = FONT_BOLD,
+        TextSize = 13,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
@@ -1967,47 +2383,96 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     }, header)
     Library:_bindTheme(titleLabel, "TextColor3", "Text", panelMaid)
 
-    local hairline = win:_new("Frame", {
-        Position = UDim2.new(0, 10, 0, FLOAT_HEADER_HEIGHT - 1),
-        Size = UDim2.new(1, -20, 0, 1),
-        BackgroundColor3 = theme.Stroke,
-        BackgroundTransparency = 0.9,
+    -- Header actions: 22x22 r5 buttons, 12px icons, gap 2, anchored 8px from right.
+    local actions = win:_new("Frame", {
+        Name = "Actions",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -8, 0, FLOAT_HEADER_HEIGHT / 2),
+        Size = UDim2.fromOffset(0, 22),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ZIndex = z + 2,
     }, header)
-    Library:_bindTheme(hairline, "BackgroundColor3", "Stroke", panelMaid)
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 2),
+    }, actions)
 
-    local dockBtn = win:_new("TextButton", {
-        Position = UDim2.new(1, -32, 0, 5),
-        Size = UDim2.fromOffset(24, 22),
-        BackgroundColor3 = theme.Interactive,
-        BackgroundTransparency = 1,
+    local self: any
+    local function makeActionButton(iconKey: string, order: number, onClick: any): (TextButton, Instance, boolean)
+        local btn = win:_new("TextButton", {
+            Size = UDim2.fromOffset(22, 22),
+            LayoutOrder = order,
+            BackgroundColor3 = theme.ElevatedHover,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = z + 3,
+        }, actions)
+        win:_corner(btn, 5)
+        local obj, isText = createIcon(win, btn, iconKey, 12, {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            ZIndex = z + 4,
+        })
+        paintIcon(obj, isText, theme.TextDim or theme.SubText)
+        btn.MouseEnter:Connect(function()
+            btn.BackgroundTransparency = 0.30
+            paintIcon(obj, isText, themeColor("Text"))
+        end)
+        btn.MouseLeave:Connect(function()
+            btn.BackgroundTransparency = 1
+            paintIcon(obj, isText, Library._theme.TextDim or Library._theme.SubText)
+        end)
+        btn.MouseButton1Click:Connect(function()
+            if not panel.Parent then
+                return
+            end
+            onClick()
+        end)
+        return btn, obj, isText
+    end
+
+    local collapseBtn: TextButton? = nil
+    local collapseObj: Instance? = nil
+    local collapseIsText = false
+    if card._collapsible ~= false then
+        collapseBtn, collapseObj, collapseIsText = makeActionButton("chevron-up", 1, function()
+            card:SetCollapsed(not card._collapsed)
+        end)
+    end
+    local dockBtn, dockIcon, dockIsText = makeActionButton("home", 2, function()
+        win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset, W = self._width }
+        card:SetFloating(false)
+    end)
+
+    -- Fading hairline divider at y34, inset 10px each side.
+    local hairline = win:_new("Frame", {
+        Position = UDim2.fromOffset(10, FLOAT_HEADER_HEIGHT),
+        Size = UDim2.new(1, -20, 0, 1),
+        BackgroundColor3 = theme.Divider,
         BorderSizePixel = 0,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = z + 3,
-    }, header)
-    win:_corner(dockBtn, R_CHIP)
-    local dockIcon, dockIsText = createIcon(win, dockBtn, "home", 12, {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
-        ZIndex = z + 4,
-    })
-    paintIcon(dockIcon, dockIsText, theme.SubText)
-    dockBtn.MouseEnter:Connect(function()
-        paintIcon(dockIcon, dockIsText, themeColor("Accent"))
-        dockBtn.BackgroundTransparency = 0.55
-    end)
-    dockBtn.MouseLeave:Connect(function()
-        paintIcon(dockIcon, dockIsText, themeColor("SubText"))
-        dockBtn.BackgroundTransparency = 1
-    end)
+        ZIndex = z + 2,
+    }, panel)
+    Library:_bindTheme(hairline, "BackgroundColor3", "Divider", panelMaid)
+    win:_new("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.65),
+            NumberSequenceKeypoint.new(0.5, 0),
+            NumberSequenceKeypoint.new(1, 0.65),
+        }),
+    }, hairline)
 
-    -- Resize grip: bottom-right corner, drag to change panel width ---------------
+    -- Resize grip: 14x14, six 2px dots in the bottom-right corner.
     local grip = win:_new("TextButton", {
         Name = "ResizeGrip",
         AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, 0, 1, 0),
+        Position = UDim2.new(1, -2, 1, -2),
         Size = UDim2.fromOffset(FLOAT_GRIP, FLOAT_GRIP),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -2015,46 +2480,99 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         AutoButtonColor = false,
         ZIndex = z + 3,
     }, panel)
-    local gripIcon, gripIsText = createIcon(win, grip, "chevron-down", 10, {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.55, 0.55),
-        ZIndex = z + 4,
-    })
-    if gripIcon then
-        pcall(function()
-            gripIcon.Rotation = -45
-        end)
+    local dotOffsets = {
+        Vector2.new(10, 2),
+        Vector2.new(6, 6), Vector2.new(10, 6),
+        Vector2.new(2, 10), Vector2.new(6, 10), Vector2.new(10, 10),
+    }
+    local gripDots: { Frame } = {}
+    for _, off in ipairs(dotOffsets) do
+        local dot = win:_new("Frame", {
+            Position = UDim2.fromOffset(off.X, off.Y),
+            Size = UDim2.fromOffset(2, 2),
+            BackgroundColor3 = theme.TextMuted or theme.SubText,
+            BackgroundTransparency = 0.15,
+            BorderSizePixel = 0,
+            ZIndex = z + 4,
+        }, grip)
+        Library:_bindTheme(dot, "BackgroundColor3", "TextMuted", panelMaid)
+        gripDots[#gripDots + 1] = dot
     end
-    paintIcon(gripIcon, gripIsText, theme.SubText)
 
+    -- Body: starts at y35, padding 10 top / 12 right / 12 bottom / 12 left, gap 9.
     local body = win:_new("Frame", {
         Name = "Body",
-        Position = UDim2.fromOffset(FLOAT_PAD, FLOAT_HEADER_HEIGHT + FLOAT_PAD),
-        Size = UDim2.new(1, -FLOAT_PAD * 2, 0, 0),
+        Position = UDim2.fromOffset(0, FLOAT_HEADER_HEIGHT + 1),
+        Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ClipsDescendants = false,
         ZIndex = z + 1,
     }, panel)
+    win:_new("UIPadding", {
+        PaddingTop = UDim.new(0, FLOAT_PAD),
+        PaddingRight = UDim.new(0, 12),
+        PaddingBottom = UDim.new(0, 12),
+        PaddingLeft = UDim.new(0, 12),
+    }, body)
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+        VerticalAlignment = Enum.VerticalAlignment.Top,
+        Padding = UDim.new(0, CARD_OPTIONS_GAP),
+    }, body)
 
-    local self = setmetatable({
+    self = setmetatable({
         _win = win,
         _card = card,
         _panel = panel,
         _header = header,
         _titleLabel = titleLabel,
+        _icon = headerIcon,
+        _iconIsText = headerIconIsText,
+        _actions = actions,
         _dockBtn = dockBtn,
+        _collapseBtn = collapseBtn,
+        _collapseObj = collapseObj,
+        _collapseIsText = collapseIsText,
         _body = body,
         _stroke = stroke,
+        _hairline = hairline,
         _grip = grip,
+        _gripDots = gripDots,
         _z = z,
         _width = initW,
+        _height = nil,
         _posTween = nil,
         _sizeTween = nil,
         _destroyed = false,
         _maid = panelMaid,
     }, FloatingPanel)
+
+    function self._paintCollapseBtn()
+        if not collapseObj then
+            return
+        end
+        local collapsed = card._collapsed == true
+        if collapseIsText then
+            collapseObj.Text = collapsed and "+" or "−"
+        else
+            local asset = Library:_asset(collapsed and "chevron-down" or "chevron-up")
+            if asset then
+                collapseObj.Image = asset
+            end
+        end
+    end
+    self._paintCollapseBtn()
+
+    Library:_listenTheme(panelMaid, function(t)
+        paintIcon(headerIcon, headerIconIsText, t.Accent)
+        if collapseObj then
+            paintIcon(collapseObj, collapseIsText, t.TextDim or t.SubText)
+        end
+    end)
 
     -- Position: stored config wins, else a cascaded spot near the top-right.
     local px, py
@@ -2099,6 +2617,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     local resizing = false
     local resizeStartPos = Vector2.new(0, 0)
     local resizeStartW = initW
+    local resizeStartH = FLOAT_DEFAULT_HEIGHT
 
     local function refreshViewport()
         viewport = panelViewport(win)
@@ -2120,11 +2639,17 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
             panel.Position = UDim2.fromOffset(nx, ny)
         elseif resizing then
             local startX = panel.Position.X.Offset
+            local startY = panel.Position.Y.Offset
             local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X - FLOAT_EDGE - startX))
             local minW = math.min(FLOAT_MIN_WIDTH, maxW)
-            local nw = math.clamp(resizeStartW + (input.Position.X - resizeStartPos.X), minW, maxW)
-            if math.abs(nw - self._width) > 0.25 then
+            local dx = input.Position.X - resizeStartPos.X
+            local dy = input.Position.Y - resizeStartPos.Y
+            local nw = math.clamp(resizeStartW + dx, minW, maxW)
+            local maxH = math.max(FLOAT_MIN_HEIGHT, viewport.Y - startY)
+            local nh = math.clamp(resizeStartH + dy, FLOAT_MIN_HEIGHT, maxH)
+            if math.abs(nw - self._width) > 0.25 or math.abs(nh - (self._height or 0)) > 0.25 then
                 self._width = nw
+                self._height = nh
                 self:_syncSize(false)
             end
         end
@@ -2190,19 +2715,13 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
             self:Focus()
             resizeStartPos = Vector2.new(input.Position.X, input.Position.Y)
             resizeStartW = self._width
+            resizeStartH = panel.AbsoluteSize.Y
+            if resizeStartH <= 0 then
+                resizeStartH = FLOAT_DEFAULT_HEIGHT
+            end
             refreshViewport()
             win._pointer:Begin(grip, { Changed = onPanelPointer, Ended = onPanelPointerEnded, Origin = grip })
         end
-    end))
-
-    -- Panel-scoped connection: lives and dies with the panel, not the window,
-    -- so pop-out/dock cycles never accumulate listeners in win._maid.
-    self._maid:Add(dockBtn.MouseButton1Click:Connect(function()
-        if self._destroyed then
-            return
-        end
-        win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset, W = self._width }
-        card:SetFloating(false)
     end))
 
     -- Clamp every open panel when the viewport changes (resolution / mobile rotate).
@@ -2226,6 +2745,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     return self
 end
 
+
 function FloatingPanel:_setZ(z: number): ()
     self._z = z
     if not self._panel then
@@ -2233,7 +2753,22 @@ function FloatingPanel:_setZ(z: number): ()
     end
     self._panel.ZIndex = z
     self._header.ZIndex = z + 1
+    if self._hairline then
+        self._hairline.ZIndex = z + 2
+    end
+    if self._icon then
+        self._icon.ZIndex = z + 2
+    end
     self._titleLabel.ZIndex = z + 2
+    if self._actions then
+        self._actions.ZIndex = z + 2
+    end
+    if self._collapseBtn then
+        self._collapseBtn.ZIndex = z + 3
+    end
+    if self._collapseObj then
+        self._collapseObj.ZIndex = z + 4
+    end
     self._dockBtn.ZIndex = z + 3
     self._body.ZIndex = z + 1
     for _, child in ipairs(self._dockBtn:GetChildren()) do
@@ -2283,7 +2818,7 @@ function FloatingPanel:_snapTarget(x: number, y: number): (number, number)
     local w = self._width
     local h = (self._panel and self._panel.AbsoluteSize.Y) or 0
     if h <= 0 then
-        h = FLOAT_HEADER_HEIGHT + FLOAT_PAD * 2
+        h = FLOAT_DEFAULT_HEIGHT
     end
     local bestX, bestY = x, y
     local bestDX, bestDY = FLOAT_SNAP_DIST + 1, FLOAT_SNAP_DIST + 1
@@ -2351,7 +2886,14 @@ function FloatingPanel:_syncSize(animate: boolean): number
     local card = self._card
     local bodyH = card._collapsed and 0 or math.max(card._bodyHeight, (card._body and card._body.AbsoluteSize.Y) or 0)
     card.frame.Size = UDim2.new(1, 0, 0, bodyH)
-    local targetH = FLOAT_HEADER_HEIGHT + FLOAT_PAD + bodyH + FLOAT_PAD
+    local targetH
+    if card._collapsed then
+        targetH = FLOAT_HEADER_HEIGHT
+    else
+        local contentH = FLOAT_HEADER_HEIGHT + 1 + FLOAT_PAD + bodyH + 12
+        local floorH = math.max(FLOAT_MIN_HEIGHT, self._height or FLOAT_DEFAULT_HEIGHT)
+        targetH = math.max(contentH, floorH)
+    end
     local panel = self._panel
     local viewport = panelViewport(self._win)
     local w = math.min(self._width, math.max(120, viewport.X))
@@ -2374,7 +2916,7 @@ function FloatingPanel:_syncSize(animate: boolean): number
         if self._sizeTween then
             pcall(function() self._sizeTween:Cancel() end)
         end
-        self._sizeTween = TweenService:Create(panel, EASE_COLLAPSE, { Size = target })
+        self._sizeTween = TweenService:Create(panel, EASE_FLOAT, { Size = target })
         self._sizeTween:Play()
     else
         if self._sizeTween then
@@ -2433,7 +2975,7 @@ function FloatingPanel:SetPosition(x: number?, y: number?, animate: boolean?): V
     local w = self._width
     local h = panel.AbsoluteSize.Y
     if h <= 0 then
-        h = FLOAT_HEADER_HEIGHT + FLOAT_PAD * 2
+        h = FLOAT_DEFAULT_HEIGHT
     end
     local nx = math.clamp(tonumber(x) or panel.Position.X.Offset, 0, math.max(0, viewport.X - w))
     local ny = math.clamp(tonumber(y) or panel.Position.Y.Offset, 0, math.max(0, viewport.Y - math.min(h, 40)))

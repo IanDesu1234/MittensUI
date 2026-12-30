@@ -53,14 +53,14 @@ check("PopOut creates FloatingPanel", cardA:IsFloating() == true and panel ~= ni
 check("GetFloatingPanels lists panel", win:GetFloatingPanels()[cardA.ID] == panel)
 check("panel registered in _panels", win._panels[cardA.ID] == panel)
 check("card frame reparented into panel body", cardA.frame.Parent == panel._body)
-check("default width is 288", panel:GetWidth() == 288 and math.abs(panel._panel.Size.X.Offset - 288) < 0.5, panel:GetWidth())
+check("default width is 260", panel:GetWidth() == 260 and math.abs(panel._panel.Size.X.Offset - 260) < 0.5, panel:GetWidth())
 check("resize grip exists on panel", panel._grip ~= nil and panel._grip.Parent == panel._panel)
 check("viewport listener bound", win._floatViewportBound == true)
 
 --==========================================================================
 -- 2. Width API + clamps
 --==========================================================================
-check("SetWidth below min clamps to 220", panel:SetWidth(80, false) == 220, panel:GetWidth())
+check("SetWidth below min clamps to 180", panel:SetWidth(80, false) == 180, panel:GetWidth())
 check("SetWidth above max clamps to 560", panel:SetWidth(9999, false) == 560, panel:GetWidth())
 check("SetWidth to 360 applies", panel:SetWidth(360, false) == 360 and math.abs(panel._panel.Size.X.Offset - 360) < 0.5, panel._panel.Size.X.Offset)
 check("width persisted in _floatingPos", win._floatingPos[cardA.ID].W == 360)

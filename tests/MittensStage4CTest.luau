@@ -81,21 +81,21 @@ check("strip scrolls horizontally", tabAlpha._strip.ScrollingDirection == Enum.S
 check("pill drag controller bound", win._pillDragBound == true and type(win._ensurePillDrag) == "function")
 
 local tDefault = lib._theme
-check("first sub active + painted accent", tabAlpha._activeSub == subCombat and subCombat._pill.BackgroundColor3 == tDefault.Accent and subCombat._pill.BackgroundTransparency == 0)
-check("active pill label uses OnAccent", subCombat._pillLabel.TextColor3 == tDefault.OnAccent)
-check("inactive pill label uses SubText", subVisuals._pillLabel.TextColor3 == tDefault.SubText)
+check("first sub active + painted accent chip", tabAlpha._activeSub == subCombat and subCombat._pill.BackgroundColor3 == tDefault.Elevated and math.abs(subCombat._pill.BackgroundTransparency - 0.15) < 1e-3 and subCombat._pillStroke.Color == tDefault.Accent and math.abs(subCombat._pillStroke.Transparency - 0.55) < 1e-3, `{tostring(tabAlpha._activeSub == subCombat)} bg={tostring(subCombat._pill.BackgroundColor3)} elev={tostring(tDefault.Elevated)} bgT={subCombat._pill.BackgroundTransparency} st={tostring(subCombat._pillStroke.Color)} acc={tostring(tDefault.Accent)} stT={subCombat._pillStroke.Transparency}`)
+check("active pill label uses Text", subCombat._pillLabel.TextColor3 == tDefault.Text)
+check("inactive pill label uses TextMuted", subVisuals._pillLabel.TextColor3 == tDefault.TextMuted)
 
 tabAlpha:_selectSub(subVisuals)
 task.wait(0.3)
 check("switch sub: pages toggle", subVisuals._page.Visible == true and subCombat._page.Visible == false)
-check("switch sub: new pill active", subVisuals._pill.BackgroundColor3 == lib._theme.Accent and subVisuals._pill.BackgroundTransparency == 0)
-check("switch sub: old pill inactive", subCombat._pill.BackgroundTransparency > 0.9 and closeColor(subCombat._pill.BackgroundColor3, lib._theme.Interactive), `{subCombat._pill.BackgroundTransparency} {subCombat._pill.BackgroundColor3} vs {lib._theme.Interactive}`)
-check("switch sub: old label inactive color", subCombat._pillLabel.TextColor3 == lib._theme.SubText)
+check("switch sub: new pill active", subVisuals._pill.BackgroundColor3 == lib._theme.Elevated and math.abs(subVisuals._pill.BackgroundTransparency - 0.15) < 1e-3 and subVisuals._pillStroke.Color == lib._theme.Accent and math.abs(subVisuals._pillStroke.Transparency - 0.55) < 1e-3, `bg={tostring(subVisuals._pill.BackgroundColor3)} elev={tostring(lib._theme.Elevated)} bgT={subVisuals._pill.BackgroundTransparency} st={tostring(subVisuals._pillStroke.Color)} acc={tostring(lib._theme.Accent)} stT={subVisuals._pillStroke.Transparency}`)
+check("switch sub: old pill inactive", subCombat._pill.BackgroundTransparency > 0.9 and closeColor(subCombat._pill.BackgroundColor3, lib._theme.Elevated) and subCombat._pillStroke.Transparency == 1, `{subCombat._pill.BackgroundTransparency} {subCombat._pill.BackgroundColor3} vs {lib._theme.Elevated}`)
+check("switch sub: old label inactive color", subCombat._pillLabel.TextColor3 == lib._theme.TextMuted)
 
 -- Theme change repaints pills (active / inactive).
 lib:ChangeTheme("Slate")
 task.wait(0.05)
-check("theme change repaints active pill", subVisuals._pill.BackgroundColor3 == lib._theme.Accent and subCombat._pill.BackgroundColor3 == lib._theme.Interactive)
+check("theme change repaints active pill", subVisuals._pill.BackgroundColor3 == lib._theme.Elevated and subCombat._pill.BackgroundColor3 == lib._theme.Elevated and subVisuals._pillStroke.Color == lib._theme.Accent and closeColor(subCombat._pillStroke.Color, lib._theme.Stroke))
 lib:ChangeTheme("Default")
 task.wait(0.05)
 tabAlpha:_selectSub(subCombat)
@@ -106,7 +106,7 @@ task.wait(0.25)
 --==========================================================================
 check("7 user tabs created", #win.Tabs == 7, #win.Tabs)
 check("filter box auto-visible past 6 tabs", win._tabsFilterBox ~= nil and win._tabsFilterBox.Visible == true)
-check("tabs list shifted below filter", win._tabsScroll.Position.Y.Offset == 66, win._tabsScroll.Position.Y.Offset)
+check("tabs list shifted below filter", win._tabsScroll.Position.Y.Offset == 40, win._tabsScroll.Position.Y.Offset)
 
 local function tabVisible(name: string): boolean
     for _, tab in ipairs(win._tabs) do

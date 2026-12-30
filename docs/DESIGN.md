@@ -4,11 +4,13 @@ Status: normative for the Sapphire Edition skin of `MittensUI.luau`.
 Scope: `MittensUI.luau` (single-file Roblox Luau library), `Example.luau` (API tour), `docs/` (spec), `Assets/` (optional icon/plate pack).
 Reference: OasisUI (surface hierarchy, flat cards, topbar search, sidebar navigation, compact controls), reworked around this library's existing Rayfield-compatible API.
 
+> **OasisUI parity pass (Stage 8).** The shipped numbers and tokens now come from OasisUI and are listed in `docs/OASIS_PARITY.md` §6 plus the constants at the top of `src/01a_services_themes.luau`. Where this document still shows an older Sapphire value (920×580 window, 168 px sidebar, Gotham fonts, 34 px sidebar rows, LayoutOrder-sorted Settings, 0.88 stroke, dark `OnAccent`, 820 px third column), the parity ledger and the code are authoritative: 780×520 (min 560×380), 164 px sidebar (56 px compact rail below 680), 50 px topbar, 30 px tab rows, pinned 94 px sidebar bottom block with Settings slot + 42 px user card, Ubuntu/RobotoMono fonts, two columns only, `StrokeTransparency 0.55`, accent-derived `OnAccent`, `Surface 12,12,16`, `Elevated 24,25,32`, `Interactive 33,34,43`, `Input 17,18,24`, `Success 74,200,122`, `Warning 244,182,62`.
+
 ---
 
 ## 1. Direction
 
-**Sapphire Edition is a quiet, dense, desktop-class panel.** Deep navy-black surfaces, one royal-blue signal colour, hairline borders, flat 8 px cards, a full-width topbar, and a compact 168 px sidebar. The interface should read as a finished developer tool: high information density without clutter, every control on the same grid, accent used only for state.
+**Sapphire Edition is a quiet, dense, desktop-class panel.** Deep navy-black surfaces, one royal-blue signal colour, hairline borders, flat 8 px cards, a full-width topbar, and a compact 164 px sidebar. The interface should read as a finished developer tool: high information density without clutter, every control on the same grid, accent used only for state.
 
 Design principles, in priority order:
 
@@ -196,10 +198,12 @@ Any palette edit re-runs the table.
 
 | Constant | Font | Use |
 |---|---|---|
-| `FONT` | `Enum.Font.Gotham` | body, labels, paragraphs, inputs, notification content, captions |
-| `FONT_MED` | `Enum.Font.GothamMedium` | card labels, buttons, tab labels, chips, dropdown options, profile name |
-| `FONT_BOLD` | `Enum.Font.GothamBold` | window name, page title, section captions, card titles, toast title, loading title, stat values |
-| `FONT_CODE` | `Enum.Font.Code` | numeric readouts, slider values, stat values, progress values, console lines, keybind names/capture, hex boxes |
+| `FONT` | Ubuntu Regular (`FontFace`) | body, labels, paragraphs, inputs, notification content, captions |
+| `FONT_MED` | Ubuntu Medium (`FontFace`) | card labels, buttons, tab labels, chips, dropdown options, profile name |
+| `FONT_BOLD` | Ubuntu SemiBold (`FontFace`) | window name, page title, section captions, card titles, toast title, loading title, stat values |
+| `FONT_CODE` | RobotoMono (`FontFace`) | numeric readouts, slider values, stat values, progress values, console lines, keybind names/capture, hex boxes |
+
+`FontFace` objects are assigned directly (`FontFace = FONT` etc.); text measurement uses the matching `FONT_ENUM.*` enum.
 
 Type scale: `LoadingTitle 21`, `PageTitle 16`, `Title 14`, `Control/Body 13`, `Section/Tab 12` (section captions render at 11 px uppercase, window title 15), `Caption 11`, `Footer 10`. Nothing below 10 px; minimum body text 11 px.
 
@@ -215,33 +219,32 @@ Type scale: `LoadingTitle 21`, `PageTitle 16`, `Title 14`, `Control/Body 13`, `S
 
 | Constant | Value | Notes |
 |---|---|---|
-| `WINDOW_WIDTH` | 920 | panel width (default; `Window:Resize` clamps 660–2400) |
-| `WINDOW_HEIGHT` | 580 | panel height (`Window:Resize` clamps 420–1600) |
-| `SIDEBAR_WIDTH` | 168 | tab rail + profile footer |
-| `TOPBAR_HEIGHT` | 52 | brand, search, window controls |
-| `PAGE_HEADER_HEIGHT` | 54 | page title + caption + hairline |
-| `ELEMENT_GAP` | 8 | page list spacing |
-| `CARD_GAP` | 12 | column + card spacing inside a tab |
-| `CARD_PAD_X` / `CARD_PAD_BOTTOM` | 8 / 8 | module card inner padding |
-| `COLUMN_3_MIN_WIDTH` | 820 | content width at which the grid opens a third column |
-| `SUBTAB_HEIGHT` | 44 | sub-tab pill strip; `SEARCH_DEBOUNCE` 0.05 s |
-| `FLOAT_WIDTH` / `FLOAT_HEADER_HEIGHT` / `FLOAT_PAD` | 288 / 32 / 6 | floating card panel |
+| `WINDOW_WIDTH` | 780 | panel width (default; minimum 560, `Window:Resize` up to 2400) |
+| `WINDOW_HEIGHT` | 520 | panel height (minimum 380, `Window:Resize` up to 1600) |
+| `SIDEBAR_WIDTH` / `SIDEBAR_COMPACT_WIDTH` | 164 / 56 | tab rail; compact rail below `COMPACT_WIDTH = 680` |
+| `TOPBAR_HEIGHT` | 50 | brand, search, window controls |
+| `PAGE_HEADER_HEIGHT` | 12 | header offset; normal tabs show no page title/caption |
+| `ELEMENT_GAP` | 6 | page list spacing |
+| `CARD_GAP` | 10 | column + card spacing inside a tab |
+| `CARD_PAD_X` / `CARD_PAD_BOTTOM` | 12 / 12 | module card inner padding (header top 11 / bottom 10 / gap 3, options top 2 / gap 9) |
+| `COLUMN_3_MIN_WIDTH` / `COLUMN_1_MAX_WIDTH` | 1e9 / 0 | two columns always; one column only below 300 px page width |
+| `SUBTAB_HEIGHT` / `SUBTAB_PAGE_OFFSET` | 30 / 38 | sub-tab strip and page offset; `SEARCH_DEBOUNCE` 0.05 s |
+| `FLOAT_WIDTH` / `MIN` / `HEADER_HEIGHT` / `PAD` | 260 / 180 / 34 / 10 | floating card panel (max 560) |
 | `SPACE_1..5` | 4, 8, 12, 16, 20 | 4-pt grid |
-| `NOTIFY_WIDTH` / `GAP` / `EDGE` | 320 / 8 / 16 | toast stack |
-| page padding | top 8, bottom 20, left 20, right 16 | scrolling pages |
-| `METRICS` (via `Library.Tokens.Metrics`) | Row 44, CardHeader 38, Button 34, SidebarRow 34, IconButton 28, Chip 24, Search 190×28, Toggle 34×18 (knob 12, inset 3), HeaderTitleX 10, RowLabelX 12, RowRightX −12 | shared control measures |
+| `NOTIFY_WIDTH` / `GAP` / `EDGE` | 300 / 8 / 14 | toast stack |
+| page padding | column padding 1 top / 6 right / 14 bottom / 1 left | scrolling pages |
+| `METRICS` (via `Library.Tokens.Metrics`) | Row 44, CardHeader 38, Button 34, SidebarRow 34 (UI row 30), IconButton 28, Chip 24, Search 190×28 (UI 200×28), Toggle 34×18 (UI 30×16, knob 10), HeaderTitleX 10, RowLabelX 12, RowRightX −12 | shared control measures |
 | `TEXT_SIZE` (via `Library.Tokens.TextSize`) | LoadingTitle 21, PageTitle 16, Title 14, Control/Body 13, Section/Tab 12, Caption 11, Footer 10 | type scale (§5) |
 
 ### 6.2 Radii
 
 | Token | Value | Applied to |
 |---|---|---|
-| `R_MICRO` | 3 | colour swatch, search clear chip |
+| `R_MICRO` | 4 | colour swatch, keycap pills, question chips |
 | `R_CHIP` | 6 | search box, icon buttons, chips, inputs, keycaps, dropdown panel, picker |
 | `R_CARD` | 8 | cards, buttons, dropdown options frame, console |
 | `R_PANEL` | 12 | window panel, shadow, mini bar, toggle/hue track pills, picker, loading shadow overlap |
-| `R_SHEET` | 14 | loading card, key-gate card, Discord card |
-| dot | 2 | 5×5 section marker dot |
+| `R_SHEET` / `R_WINDOW` | 12 / 12 | loading card, key-gate card, Discord card / main window panel |
 
 Toggle knobs and slider handles use round radii (`R_PANEL` on small circles). No other radius literals.
 
@@ -264,10 +267,10 @@ Every interactive control has a hover state, a press state where it is a button/
 
 ### 7.1 Window chrome
 
-- **Root**: 920×580 centered in the viewport, hidden until loading/key flow completes; appears with `UIScale` 0.96 → 1.0 (`Show` motion). `Window:Resize(width?, height?)` resizes the panel in place within 660–2400 × 420–1600 and re-runs column relayout.
+- **Root**: 780×520 centered in the viewport (minimum 560×380), hidden until loading/key flow completes; appears with `UIScale` 0.94 → 1.0 over `MOTION.Show` (0.30 s Quint Out). `Window:Resize(width?, height?)` resizes the panel in place within 560–2400 × 380–1600, clamps to the viewport and re-runs column relayout.
 - **Topbar** (0..52): left logo glyph 20 px (`Icon` option or `"zap"`) at x=27, window `Name` 15 px `FONT_BOLD`, `Subtitle` 11 px `SubText`; right: search field 190×28 (`Elevated`, `R_CHIP`, search icon left, clear button when non-empty, placeholder `Search features`), minimize tile 28×28 at −74, close tile 28×28 at −42 (close hovers to `Danger` wash). Topbar bottom hairline fades at both ends.
-- **Sidebar** (x=0..168 below topbar): group caption `NAVIGATION` 10 px bold `SubText`; scrolling tab list x=8 width −16, gap 3; tab row 34 px, `R_CARD`, icon 16 px + label 12 px `FONT_MED`; active tab gets `Interactive` fill (or elevated wash), `Text` label, `Accent` icon, and a 3×16 `Accent` bar with `R_MICRO` on the left; hover on inactive tab shows a subtle `Interactive` wash. Settings tab sorts last (LayoutOrder 1000).
-- **Profile footer** (bottom 80 px of sidebar): hairline top rule, 32×32 round avatar (local player headshot via `GetUserThumbnailAsync`, falling back to a `user` icon), display name 12 px `FONT_MED`, `@username` 10 px `SubText`.
+- **Sidebar** (x=0..164 below topbar): no group caption (hidden); scrolling tab list at y=0 height `(1,0,1,-94)`, row gap 3; tab row 30 px `R_CARD` (`Elevated` @ 0.15 selected / 0.60 hover / 1.0 idle), icon 15 px at x 12 + label 13 px `FONT_MED` at x 36; selected row `Text` label + `Accent` icon, idle `TextDim` label + `TextMuted` icon, hover `Text` + `TextDim`, with a 3×16 `Accent` sliding indicator on the left. Compact rail (under 680 px wide): 56 px wide, row labels hidden, icons centred at x 10.5 / y 7.5.
+- **Sidebar bottom block** (94 px pinned at the bottom, padding 6/10/10/10, gap 6): a 30 px Settings row (`_sidebarSettingsSlot`) above the 42 px `UserCard` (`Elevated` @ 0.40 idle / 0.25 hover, `R_CARD`) with a 28 px round avatar (local player headshot via `GetUserThumbnailAsync`, falling back to a `user` icon), display name 12 px SemiBold, `@username` 10 px `TextMuted`. In compact mode the card stays visible, name/handle hide, avatar moves to x 7 → x 4.
 - **Page header**: title 16 px bold at x=`SIDEBAR_WIDTH+20`, caption 11 px `SubText` (`N elements` or search count), hairline at bottom.
 - **Pages**: scrolling area fills the rest of the window; scrollbar 4 px `Interactive`.
 - **Search view**: replaces pages while a query is active; adopts matching module cards (including across tabs and sub-tabs, matching titles, descriptions, tab/sub-tab names, and control names/descriptions) into the dedicated search grid, shows `Search` as the title, result count as caption, and an inline empty-state label with no illustration when nothing matches. Collapsed matched cards expand for the result and collapse again on clear/exit; each adopted card shows a 10 px `Accent`-muted source caption `Tab › SubTab` above its title. Matching controls get the accent highlight outline. Clearing search returns every card home, restores collapsed state, and restores the active page title/caption. `Ctrl+F` focuses the box, `Esc` clears it.
@@ -318,7 +321,7 @@ All single-line controls sit on a 44 px flat card (`Surface`, `R_CARD`, hairline
 | **Section** | 26 px row; 5×5 `Accent` dot (`R_MICRO`-adjacent 2 px radius) at left, uppercase label 11 px `FONT_BOLD` `SubText` at x=15, trailing 1 px hairline starting 12 px after measured text and fading to transparent. |
 | **Divider** | 9 px row, 1 px `Stroke` line inset 4 px each side at `StrokeTransparency + 0.03`. |
 | **Label** | 26 px row, 13 px `FONT` `Text`; optional 16 px icon at x=10 with text shifted to x=24; `info` is a plain label (no special chip art). |
-| **Paragraph** | Auto-height card (`Surface`, `R_CARD`, hairline), 13 px bold title, 12 px `SubText` wrapped body, 12/14 padding. Height is measured against the live content width `PARAGRAPH_TEXT_WIDTH = WINDOW_WIDTH - SIDEBAR_WIDTH - 20 - 16 - 24` (692 px at the 920 px window) so wrapped text never over- or under-sizes the card. |
+| **Paragraph** | Oasis auto-height box (`Elevated` @ 0.35, `R_CHIP`, no stroke), padding top 9 / right 10 / bottom 10 / left 32 with icon else 10, gap 3; icon 14 `Accent` at (11,10); title 12 px SemiBold `Text` (accepts `Title` or `Name`); body 11 px `TextDim` wrapped RichText. Height is measured against the live content width so wrapped text never over- or under-sizes the box; `SetContent` aliases `Set`. |
 | **Checkbox** | 40 px card; 18×18 box at x=12 (`R_CHIP`, `Input` fill, hairline; `Accent` fill + check icon 12 px `OnAccent` when on); label at x=40 in 13 px `FONT_MED`; full card is the hit target with hover wash; 0.14 s `Quart Out` fill tween; `Set`/`Get` boolean, `Flag` writes bool, `_silentSet` for config. |
 | **RangeSlider** | 64 px card; label left, readout `lo – hi` + suffix right in `FONT_CODE` 11 px `SubText`; 4 px `Interactive` track with `Accent` fill between two 12 px `Knob` handles ringed in `Accent`; 30 px hit area; pointer picks the nearest handle and drags live with no tween; `Range`, `Increment`, `Suffix`, `CurrentValue = { lo, hi }`; values snap, clamp, and swap if inverted; `Set({lo,hi})` / `Set(lo,hi)` / `Get()` returns `{ lo, hi }`; flag holds a table `{lo, hi}`. |
 | **Segmented** | Named variant 74 px card (title 32 px + 30 px pill strip) or unlabeled 44 px card; track `Input` fill `R_CHIP` hairline; sliding `Accent` indicator tweened 0.16 s `Quart Out`; labels 11 px `FONT_MED`, active `OnAccent`, hover `Text`; `Options` are strings or `{ Name, Value }`; `Set` accepts value string or 1-based index, invalid input is ignored; flag holds the value string. |

@@ -55,10 +55,11 @@
             Position = UDim2.fromScale(0.5, 0.5),
             Size = UDim2.fromOffset(400, 212),
             BackgroundColor3 = theme.Elevated,
+            BackgroundTransparency = 0,
             BorderSizePixel = 0,
             ZIndex = 301,
         }, dim)
-        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_SHEET) }, card)
+        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_PANEL) }, card)
         local cardStroke = lib:_new("UIStroke", {
             Thickness = 1,
             Color = lib._theme.Stroke,
@@ -70,12 +71,12 @@
         lib:_bindTheme(cardStroke, "Transparency", "StrokeTransparency", promptMaid)
 
         local dTitle = lib:_new("TextLabel", {
-            Position = UDim2.fromOffset(24, 24),
-            Size = UDim2.new(1, -48, 0, 22),
+            Position = UDim2.fromOffset(24, 22),
+            Size = UDim2.new(1, -48, 0, 20),
             BackgroundTransparency = 1,
             Text = "Join our Discord",
-            Font = FONT_BOLD,
-            TextSize = 16,
+            FontFace = FONT_BOLD,
+            TextSize = 15,
             TextColor3 = lib._theme.Text,
             TextXAlignment = Enum.TextXAlignment.Left,
             ZIndex = 302,
@@ -83,42 +84,51 @@
         lib:_bindTheme(dTitle, "TextColor3", "Text", promptMaid)
 
         local dBody = lib:_new("TextLabel", {
-            Position = UDim2.fromOffset(24, 54),
+            Position = UDim2.fromOffset(24, 50),
             Size = UDim2.new(1, -48, 0, 36),
             BackgroundTransparency = 1,
             Text = "Updates, support and early builds live in the server. Copy the invite below.",
-            Font = FONT,
+            FontFace = FONT,
             TextSize = 12,
-            TextColor3 = lib._theme.SubText,
+            TextColor3 = lib._theme.TextDim,
             TextWrapped = true,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Top,
             ZIndex = 302,
         }, card)
-        lib:_bindTheme(dBody, "TextColor3", "SubText", promptMaid)
+        lib:_bindTheme(dBody, "TextColor3", "TextDim", promptMaid)
 
         local inviteBox = lib:_new("Frame", {
-            Position = UDim2.fromOffset(24, 100),
+            Position = UDim2.fromOffset(24, 98),
             Size = UDim2.new(1, -48, 0, 34),
-            BackgroundColor3 = lib._theme.Input,
+            BackgroundColor3 = lib._theme.Surface,
+            BackgroundTransparency = 0,
             BorderSizePixel = 0,
             ZIndex = 302,
         }, card)
-        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CHIP) }, inviteBox)
-        lib:_bindTheme(inviteBox, "BackgroundColor3", "Input", promptMaid)
+        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, inviteBox)
+        local inviteStroke = lib:_new("UIStroke", {
+            Thickness = 1,
+            Color = lib._theme.Stroke,
+            Transparency = lib._theme.StrokeTransparency,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, inviteBox)
+        lib:_bindTheme(inviteBox, "BackgroundColor3", "Surface", promptMaid)
+        lib:_bindTheme(inviteStroke, "Color", "Stroke", promptMaid)
+        lib:_bindTheme(inviteStroke, "Transparency", "StrokeTransparency", promptMaid)
         local inviteLabel = lib:_new("TextLabel", {
             Position = UDim2.fromOffset(12, 0),
             Size = UDim2.new(1, -24, 1, 0),
             BackgroundTransparency = 1,
             Text = invite,
-            Font = FONT_CODE,
+            FontFace = FONT_CODE,
             TextSize = 12,
-            TextColor3 = lib._theme.SubText,
+            TextColor3 = lib._theme.Text,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 303,
         }, inviteBox)
-        lib:_bindTheme(inviteLabel, "TextColor3", "SubText", promptMaid)
+        lib:_bindTheme(inviteLabel, "TextColor3", "Text", promptMaid)
 
         local function closePrompt()
             promptMaid:Destroy()
@@ -130,8 +140,8 @@
             BackgroundColor3 = lib._theme.Accent,
             BorderSizePixel = 0,
             Text = "Copy Invite & Continue",
-            Font = FONT_MED,
-            TextSize = 13,
+            FontFace = FONT_MED,
+            TextSize = 12,
             TextColor3 = lib._theme.OnAccent,
             AutoButtonColor = false,
             ZIndex = 303,
@@ -139,6 +149,12 @@
         lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, copyBtn)
         lib:_bindTheme(copyBtn, "BackgroundColor3", "Accent", promptMaid)
         lib:_bindTheme(copyBtn, "TextColor3", "OnAccent", promptMaid)
+        promptMaid:Add(copyBtn.MouseEnter:Connect(function()
+            copyBtn.BackgroundColor3 = lib._theme.Accent:Lerp(lib._theme.Text, 0.12)
+        end))
+        promptMaid:Add(copyBtn.MouseLeave:Connect(function()
+            copyBtn.BackgroundColor3 = lib._theme.Accent
+        end))
         promptMaid:Add(copyBtn.MouseButton1Click:Connect(function()
             if copyToClipboard(invite) then
                 lib:Notify({ Title = "Discord", Content = "Invite copied to clipboard.", Duration = 3 })
@@ -152,18 +168,24 @@
         local continueBtn = lib:_new("TextButton", {
             Position = UDim2.new(1, -24 - 130, 0, 152),
             Size = UDim2.fromOffset(130, 34),
-            BackgroundColor3 = lib._theme.Interactive,
+            BackgroundColor3 = lib._theme.ElevatedHover,
             BorderSizePixel = 0,
             Text = "Continue",
-            Font = FONT_MED,
-            TextSize = 13,
+            FontFace = FONT_MED,
+            TextSize = 12,
             TextColor3 = lib._theme.Text,
             AutoButtonColor = false,
             ZIndex = 303,
         }, card)
         lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, continueBtn)
-        lib:_bindTheme(continueBtn, "BackgroundColor3", "Interactive", promptMaid)
+        lib:_bindTheme(continueBtn, "BackgroundColor3", "ElevatedHover", promptMaid)
         lib:_bindTheme(continueBtn, "TextColor3", "Text", promptMaid)
+        promptMaid:Add(continueBtn.MouseEnter:Connect(function()
+            continueBtn.BackgroundColor3 = lib._theme.ElevatedHover:Lerp(lib._theme.Text, 0.10)
+        end))
+        promptMaid:Add(continueBtn.MouseLeave:Connect(function()
+            continueBtn.BackgroundColor3 = lib._theme.ElevatedHover
+        end))
         promptMaid:Add(continueBtn.MouseButton1Click:Connect(function()
             markRemembered()
             closePrompt()

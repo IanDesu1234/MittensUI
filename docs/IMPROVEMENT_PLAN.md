@@ -15,6 +15,16 @@ log in `docs/ARCHITECTURE.md` (theme editor sync, config round-trip, favorites, 
 
 ## Status log
 
+- **Stage 8 — OasisUI parity pass (uncommitted → parity commit)**: full visual + interaction
+  parity rebuild against `docs/OASIS_PARITY.md` §1–§6 — Oasis tokens/fonts/geometry/motion,
+  780×520 window shell, 50 px topbar, 164 px sidebar with pinned 94 px bottom block
+  (`SidebarBottom`: 30 px Settings slot + 42 px user card), 30 px tab rows, two-column grid,
+  Oasis card/sub-tab/element/overlay/notification styling, compact rail below 680 px.
+  Fixes: Segmented forward-reference closure (`04b`), Input `Placeholder` alias +
+  `SetPlaceholder` and Paragraph `Name` alias + `SetContent` (`04_elements`).
+  Compile gate clean; all 11 live harnesses green (838 pass / 0 fail): Stage 2 61/0,
+  3 84/0, 4A 75/0, 4B 89/0, 4C 79/0, 4D 44/0, 4E 40/0, 5A 55/0, 5B 84/0, 5C 89/0, 6 138/0.
+  Docs: `OASIS_PARITY.md` §6, `ARCHITECTURE.md`, `DESIGN.md`, `TESTING.md`.
 - **Stage 7 — done** (this commit): rendered-interface review across Dashboard, Settings,
   Favorites, Search, collapsed cards, floating panel, and compact 667 px viewport. Fixes:
   card header action slots now claim 24 px slots from the right edge inward (star and

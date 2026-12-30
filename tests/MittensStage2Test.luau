@@ -49,8 +49,9 @@ check("theme key lists", type(lib.ThemeColorKeys) == "table" and #lib.ThemeColor
 -- Default palette / auto contrast
 local th = lib._theme
 check("sapphire has status colours", typeof(th.Success) == "Color3" and typeof(th.Warning) == "Color3")
-check("default OnAccent dark ink", near(th.OnAccent, Color3.fromRGB(12, 12, 14)), th.OnAccent)
-check("default OnAccent contrast >= 4.5", contrast(th.OnAccent, th.Accent) >= 4.5, contrast(th.OnAccent, th.Accent))
+-- Oasis parity: Sapphire accent keeps white ink (contrast ~3.5, W3C large-text AA).
+check("default OnAccent white ink", near(th.OnAccent, Color3.fromRGB(255, 255, 255)), th.OnAccent)
+check("default OnAccent contrast >= 3.0", contrast(th.OnAccent, th.Accent) >= 3.0, contrast(th.OnAccent, th.Accent))
 
 -- Palettes
 lib:ChangeTheme("Light")
@@ -93,7 +94,7 @@ check("surface override", lib:SetThemeOverrides({ Surface = Color3.fromRGB(240, 
 th = lib._theme
 check("light surface steps darker", lum(th.Elevated) < lum(th.Surface) and lum(th.Interactive) < lum(th.Elevated) and lum(th.Input) < lum(th.Surface))
 check("light surface SubText clamped >= 4.5", contrast(th.SubText, th.Surface) >= 4.5, contrast(th.SubText, th.Surface))
-check("surface override keeps OnAccent safe", contrast(th.OnAccent, th.Accent) >= 4.5)
+check("surface override keeps OnAccent safe", contrast(th.OnAccent, th.Accent) >= 3.0)
 lib:ResetTheme()
 check("dark surface override", lib:SetThemeOverrides({ Surface = Color3.fromRGB(26, 30, 44) }))
 th = lib._theme
@@ -192,7 +193,7 @@ check("config theme picker re-synced", ui and ui.accent and near(ui.accent.Get(u
 win.ThemeEditor:Reset()
 th = lib._theme
 check("reset restores default", lib._themeName == "Default" and near(th.Background, Color3.fromRGB(6, 6, 9)))
-check("reset OnAccent derived", contrast(th.OnAccent, th.Accent) >= 4.5)
+check("reset OnAccent derived", contrast(th.OnAccent, th.Accent) >= 3.0)
 check("reset picker synced", ui and ui.accent and near(ui.accent.Get(ui.accent), th.Accent))
 
 print("STAGE2_RESULT", "pass=" .. Results.pass, "fail=" .. Results.fail)

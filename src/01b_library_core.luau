@@ -3,9 +3,9 @@
 --==================================================================================
 
 local DEFAULT_STYLE = {
-    WindowTransparency = 0,
+    WindowTransparency = 0.06,
     Radius = 8,
-    StrokeTransparency = 0.88,
+    StrokeTransparency = 0.55,
 }
 
 local THEME_COLOR_FALLBACK = {
@@ -56,9 +56,11 @@ local function normalizeTheme(theme: any): any
         out[key] = clampThemeNumber(key, source[key]) or DEFAULT_STYLE[key] or 0
     end
 
-    -- OnAccent always follows Accent luminance (white vs ink) so custom accents
-    -- keep readable button labels without a second manual picker.
-    out.OnAccent = readableInk(out.Accent)
+    -- OnAccent follows Accent luminance. Oasis Sapphire keeps white ink on its
+    -- blue accent (contrast ~3.5), so white wins whenever it clears 3:1; only
+    -- genuinely light accents (yellow, pale) fall back to dark ink.
+    local whiteInk = Color3.fromRGB(255, 255, 255)
+    out.OnAccent = if contrastRatio(out.Accent, whiteInk) >= 3.0 then whiteInk else readableInk(out.Accent)
     -- SubText must clear 4.5:1 on cards; nudge it toward Text only when needed.
     out.SubText = ensureContrast(out.SubText, out.Surface, 4.5, out.Text)
     if source.AccentAlt == nil then
@@ -67,6 +69,13 @@ local function normalizeTheme(theme: any): any
     if source.BackgroundAlt == nil then
         out.BackgroundAlt = out.Background:Lerp(surfaceLift(out.Background), 0.12)
     end
+    -- Oasis parity aliases. TextDim mirrors SubText; the rest follow their
+    -- family unless the palette defines them explicitly (Sapphire does).
+    out.TextDim = out.SubText
+    out.TextMuted = if typeof(source.TextMuted) == "Color3" then source.TextMuted else out.SubText:Lerp(out.Background, 0.36)
+    out.Divider = if typeof(source.Divider) == "Color3" then source.Divider else out.Background:Lerp(out.Stroke, 0.55)
+    out.SurfaceHover = if typeof(source.SurfaceHover) == "Color3" then source.SurfaceHover else out.Surface:Lerp(out.Text, 0.04)
+    out.ElevatedHover = if typeof(source.ElevatedHover) == "Color3" then source.ElevatedHover else out.Elevated:Lerp(out.Text, 0.05)
     return out
 end
 
