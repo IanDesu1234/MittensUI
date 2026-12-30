@@ -76,10 +76,13 @@ check("mini bar has no drag plate", win._miniDrag == nil, tostring(win._miniDrag
 
 local function assertCenteredTop(label: string, vp: Vector2)
     task.wait()
+    local guiOrigin = mini.Parent.AbsolutePosition
     local abs = mini.AbsolutePosition
     local wantX = math.floor((vp.X - MINI_W) / 2)
-    check(label .. " X centred", math.abs(abs.X - wantX) <= 1, `{abs.X} vs {wantX}`)
-    check(label .. " Y at top edge", math.abs(abs.Y) <= 1, abs.Y)
+    check(label .. " X centred", math.abs(mini.Position.X.Offset - wantX) <= 1, `{mini.Position.X.Offset} vs {wantX}`)
+    check(label .. " rendered X centred", math.abs((abs.X - guiOrigin.X) - wantX) <= 1, `{abs.X - guiOrigin.X} vs {wantX}`)
+    check(label .. " offset Y is 0", mini.Position.Y.Offset == 0, mini.Position.Y.Offset)
+    check(label .. " renders at GUI top edge", math.abs(abs.Y - guiOrigin.Y) <= 0.01, `{abs.Y} vs {guiOrigin.Y}`)
     check(label .. " size 256x52", mini.Size == UDim2.fromOffset(MINI_W, MINI_H), tostring(mini.Size))
 end
 
@@ -143,13 +146,11 @@ end
 
 local function expectedOffset(originOffset: Vector2, originInput: Vector2, input: Vector2): Vector2
     local vp = win:_viewportSize()
-    local minX = -parentAbs.X
-    local minY = -parentAbs.Y
-    local maxX = math.max(minX, vp.X - renderedSize.X - parentAbs.X)
-    local maxY = math.max(minY, vp.Y - renderedSize.Y - parentAbs.Y)
+    local maxX = math.max(0, vp.X - renderedSize.X)
+    local maxY = math.max(0, vp.Y - renderedSize.Y)
     return Vector2.new(
-        math.clamp(originOffset.X + (input.X - originInput.X), minX, maxX),
-        math.clamp(originOffset.Y + (input.Y - originInput.Y), minY, maxY)
+        math.clamp(originOffset.X + (input.X - originInput.X), 0, maxX),
+        math.clamp(originOffset.Y + (input.Y - originInput.Y), 0, maxY)
     )
 end
 
@@ -186,27 +187,32 @@ if entry and entry.changed then
     entry.changed(fakeInput(Enum.UserInputType.MouseMovement, 99999, 99999))
 end
 local vp = win:_viewportSize()
-local atMax = root.AbsolutePosition
+local atMax = Vector2.new(root.Position.X.Offset, root.Position.Y.Offset)
 check(
     "drag overshoot clamps right edge on screen",
-    math.abs((atMax.X + renderedSize.X) - vp.X) <= 1,
-    `{atMax.X + renderedSize.X} vs {vp.X}`
+    math.abs(atMax.X - math.max(0, vp.X - renderedSize.X)) <= 1,
+    `{atMax.X} vs {vp.X - renderedSize.X}`
 )
 check(
     "drag overshoot clamps bottom edge on screen",
-    math.abs((atMax.Y + renderedSize.Y) - vp.Y) <= 1,
-    `{atMax.Y + renderedSize.Y} vs {vp.Y}`
+    math.abs(atMax.Y - math.max(0, vp.Y - renderedSize.Y)) <= 1,
+    `{atMax.Y} vs {vp.Y - renderedSize.Y}`
 )
 
--- Undershoot past top-left clamps to the screen corner (accounts for GUI inset).
+-- Undershoot past top-left clamps to offset 0,0, which renders at the GUI's top-left.
 if entry and entry.changed then
     entry.changed(fakeInput(Enum.UserInputType.MouseMovement, -99999, -99999))
 end
 local atMin = root.AbsolutePosition
 check(
     "drag undershoot clamps to top-left corner",
-    math.abs(atMin.X) < 0.01 and math.abs(atMin.Y) < 0.01,
-    tostring(atMin)
+    math.abs(root.Position.X.Offset) < 0.01 and math.abs(root.Position.Y.Offset) < 0.01,
+    tostring(root.Position)
+)
+check(
+    "clamped window renders at GUI top-left",
+    math.abs(atMin.X - parentAbs.X) < 0.01 and math.abs(atMin.Y - parentAbs.Y) < 0.01,
+    `{atMin} vs {parentAbs}`
 )
 
 -- Release ends the drag; further movement must not move the window.

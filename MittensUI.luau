@@ -18313,15 +18313,14 @@ function Library:CreateWindow(options: WindowOptions?)
         win:Hide()
     end))
 
-    -- Pinned top-centre. Positions are stored in the ScreenGui's own offset
-    -- space, so subtract the parent's absolute origin to land at screen
-    -- coordinates ((viewport.X - MINI_W) / 2, 0) even when the GUI container is
-    -- inset by the host (CoreGui / gethui wrappers report a non-zero origin).
+    -- Pinned top-centre at true screen coordinates. ScreenGui.AbsolutePosition
+    -- reports the negative topbar inset (-58, -58) for wrapper-parented GUIs
+    -- even though content offset (0, 0) renders at the physical top-left of the
+    -- screen, so do not compensate with parentAbs here or the bar drops below
+    -- the Roblox topbar row.
     function win:_positionMiniBar(): Vector2
         local vp = type(win._viewportSize) == "function" and win:_viewportSize() or Vector2.new(1920, 1080)
-        local parentAbs = miniBar.Parent and miniBar.Parent.AbsolutePosition or Vector2.zero
-        local screenX = math.floor(math.max(0, (vp.X - MINI_W) / 2))
-        local offset = Vector2.new(screenX - parentAbs.X, -parentAbs.Y)
+        local offset = Vector2.new(math.floor(math.max(0, (vp.X - MINI_W) / 2)), 0)
         win._miniPos = offset
         miniBar.Position = UDim2.fromOffset(offset.X, offset.Y)
         return offset
@@ -18343,24 +18342,19 @@ function Library:CreateWindow(options: WindowOptions?)
         if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
             return
         end
-        -- Drag in Position-offset space. root.AbsolutePosition is offset by the
-        -- hosting ScreenGui's own origin (topbar inset), so seeding the drag from
-        -- it made the window jump on mouse-down and drift away from the cursor.
+        -- Drag in Position-offset space: content offset maps 1:1 to physical
+        -- screen pixels (ScreenGui.AbsolutePosition reports a misleading negative
+        -- inset, so never seed or clamp with it). Keep the window fully on screen.
         local dx = input.Position.X - dragState.origin.X
         local dy = input.Position.Y - dragState.origin.Y
-        local parentAbs = root.Parent and root.Parent.AbsolutePosition or Vector2.zero
         local absSize = root.AbsoluteSize
         local vp = type(win._viewportSize) == "function" and win:_viewportSize()
             or (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize)
             or Vector2.new(1920, 1080)
-        -- Keep the rendered window fully inside the viewport: rendered top-left
-        -- is parentAbs + Position offset, rendered size is AbsoluteSize.
-        local minX = -parentAbs.X
-        local minY = -parentAbs.Y
-        local maxX = math.max(minX, vp.X - absSize.X - parentAbs.X)
-        local maxY = math.max(minY, vp.Y - absSize.Y - parentAbs.Y)
-        local newX = math.clamp(dragState.start.X + dx, minX, maxX)
-        local newY = math.clamp(dragState.start.Y + dy, minY, maxY)
+        local maxX = math.max(0, vp.X - absSize.X)
+        local maxY = math.max(0, vp.Y - absSize.Y)
+        local newX = math.clamp(dragState.start.X + dx, 0, maxX)
+        local newY = math.clamp(dragState.start.Y + dy, 0, maxY)
         root.Position = UDim2.fromOffset(newX, newY)
     end
 
