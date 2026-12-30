@@ -13,6 +13,7 @@ Icons, logo.png, assets.json and contact_sheet.png are left untouched.
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent
+WORKSPACE_ROOT = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Real"
 SS = 4  # supersample factor for clean antialiased corners
 
 # file: (w, h, shape, bevel profile)
@@ -155,8 +157,8 @@ def main() -> int:
 
     if "--no-mirror" not in sys.argv:
         targets = [
-            Path(r"C:\Users\ADMIN\AppData\Local\Real\workspace\Assets"),
-            Path(r"C:\Users\ADMIN\AppData\Local\Real\data\Workspace\Assets"),
+            WORKSPACE_ROOT / "workspace" / "Assets",
+            WORKSPACE_ROOT / "data" / "Workspace" / "Assets",
         ]
         for t in targets:
             if t.parent.exists():

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-root = Path(r'C:\Users\ADMIN\Desktop\LANG KWENTA NA FILES\SCRIPT HUB\UI LIBRARY')
+root = Path(__file__).resolve().parent.parent
 old = (root / 'MittensUI.luau').read_text(encoding='utf-8').splitlines()
 src = root / 'src'
 

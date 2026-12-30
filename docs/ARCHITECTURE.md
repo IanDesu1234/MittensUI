@@ -55,7 +55,7 @@ State:
   layout so auto packing never overrides a manual or saved arrangement.
 - `_autoPackToken` — cancels a pending auto-pack when the layout is touched.
 
-Geometry (`ColumnLayout:_metrics`, Oasis parity — see `docs/OASIS_PARITY.md`):
+Geometry (`ColumnLayout:_metrics`):
 - Two columns always: x = 0 and x = 50% + 5, each width `0.5, -5` with 10 px
   between. `COLUMN_3_MIN_WIDTH = 1e9` disables the third column and
   `COLUMN_1_MAX_WIDTH = 0` disables the automatic one-column break; the grid

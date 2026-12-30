@@ -7,10 +7,10 @@ python Assets/build_assets.py                 # rebuild plates + mirror to Real 
 python Assets/build_assets.py --no-mirror     # rebuild plates in place only
 ```
 
-Mirror targets (both, kept flat-tree: `Assets/*.png` + `Assets/icons/*.png`):
+Mirror targets resolve from `%LOCALAPPDATA%\Real` by default (both, kept flat-tree: `Assets/*.png` + `Assets/icons/*.png`):
 
-- `C:\Users\ADMIN\AppData\Local\Real\workspace\Assets\`
-- `C:\Users\ADMIN\AppData\Local\Real\data\Workspace\Assets\`
+- `%LOCALAPPDATA%\Real\workspace\Assets\`
+- `%LOCALAPPDATA%\Real\data\Workspace\Assets\`
 
 ## Style
 

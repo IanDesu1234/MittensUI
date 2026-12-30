@@ -19,7 +19,7 @@ typed into the harness.
 3. Execute the harness inside an injected Roblox client:
 
    ```lua
-   local src = readfile("C:/Users/<user>/AppData/Local/Real/workspace/MittensStage6Test.luau")
+   local src = readfile("%LOCALAPPDATA%/Real/workspace/MittensStage6Test.luau")
    local fn, err = loadstring(src, "@MittensStage6Test")
    if not fn then
        warn("COMPILE ERROR: " .. tostring(err))
