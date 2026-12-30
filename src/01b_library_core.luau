@@ -149,6 +149,7 @@ local Library = {
     _notifMaxActive = 5,
     _notifMaxHistory = 50,
     _destroyed = false,
+    Destroyed = false,
     _config = {
         Enabled = false,
         FolderName = DEFAULT_CONFIG_FOLDER,

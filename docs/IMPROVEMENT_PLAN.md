@@ -401,3 +401,10 @@ existing public API; new options are additive and default to current behavior.
   `MittensStage4BTest.luau` 89 pass / 0 fail (run after fixing three code bugs: colon-call in
   `_ensureGui`, `SetProgress(false)` `and/or` bug, queued-toast `Dismiss`); covered in
   `docs/ARCHITECTURE.md` §8.1 and §9.
+- **Stage 4C:** sub-tab pill icons + sliding active tween + horizontal drag-to-scroll strip,
+  sliding sidebar active indicator, sidebar tab filter (>6 tabs or `SidebarFilter = true`),
+  `CreateTabSection`, precomputed lowercase search index over titles/descriptions/tab/sub-tab/
+  control names + descriptions, expand collapsed matches and restore after, `Tab › SubTab`
+  source captions on search results, `Ctrl+F` / `Esc` shortcuts, `Library.Destroyed`; compile gate
+  clean; live harness `MittensStage4CTest.luau` **79 pass / 0 fail**; covered in
+  `docs/ARCHITECTURE.md` §8.2 and §9.

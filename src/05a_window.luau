@@ -7,6 +7,7 @@ function Library:CreateWindow(options: WindowOptions?)
     options = options or {}
     local lib = self
     lib._destroyed = false
+    lib.Destroyed = false
 
     local name = tostring(options.Name or "Rayfield")
     local icon = options.Icon or "zap"
@@ -92,6 +93,20 @@ function Library:CreateWindow(options: WindowOptions?)
         _keybindOverlayToggle = nil,
         _watermark = nil,
         _modalZ = 20,
+        -- Stage 4C navigation + search state
+        _sidebar = nil,
+        _navIndicator = nil,
+        _navIndicatorY = nil,
+        _tabsFilterBox = nil,
+        _tabsFilter = "",
+        _sidebarFilterOpt = options.SidebarFilter == true,
+        _tabSections = {},
+        _currentSection = nil,
+        _searchIndex = nil,
+        _searchIndexDirty = true,
+        _searchExpanded = {},
+        _searchShortcut = options.SearchShortcut ~= false,
+        _pillDrag = nil,
         -- No-op defaults; post-build stages override these when the matching
         -- chrome exists. Window creation with SettingsTab=false stays safe.
         _paintSettingsGear = function() end,
@@ -624,6 +639,42 @@ function Library:CreateWindow(options: WindowOptions?)
     }, sbHeader)
     win:_bind(sbGroupLabel, "TextColor3", "SubText")
 
+    local filterBox = win:_new("TextBox", {
+        Name = "TabFilter",
+        Position = UDim2.fromOffset(8, 34),
+        Size = UDim2.new(1, -16, 0, 26),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        Text = "",
+        PlaceholderText = "Filter tabs",
+        PlaceholderColor3 = theme.SubText,
+        TextColor3 = theme.Text,
+        Font = FONT,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ClearTextOnFocus = false,
+        Visible = false,
+        ZIndex = 5,
+    }, sidebar)
+    win:_corner(filterBox, R_CHIP)
+    win:_stroke(filterBox, 1)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 8),
+    }, filterBox)
+    win:_bind(filterBox, "BackgroundColor3", "Elevated")
+    win:_bind(filterBox, "TextColor3", "Text")
+    win:_bind(filterBox, "PlaceholderColor3", "SubText")
+    win._tabsFilterBox = filterBox
+    win._sidebar = sidebar
+    winMaid:Add(filterBox:GetPropertyChangedSignal("Text"):Connect(function()
+        win._tabsFilter = filterBox.Text
+        if type(win._applySidebarFilter) == "function" then
+            win:_applySidebarFilter(filterBox.Text)
+        end
+    end))
+
     local tabsScroll = win:_new("ScrollingFrame", {
         Position = UDim2.fromOffset(8, 34),
         Size = UDim2.new(1, -16, 1, -34 - 84),
@@ -645,6 +696,24 @@ function Library:CreateWindow(options: WindowOptions?)
         Padding = UDim.new(0, 3),
         HorizontalAlignment = Enum.HorizontalAlignment.Left,
     }, tabsScroll)
+    winMaid:Add(tabsScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+        if type(win._updateNavIndicator) == "function" then
+            win:_updateNavIndicator(true)
+        end
+    end))
+
+    local navIndicator = win:_new("Frame", {
+        Name = "NavIndicator",
+        Position = UDim2.fromOffset(5, 46),
+        Size = UDim2.fromOffset(3, 16),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 6,
+    }, sidebar)
+    win:_corner(navIndicator, R_MICRO)
+    win:_bind(navIndicator, "BackgroundColor3", "Accent")
+    win._navIndicator = navIndicator
 
     local footer = win:_new("Frame", {
         Position = UDim2.new(0, 0, 1, -80),

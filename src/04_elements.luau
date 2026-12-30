@@ -226,6 +226,9 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         else
             layoutDescription(hasDesc)
         end
+        if self._win and type(self._win._invalidateSearchIndex) == "function" then
+            self._win:_invalidateSearchIndex()
+        end
         return self
     end
 
@@ -265,9 +268,15 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
             self.Container:Destroy()
         end
         table.clear(self._listeners)
+        if win and type(win._invalidateSearchIndex) == "function" then
+            win:_invalidateSearchIndex()
+        end
     end
     table.insert(win._elements, el)
     table.insert(tab._elements, el)
+    if type(win._invalidateSearchIndex) == "function" then
+        win:_invalidateSearchIndex()
+    end
     if el.Flag then
         Library._elementsByFlag[el.Flag] = el
     end

@@ -10,12 +10,13 @@ Single-file drop-in, built from source fragments.
 - **Module Cards** — every tab page is a responsive masonry grid of self-contained cards with a draggable header, collapse arrow, favorite star, and pop-out button.
 - **Multi-column layout** — 2 columns by default, 3 on wide windows (`>= 820 px` inner width), with live card-height measurement.
 - **Drag-and-drop** — drag a card by its header to reorder within a column or move it between columns; hairline drop indicator and tweened snap.
-- **Sub-tabs** — `Tab:CreateSubTab(name, icon)` adds a pill strip under the tab title with its own card grid.
+- **Sub-tabs** — `Tab:CreateSubTab(name, icon)` adds a horizontally scrolling pill strip under the tab title with its own card grid; pills support icons, pointer drag-to-scroll, and a tweened active state.
+- **Navigation chrome** — a sliding accent indicator tracks the active sidebar row; a tab filter appears automatically past 6 tabs or with `SidebarFilter = true`; `Window:CreateTabSection(name)` adds sidebar group captions (`Show` / `Hide` / `Destroy`).
 - **Favorites** — star cards anywhere; the sidebar Favorites view gathers them live (same controls, same state).
 - **Floating panels** — pop a card out into a compact draggable HUD panel that stays visible when the main window is hidden or minimized, with a dock-back button.
 - **Live Theme Editor** — Settings tab with accent/background/surface/border/text pickers, transparency and corner-radius sliders, and saveable presets; updates every card, border, and floating panel live.
 - **Config Manager** — schema-3 `Config.json` with named profiles storing flags, favorites, card layout/order, theme, floating panel positions, collapsed cards, active views, and toggle keybind. Debounced auto-save, atomic writes, corrupt-file backup, v1/v2 migration.
-- **Live Search** — the top search bar filters visible module cards and highlights matching controls across all tabs and sub-tabs.
+- **Live Search** — the top search bar searches a precomputed lowercase index of card titles, descriptions, tab/sub-tab names, and control names + descriptions across all tabs and sub-tabs, highlights matching controls, expands collapsed matches and restores them afterwards, and captions each result with its source `Tab › SubTab`. `Ctrl+F` (or `Window:FocusSearch()`) focuses the box, `Esc` clears it; `SearchShortcut = false` disables the hotkey.
 - **Overlay systems** — shared z-layered overlay root for tooltips, context menus (right-click card headers / touch long-press), modal dialogs + confirms, loading overlays, a fuzzy Command Palette (`Ctrl+K`), a toggleable keybind overlay, and an optional watermark with FPS/time.
 - **Notifications v2** — typed toasts (`info`/`success`/`warning`/`error`), custom icons and images, determinate or indeterminate progress, update-by-`Id`, a 5-toast active cap with queueing, hover-paused timers, and a 50-entry history (`GetNotificationHistory` / `ClearNotificationHistory`).
 - **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, closes overlays, and cancels tweens via a per-window Maid.
@@ -70,10 +71,12 @@ Tab:CreateToggle({ Name = "Auto Run", Flag = "auto_run", CurrentValue = false })
 | Surface | Methods |
 |---|---|
 | `Library` | `CreateWindow`, `Notify`, `GetNotificationHistory`, `ClearNotificationHistory`, `DismissAllNotifications`, `ChangeTheme`, `GetTheme`, `SaveConfiguration`, `LoadConfiguration`, `Destroy`, `SetThemeOverrides`, `ResetTheme`, `GetThemeState`, `ApplyThemeState`, `SaveThemePreset`, `ApplyThemePreset`, `DeleteThemePreset`, `ListThemePresets`, named profile helpers |
-| `Window` | `CreateTab`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `Resize`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor` |
+| `Window` | `CreateTab`, `CreateTabSection`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `FocusSearch`, `Resize`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor` |
+| `Window` options | `SidebarFilter = true` always shows the tab filter; `SearchShortcut = false` disables `Ctrl+F` |
+| `TabSection` | `Show`, `Hide`, `Destroy` (`Name`, `Hidden`) |
 | `Window` overlays | `SetTooltip`, `ShowContextMenu`, `CloseContextMenu`, `Dialog`, `Confirm`, `LoadingOverlay`, `RegisterCommand`, `UnregisterCommand`, `OpenCommandPalette`, `CloseCommandPalette`, `ToggleCommandPalette`, `IsCommandPaletteOpen`, `SetKeybindOverlay`, `ToggleKeybindOverlay`, `RefreshKeybindOverlay`, `SetWatermark` |
 | `Tab` | `CreateSubTab`, `CreateCard`, `SetDefaultSubTabTitle`, plus every element builder |
-| `SubTab` / `ModuleCard` | Every element builder; `ModuleCard:SetTitle`, `SetCollapsed`, `ToggleCollapsed`, `SetFavorite`, `PopOut`, `Dock`, `Destroy` |
+| `SubTab` / `ModuleCard` | Every element builder; `ModuleCard:SetTitle`, `SetCollapsed`, `ToggleCollapsed`, `SetFavorite`, `SetSourceCaption`, `PopOut`, `Dock`, `Destroy` |
 | `Window.Config` | `Save`, `Load`, `Delete`, `Rename`, `List`, `GetActive`, `GetAutoload`, `SetAutoload`, `Refresh`, `Export`, `Import` |
 | `Window.ThemeEditor` | `Get`, `SetColor`, `SetRadius`, `SetTransparency`, `SavePreset`, `ApplyPreset`, `DeletePreset`, `ListPresets`, `Reset` |
 

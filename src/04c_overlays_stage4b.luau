@@ -2305,7 +2305,19 @@ function Window:_initOverlayShortcuts()
         if input.UserInputType ~= Enum.UserInputType.Keyboard then
             return
         end
-        if input.KeyCode ~= Enum.KeyCode.K then
+        -- Escape clears an active search while the search box holds focus.
+        if input.KeyCode == Enum.KeyCode.Escape then
+            local box = win._searchBox
+            if box and box:IsFocused() then
+                win:_clearSearchBox()
+                win:_applySearch("")
+                pcall(function()
+                    box:ReleaseFocus()
+                end)
+            end
+            return
+        end
+        if input.KeyCode ~= Enum.KeyCode.K and input.KeyCode ~= Enum.KeyCode.F then
             return
         end
         local ctrl = false
@@ -2320,6 +2332,12 @@ function Window:_initOverlayShortcuts()
             active = win
         end
         if active ~= win and #lib._windows > 1 then
+            return
+        end
+        if input.KeyCode == Enum.KeyCode.F then
+            if win._searchShortcut ~= false then
+                win:FocusSearch()
+            end
             return
         end
         win:ToggleCommandPalette()

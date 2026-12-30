@@ -407,6 +407,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         ID = id,
         Name = title,
         Title = title,
+        Description = opts.Description ~= nil and tostring(opts.Description) or "",
         _win = win,
         _sub = sub,
         _layout = sub._layout,
@@ -423,6 +424,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         _bodyHeight = 0,
         _dragOrigin = nil,
         _panel = nil,
+        _sourceLabel = nil,
     }, ModuleCard)
 
     local frame = win:_new("Frame", {
@@ -497,6 +499,23 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     }, header)
     win:_bind(hairline, "BackgroundColor3", "Stroke")
 
+    local sourceLabel = win:_new("TextLabel", {
+        Name = "SourceCaption",
+        Size = UDim2.new(1, 0, 0, 14),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT_BOLD,
+        TextSize = 10,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Visible = false,
+        LayoutOrder = 0,
+        ZIndex = 8,
+    }, body)
+    win:_bind(sourceLabel, "TextColor3", "Accent")
+
     card._page = body
     card._frame = frame
     card.frame = frame
@@ -504,10 +523,14 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     card._titleLabel = titleLabel
     card._body = body
     card._frameStroke = frameStroke
+    card._sourceLabel = sourceLabel
     card._favorite = opts.Favorited == true
 
     win._cardsById[id] = card
     win._cards[#win._cards + 1] = card
+    if type(win._invalidateSearchIndex) == "function" then
+        win:_invalidateSearchIndex()
+    end
 
     local function makeHeaderButton(iconKey: string, xOffset: number, onClick: any): (TextButton, Instance, boolean)
         local btn = win:_new("TextButton", {
@@ -946,6 +969,25 @@ function ModuleCard:IsCollapsed(): boolean
     return self._collapsed == true
 end
 
+-- Source caption row shown at the top of the card body while it is adopted
+-- into a cross-tab view (search results). Hidden for normal page cards.
+function ModuleCard:SetSourceCaption(text: any): ()
+    if self._destroyed or not self._sourceLabel then
+        return
+    end
+    local value = text == nil and "" or tostring(text)
+    local show = value ~= ""
+    local label = self._sourceLabel
+    if label.Visible == show and label.Text == value then
+        return
+    end
+    label.Text = value
+    label.Visible = show
+    if self._layout and not self._floating then
+        self._layout:ScheduleRelayout()
+    end
+end
+
 function ModuleCard:IsFloating(): boolean
     return self._floating == true
 end
@@ -1086,6 +1128,9 @@ function ModuleCard:Destroy(): ()
         if win._cards[i] == self then
             table.remove(win._cards, i)
         end
+    end
+    if type(win._invalidateSearchIndex) == "function" then
+        win:_invalidateSearchIndex()
     end
     win:_removeFavoriteId(self.ID)
     self.frame:Destroy()
@@ -1261,10 +1306,11 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
-        LayoutOrder = #win._tabs + 1,
+        LayoutOrder = win:_order(win._tabsScroll),
         ZIndex = 4,
     }, win._tabsScroll)
     win:_corner(btn, R_CHIP)
+    tab._section = win._currentSection
 
     local iconSize = 15
     local iconObj, iconIsText = createIcon(win, btn, icon or "circle", iconSize, {
@@ -1292,6 +1338,9 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
     tab._sidebarLabel = label
 
     tab._paintSidebar = function(hovered: boolean?)
+        if tab._destroyed or not btn.Parent then
+            return
+        end
         local t = lib._theme
         local active = win._mode == "tab" and win.ActiveTab == tab
         local hover = hovered == true or tab._hovered
@@ -1308,6 +1357,11 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         end
     end
 
+    win:_listen(function()
+        if not tab._destroyed then
+            tab._paintSidebar(false)
+        end
+    end)
     win._maid:Add(btn.MouseEnter:Connect(function()
         tab._hovered = true
         tab._paintSidebar(true)
@@ -1331,6 +1385,12 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
 
     if win._firstTab == nil and isUser then
         win._firstTab = tab
+    end
+    if type(win._refreshSidebarFilter) == "function" then
+        win:_refreshSidebarFilter()
+    end
+    if type(win._updateNavIndicator) == "function" then
+        win:_updateNavIndicator(true)
     end
 
     return tab
@@ -1363,16 +1423,17 @@ function Tab:_selectSub(sub: any, silent: boolean?)
     if self._activeSub == sub and sub._page.Visible then
         return
     end
-    if self._activeSub and self._activeSub ~= sub then
-        self._activeSub._page.Visible = false
-        if self._activeSub._paintPill then
-            self._activeSub._paintPill()
+    local prev = self._activeSub
+    self._activeSub = sub
+    if prev and prev ~= sub then
+        prev._page.Visible = false
+        if prev._paintPill then
+            prev._paintPill(not silent)
         end
     end
-    self._activeSub = sub
     sub._page.Visible = true
     if sub._paintPill then
-        sub._paintPill()
+        sub._paintPill(not silent)
     end
     if self == self._win.ActiveTab or silent == nil then
         sub._page.Position = UDim2.fromOffset(0, 8)
@@ -1427,59 +1488,146 @@ function Tab:_makePill(sub: any)
         return
     end
     local strip = self._strip
+    local win = self._win
     local theme = Library._theme
-    local pill = self._win:_new("TextButton", {
+    local pill = win:_new("TextButton", {
         Name = "Pill_" .. sub.ID,
         Size = UDim2.new(0, 0, 0, 28),
         AutomaticSize = Enum.AutomaticSize.X,
         BackgroundColor3 = theme.Interactive,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Text = sub.Name,
-        Font = FONT_MED,
-        TextSize = 12,
-        TextColor3 = theme.SubText,
+        Text = "",
         AutoButtonColor = false,
         LayoutOrder = table.find(self._subs, sub) or #self._subs,
         ZIndex = 7,
     }, strip)
-    self._win:_new("UIPadding", {
-        PaddingLeft = UDim.new(0, 14),
-        PaddingRight = UDim.new(0, 14),
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 13),
+        PaddingRight = UDim.new(0, 13),
     }, pill)
-    self._win:_corner(pill, R_PANEL)
-    sub._pill = pill
-    sub._pillHovered = false
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        Padding = UDim.new(0, 6),
+    }, pill)
+    win:_corner(pill, R_PANEL)
 
-    sub._paintPill = function()
+    local hasIcon = sub.Icon ~= nil and sub.Icon ~= ""
+    local iconObj: Instance? = nil
+    local iconIsText = false
+    if hasIcon then
+        local o, isText = createIcon(win, pill, sub.Icon, 12, {
+            AnchorPoint = Vector2.new(0, 0),
+            LayoutOrder = 1,
+            ZIndex = 8,
+        })
+        iconObj, iconIsText = o, isText
+    end
+    local label = win:_new("TextLabel", {
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
+        Text = sub.Name,
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        LayoutOrder = 2,
+        ZIndex = 8,
+    }, pill)
+
+    sub._pill = pill
+    sub._pillLabel = label
+    sub._pillIcon = iconObj
+    sub._pillIconIsText = iconIsText
+    sub._pillHovered = false
+    sub._pillTween = nil
+
+    sub._paintPill = function(animate: boolean?)
+        if self._destroyed or sub._destroyed or not pill.Parent then
+            return
+        end
         local t = Library._theme
         local active = self._activeSub == sub
+        local bg, transp, fg, font
         if active then
-            pill.BackgroundColor3 = t.Accent
-            pill.BackgroundTransparency = 0
-            pill.TextColor3 = t.OnAccent
-            pill.Font = FONT_BOLD
+            bg, transp, fg, font = t.Accent, 0, t.OnAccent, FONT_BOLD
         else
-            pill.BackgroundColor3 = t.Interactive
-            pill.BackgroundTransparency = sub._pillHovered and 0.5 or 1
-            pill.TextColor3 = sub._pillHovered and t.Text or t.SubText
-            pill.Font = FONT_MED
+            bg = t.Interactive
+            transp = sub._pillHovered and 0.5 or 1
+            fg = sub._pillHovered and t.Text or t.SubText
+            font = FONT_MED
+        end
+        label.Font = font
+        label.TextColor3 = fg
+        if iconObj then
+            paintIcon(iconObj, iconIsText, fg)
+        end
+        if sub._pillTween then
+            pcall(function()
+                sub._pillTween:Cancel()
+            end)
+            sub._pillTween = nil
+        end
+        if animate == true then
+            local tw = TweenService:Create(pill, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+                BackgroundColor3 = bg,
+                BackgroundTransparency = transp,
+            })
+            tw:Play()
+            sub._pillTween = tw
+        else
+            pill.BackgroundColor3 = bg
+            pill.BackgroundTransparency = transp
         end
     end
+    sub._paintPill(false)
 
-    self._win._maid:Add(pill.MouseEnter:Connect(function()
+    win:_listen(function()
+        if not self._destroyed then
+            sub._paintPill(false)
+        end
+    end)
+    win._maid:Add(pill.MouseEnter:Connect(function()
         sub._pillHovered = true
-        sub._paintPill()
-    end))
-    self._win._maid:Add(pill.MouseLeave:Connect(function()
-        sub._pillHovered = false
-        sub._paintPill()
-    end))
-    self._win._maid:Add(pill.MouseButton1Click:Connect(function()
-        if not self._win.Destroyed then
-            self:_selectSub(sub)
+        if self._activeSub ~= sub then
+            sub._paintPill(true)
         end
     end))
+    win._maid:Add(pill.MouseLeave:Connect(function()
+        sub._pillHovered = false
+        if self._activeSub ~= sub then
+            sub._paintPill(true)
+        end
+    end))
+    win._maid:Add(pill.MouseButton1Down:Connect(function(x: number)
+        if win.Destroyed then
+            return
+        end
+        win._pillDrag = {
+            tab = self,
+            x = x,
+            canvas = strip.CanvasPosition.X,
+            moved = false,
+        }
+    end))
+    win._maid:Add(pill.MouseButton1Click:Connect(function()
+        if win.Destroyed then
+            return
+        end
+        local movedAt = self._pillDragMoved
+        if movedAt and (os.clock() - movedAt) < 0.3 then
+            return
+        end
+        self:_selectSub(sub)
+    end))
+    if type(win._ensurePillDrag) == "function" then
+        win:_ensurePillDrag()
+    end
 end
 
 function Tab:CreateSubTab(name: string, icon: any?): any
@@ -1541,6 +1689,14 @@ function Tab:Destroy(): ()
         self._sidebarButton:Destroy()
     end
     self._page:Destroy()
+    if self._win and not self._win.Destroyed then
+        if type(self._win._applySidebarFilter) == "function" then
+            self._win:_applySidebarFilter(self._win._tabsFilter or "")
+        end
+        if type(self._win._updateNavIndicator) == "function" then
+            self._win:_updateNavIndicator(true)
+        end
+    end
 end
 
 --==================================================================================

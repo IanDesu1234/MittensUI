@@ -788,6 +788,7 @@ local Library = {
     _notifMaxActive = 5,
     _notifMaxHistory = 50,
     _destroyed = false,
+    Destroyed = false,
     _config = {
         Enabled = false,
         FolderName = DEFAULT_CONFIG_FOLDER,
@@ -3578,6 +3579,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         ID = id,
         Name = title,
         Title = title,
+        Description = opts.Description ~= nil and tostring(opts.Description) or "",
         _win = win,
         _sub = sub,
         _layout = sub._layout,
@@ -3594,6 +3596,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         _bodyHeight = 0,
         _dragOrigin = nil,
         _panel = nil,
+        _sourceLabel = nil,
     }, ModuleCard)
 
     local frame = win:_new("Frame", {
@@ -3668,6 +3671,23 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     }, header)
     win:_bind(hairline, "BackgroundColor3", "Stroke")
 
+    local sourceLabel = win:_new("TextLabel", {
+        Name = "SourceCaption",
+        Size = UDim2.new(1, 0, 0, 14),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT_BOLD,
+        TextSize = 10,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Visible = false,
+        LayoutOrder = 0,
+        ZIndex = 8,
+    }, body)
+    win:_bind(sourceLabel, "TextColor3", "Accent")
+
     card._page = body
     card._frame = frame
     card.frame = frame
@@ -3675,10 +3695,14 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     card._titleLabel = titleLabel
     card._body = body
     card._frameStroke = frameStroke
+    card._sourceLabel = sourceLabel
     card._favorite = opts.Favorited == true
 
     win._cardsById[id] = card
     win._cards[#win._cards + 1] = card
+    if type(win._invalidateSearchIndex) == "function" then
+        win:_invalidateSearchIndex()
+    end
 
     local function makeHeaderButton(iconKey: string, xOffset: number, onClick: any): (TextButton, Instance, boolean)
         local btn = win:_new("TextButton", {
@@ -4117,6 +4141,25 @@ function ModuleCard:IsCollapsed(): boolean
     return self._collapsed == true
 end
 
+-- Source caption row shown at the top of the card body while it is adopted
+-- into a cross-tab view (search results). Hidden for normal page cards.
+function ModuleCard:SetSourceCaption(text: any): ()
+    if self._destroyed or not self._sourceLabel then
+        return
+    end
+    local value = text == nil and "" or tostring(text)
+    local show = value ~= ""
+    local label = self._sourceLabel
+    if label.Visible == show and label.Text == value then
+        return
+    end
+    label.Text = value
+    label.Visible = show
+    if self._layout and not self._floating then
+        self._layout:ScheduleRelayout()
+    end
+end
+
 function ModuleCard:IsFloating(): boolean
     return self._floating == true
 end
@@ -4257,6 +4300,9 @@ function ModuleCard:Destroy(): ()
         if win._cards[i] == self then
             table.remove(win._cards, i)
         end
+    end
+    if type(win._invalidateSearchIndex) == "function" then
+        win:_invalidateSearchIndex()
     end
     win:_removeFavoriteId(self.ID)
     self.frame:Destroy()
@@ -4432,10 +4478,11 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
-        LayoutOrder = #win._tabs + 1,
+        LayoutOrder = win:_order(win._tabsScroll),
         ZIndex = 4,
     }, win._tabsScroll)
     win:_corner(btn, R_CHIP)
+    tab._section = win._currentSection
 
     local iconSize = 15
     local iconObj, iconIsText = createIcon(win, btn, icon or "circle", iconSize, {
@@ -4463,6 +4510,9 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
     tab._sidebarLabel = label
 
     tab._paintSidebar = function(hovered: boolean?)
+        if tab._destroyed or not btn.Parent then
+            return
+        end
         local t = lib._theme
         local active = win._mode == "tab" and win.ActiveTab == tab
         local hover = hovered == true or tab._hovered
@@ -4479,6 +4529,11 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
         end
     end
 
+    win:_listen(function()
+        if not tab._destroyed then
+            tab._paintSidebar(false)
+        end
+    end)
     win._maid:Add(btn.MouseEnter:Connect(function()
         tab._hovered = true
         tab._paintSidebar(true)
@@ -4502,6 +4557,12 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
 
     if win._firstTab == nil and isUser then
         win._firstTab = tab
+    end
+    if type(win._refreshSidebarFilter) == "function" then
+        win:_refreshSidebarFilter()
+    end
+    if type(win._updateNavIndicator) == "function" then
+        win:_updateNavIndicator(true)
     end
 
     return tab
@@ -4534,16 +4595,17 @@ function Tab:_selectSub(sub: any, silent: boolean?)
     if self._activeSub == sub and sub._page.Visible then
         return
     end
-    if self._activeSub and self._activeSub ~= sub then
-        self._activeSub._page.Visible = false
-        if self._activeSub._paintPill then
-            self._activeSub._paintPill()
+    local prev = self._activeSub
+    self._activeSub = sub
+    if prev and prev ~= sub then
+        prev._page.Visible = false
+        if prev._paintPill then
+            prev._paintPill(not silent)
         end
     end
-    self._activeSub = sub
     sub._page.Visible = true
     if sub._paintPill then
-        sub._paintPill()
+        sub._paintPill(not silent)
     end
     if self == self._win.ActiveTab or silent == nil then
         sub._page.Position = UDim2.fromOffset(0, 8)
@@ -4598,59 +4660,146 @@ function Tab:_makePill(sub: any)
         return
     end
     local strip = self._strip
+    local win = self._win
     local theme = Library._theme
-    local pill = self._win:_new("TextButton", {
+    local pill = win:_new("TextButton", {
         Name = "Pill_" .. sub.ID,
         Size = UDim2.new(0, 0, 0, 28),
         AutomaticSize = Enum.AutomaticSize.X,
         BackgroundColor3 = theme.Interactive,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Text = sub.Name,
-        Font = FONT_MED,
-        TextSize = 12,
-        TextColor3 = theme.SubText,
+        Text = "",
         AutoButtonColor = false,
         LayoutOrder = table.find(self._subs, sub) or #self._subs,
         ZIndex = 7,
     }, strip)
-    self._win:_new("UIPadding", {
-        PaddingLeft = UDim.new(0, 14),
-        PaddingRight = UDim.new(0, 14),
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 13),
+        PaddingRight = UDim.new(0, 13),
     }, pill)
-    self._win:_corner(pill, R_PANEL)
-    sub._pill = pill
-    sub._pillHovered = false
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        Padding = UDim.new(0, 6),
+    }, pill)
+    win:_corner(pill, R_PANEL)
 
-    sub._paintPill = function()
+    local hasIcon = sub.Icon ~= nil and sub.Icon ~= ""
+    local iconObj: Instance? = nil
+    local iconIsText = false
+    if hasIcon then
+        local o, isText = createIcon(win, pill, sub.Icon, 12, {
+            AnchorPoint = Vector2.new(0, 0),
+            LayoutOrder = 1,
+            ZIndex = 8,
+        })
+        iconObj, iconIsText = o, isText
+    end
+    local label = win:_new("TextLabel", {
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundTransparency = 1,
+        Text = sub.Name,
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        LayoutOrder = 2,
+        ZIndex = 8,
+    }, pill)
+
+    sub._pill = pill
+    sub._pillLabel = label
+    sub._pillIcon = iconObj
+    sub._pillIconIsText = iconIsText
+    sub._pillHovered = false
+    sub._pillTween = nil
+
+    sub._paintPill = function(animate: boolean?)
+        if self._destroyed or sub._destroyed or not pill.Parent then
+            return
+        end
         local t = Library._theme
         local active = self._activeSub == sub
+        local bg, transp, fg, font
         if active then
-            pill.BackgroundColor3 = t.Accent
-            pill.BackgroundTransparency = 0
-            pill.TextColor3 = t.OnAccent
-            pill.Font = FONT_BOLD
+            bg, transp, fg, font = t.Accent, 0, t.OnAccent, FONT_BOLD
         else
-            pill.BackgroundColor3 = t.Interactive
-            pill.BackgroundTransparency = sub._pillHovered and 0.5 or 1
-            pill.TextColor3 = sub._pillHovered and t.Text or t.SubText
-            pill.Font = FONT_MED
+            bg = t.Interactive
+            transp = sub._pillHovered and 0.5 or 1
+            fg = sub._pillHovered and t.Text or t.SubText
+            font = FONT_MED
+        end
+        label.Font = font
+        label.TextColor3 = fg
+        if iconObj then
+            paintIcon(iconObj, iconIsText, fg)
+        end
+        if sub._pillTween then
+            pcall(function()
+                sub._pillTween:Cancel()
+            end)
+            sub._pillTween = nil
+        end
+        if animate == true then
+            local tw = TweenService:Create(pill, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+                BackgroundColor3 = bg,
+                BackgroundTransparency = transp,
+            })
+            tw:Play()
+            sub._pillTween = tw
+        else
+            pill.BackgroundColor3 = bg
+            pill.BackgroundTransparency = transp
         end
     end
+    sub._paintPill(false)
 
-    self._win._maid:Add(pill.MouseEnter:Connect(function()
+    win:_listen(function()
+        if not self._destroyed then
+            sub._paintPill(false)
+        end
+    end)
+    win._maid:Add(pill.MouseEnter:Connect(function()
         sub._pillHovered = true
-        sub._paintPill()
-    end))
-    self._win._maid:Add(pill.MouseLeave:Connect(function()
-        sub._pillHovered = false
-        sub._paintPill()
-    end))
-    self._win._maid:Add(pill.MouseButton1Click:Connect(function()
-        if not self._win.Destroyed then
-            self:_selectSub(sub)
+        if self._activeSub ~= sub then
+            sub._paintPill(true)
         end
     end))
+    win._maid:Add(pill.MouseLeave:Connect(function()
+        sub._pillHovered = false
+        if self._activeSub ~= sub then
+            sub._paintPill(true)
+        end
+    end))
+    win._maid:Add(pill.MouseButton1Down:Connect(function(x: number)
+        if win.Destroyed then
+            return
+        end
+        win._pillDrag = {
+            tab = self,
+            x = x,
+            canvas = strip.CanvasPosition.X,
+            moved = false,
+        }
+    end))
+    win._maid:Add(pill.MouseButton1Click:Connect(function()
+        if win.Destroyed then
+            return
+        end
+        local movedAt = self._pillDragMoved
+        if movedAt and (os.clock() - movedAt) < 0.3 then
+            return
+        end
+        self:_selectSub(sub)
+    end))
+    if type(win._ensurePillDrag) == "function" then
+        win:_ensurePillDrag()
+    end
 end
 
 function Tab:CreateSubTab(name: string, icon: any?): any
@@ -4712,6 +4861,14 @@ function Tab:Destroy(): ()
         self._sidebarButton:Destroy()
     end
     self._page:Destroy()
+    if self._win and not self._win.Destroyed then
+        if type(self._win._applySidebarFilter) == "function" then
+            self._win:_applySidebarFilter(self._win._tabsFilter or "")
+        end
+        if type(self._win._updateNavIndicator) == "function" then
+            self._win:_updateNavIndicator(true)
+        end
+    end
 end
 
 --==================================================================================
@@ -5223,6 +5380,9 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         else
             layoutDescription(hasDesc)
         end
+        if self._win and type(self._win._invalidateSearchIndex) == "function" then
+            self._win:_invalidateSearchIndex()
+        end
         return self
     end
 
@@ -5262,9 +5422,15 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
             self.Container:Destroy()
         end
         table.clear(self._listeners)
+        if win and type(win._invalidateSearchIndex) == "function" then
+            win:_invalidateSearchIndex()
+        end
     end
     table.insert(win._elements, el)
     table.insert(tab._elements, el)
+    if type(win._invalidateSearchIndex) == "function" then
+        win:_invalidateSearchIndex()
+    end
     if el.Flag then
         Library._elementsByFlag[el.Flag] = el
     end
@@ -13109,7 +13275,19 @@ function Window:_initOverlayShortcuts()
         if input.UserInputType ~= Enum.UserInputType.Keyboard then
             return
         end
-        if input.KeyCode ~= Enum.KeyCode.K then
+        -- Escape clears an active search while the search box holds focus.
+        if input.KeyCode == Enum.KeyCode.Escape then
+            local box = win._searchBox
+            if box and box:IsFocused() then
+                win:_clearSearchBox()
+                win:_applySearch("")
+                pcall(function()
+                    box:ReleaseFocus()
+                end)
+            end
+            return
+        end
+        if input.KeyCode ~= Enum.KeyCode.K and input.KeyCode ~= Enum.KeyCode.F then
             return
         end
         local ctrl = false
@@ -13126,6 +13304,12 @@ function Window:_initOverlayShortcuts()
         if active ~= win and #lib._windows > 1 then
             return
         end
+        if input.KeyCode == Enum.KeyCode.F then
+            if win._searchShortcut ~= false then
+                win:FocusSearch()
+            end
+            return
+        end
         win:ToggleCommandPalette()
     end))
 end
@@ -13139,6 +13323,7 @@ function Library:CreateWindow(options: WindowOptions?)
     options = options or {}
     local lib = self
     lib._destroyed = false
+    lib.Destroyed = false
 
     local name = tostring(options.Name or "Rayfield")
     local icon = options.Icon or "zap"
@@ -13224,6 +13409,20 @@ function Library:CreateWindow(options: WindowOptions?)
         _keybindOverlayToggle = nil,
         _watermark = nil,
         _modalZ = 20,
+        -- Stage 4C navigation + search state
+        _sidebar = nil,
+        _navIndicator = nil,
+        _navIndicatorY = nil,
+        _tabsFilterBox = nil,
+        _tabsFilter = "",
+        _sidebarFilterOpt = options.SidebarFilter == true,
+        _tabSections = {},
+        _currentSection = nil,
+        _searchIndex = nil,
+        _searchIndexDirty = true,
+        _searchExpanded = {},
+        _searchShortcut = options.SearchShortcut ~= false,
+        _pillDrag = nil,
         -- No-op defaults; post-build stages override these when the matching
         -- chrome exists. Window creation with SettingsTab=false stays safe.
         _paintSettingsGear = function() end,
@@ -13756,6 +13955,42 @@ function Library:CreateWindow(options: WindowOptions?)
     }, sbHeader)
     win:_bind(sbGroupLabel, "TextColor3", "SubText")
 
+    local filterBox = win:_new("TextBox", {
+        Name = "TabFilter",
+        Position = UDim2.fromOffset(8, 34),
+        Size = UDim2.new(1, -16, 0, 26),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        Text = "",
+        PlaceholderText = "Filter tabs",
+        PlaceholderColor3 = theme.SubText,
+        TextColor3 = theme.Text,
+        Font = FONT,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ClearTextOnFocus = false,
+        Visible = false,
+        ZIndex = 5,
+    }, sidebar)
+    win:_corner(filterBox, R_CHIP)
+    win:_stroke(filterBox, 1)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 8),
+    }, filterBox)
+    win:_bind(filterBox, "BackgroundColor3", "Elevated")
+    win:_bind(filterBox, "TextColor3", "Text")
+    win:_bind(filterBox, "PlaceholderColor3", "SubText")
+    win._tabsFilterBox = filterBox
+    win._sidebar = sidebar
+    winMaid:Add(filterBox:GetPropertyChangedSignal("Text"):Connect(function()
+        win._tabsFilter = filterBox.Text
+        if type(win._applySidebarFilter) == "function" then
+            win:_applySidebarFilter(filterBox.Text)
+        end
+    end))
+
     local tabsScroll = win:_new("ScrollingFrame", {
         Position = UDim2.fromOffset(8, 34),
         Size = UDim2.new(1, -16, 1, -34 - 84),
@@ -13777,6 +14012,24 @@ function Library:CreateWindow(options: WindowOptions?)
         Padding = UDim.new(0, 3),
         HorizontalAlignment = Enum.HorizontalAlignment.Left,
     }, tabsScroll)
+    winMaid:Add(tabsScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+        if type(win._updateNavIndicator) == "function" then
+            win:_updateNavIndicator(true)
+        end
+    end))
+
+    local navIndicator = win:_new("Frame", {
+        Name = "NavIndicator",
+        Position = UDim2.fromOffset(5, 46),
+        Size = UDim2.fromOffset(3, 16),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 6,
+    }, sidebar)
+    win:_corner(navIndicator, R_MICRO)
+    win:_bind(navIndicator, "BackgroundColor3", "Accent")
+    win._navIndicator = navIndicator
 
     local footer = win:_new("Frame", {
         Position = UDim2.new(0, 0, 1, -80),
@@ -15461,6 +15714,17 @@ function Window:_adoptInto(card: any, layout: any)
     if card._placeholder then
         card._placeholder.Parent = layout.layer
     end
+    if layout == self._searchLayout and card.SetSourceCaption then
+        local sub = card._sub
+        local tab = sub and sub._tab
+        local source = ""
+        if tab and sub then
+            source = `{tab.Name} › {sub.Name}`
+        elseif sub then
+            source = tostring(sub.Name or "")
+        end
+        card:SetSourceCaption(source)
+    end
     local ci = layout:_shortestColumn()
     table.insert(layout.cols[ci], card)
 end
@@ -15478,6 +15742,9 @@ function Window:_releaseAdoption()
                         card._adoptedBy = nil
                         local home = card._layout
                         card._viewLayout = home
+                        if card.SetSourceCaption and not card._destroyed then
+                            card:SetSourceCaption(nil)
+                        end
                         if home and home.layer and not card._destroyed then
                             card.frame.Parent = home.layer
                             if card._placeholder then
@@ -15643,13 +15910,94 @@ function Window:_refreshSearchHighlights()
             for _, el in ipairs(card._elements) do
                 if not el._destroyed and el.Container then
                     local name = tostring(el.Name or ""):lower()
-                    if name ~= "" and name:find(q, 1, true) ~= nil then
+                    local desc = tostring(el.Description or ""):lower()
+                    if (name ~= "" and name:find(q, 1, true) ~= nil)
+                        or (desc ~= "" and desc:find(q, 1, true) ~= nil) then
                         self:_setElementHighlight(el, true)
                     end
                 end
             end
         end
     end
+end
+
+-- Precomputed search corpus. Rebuilt lazily after cards, elements or
+-- descriptions change; searches then run against one lowercase string per card.
+function Window:_invalidateSearchIndex()
+    self._searchIndex = nil
+    self._searchIndexDirty = true
+end
+
+function Window:_buildSearchIndex(): { any }
+    local entries = {}
+    for _, card in ipairs(self._cards) do
+        if not card._destroyed then
+            local sub = card._sub
+            local tab = sub and sub._tab
+            local parts = { tostring(card.Title or ""):lower() }
+            if card.Description and card.Description ~= "" then
+                parts[#parts + 1] = tostring(card.Description):lower()
+            end
+            if sub then
+                parts[#parts + 1] = tostring(sub.Name or ""):lower()
+            end
+            if tab then
+                parts[#parts + 1] = tostring(tab.Name or ""):lower()
+            end
+            local els = {}
+            for _, el in ipairs(card._elements or {}) do
+                if not el._destroyed and el.Container then
+                    local name = tostring(el.Name or ""):lower()
+                    local desc = tostring(el.Description or ""):lower()
+                    if name ~= "" or desc ~= "" then
+                        els[#els + 1] = { el = el, name = name, desc = desc }
+                        if name ~= "" then
+                            parts[#parts + 1] = name
+                        end
+                        if desc ~= "" then
+                            parts[#parts + 1] = desc
+                        end
+                    end
+                end
+            end
+            entries[#entries + 1] = {
+                card = card,
+                text = table.concat(parts, "\n"),
+                elements = els,
+            }
+        end
+    end
+    self._searchIndex = entries
+    self._searchIndexDirty = false
+    return entries
+end
+
+function Window:_getSearchIndex(): { any }
+    if self._searchIndexDirty or self._searchIndex == nil then
+        return self:_buildSearchIndex()
+    end
+    return self._searchIndex
+end
+
+-- Cards collapsed before a search opened are expanded while they match and
+-- collapsed again once they drop out of the result set or search closes.
+function Window:_restoreSearchExpanded(keep: { [string]: boolean }?)
+    local expanded = self._searchExpanded or {}
+    for id in pairs(expanded) do
+        if not (keep and keep[id]) then
+            local card = self._cardsById[id]
+            if card and not card._destroyed and not card._collapsed then
+                card:SetCollapsed(true, true)
+            end
+        end
+    end
+    local nextMap = {}
+    if keep then
+        for id, value in pairs(keep) do
+            nextMap[id] = value
+        end
+    end
+    self._searchExpanded = nextMap
 end
 
 function Window:_clearSearchBox()
@@ -15706,6 +16054,7 @@ function Window:_applySearch(query: string?)
         if not wasSearch then
             return
         end
+        self:_restoreSearchExpanded(nil)
         self:_releaseAdoption()
         self:_clearHighlights()
         self._searchQuery = ""
@@ -15730,6 +16079,7 @@ function Window:_applySearch(query: string?)
             self:_paintFavoritesButton()
             self:_paintSettingsGear()
         end
+        self:_updateNavIndicator(false)
         self:_updateHeader()
         return
     end
@@ -15770,21 +16120,28 @@ function Window:_applySearch(query: string?)
     self:_clearHighlights()
     local layout = self._searchLayout
     local matched = 0
+    local matchedIds: { [string]: boolean } = {}
     if layout then
-        for _, card in ipairs(self._cards) do
+        local entries = self:_getSearchIndex()
+        for _, entry in ipairs(entries) do
+            local card = entry.card
             if not card._destroyed and not card._floating and card._viewLayout == card._layout then
-                local cardMatch = tostring(card.Title or ""):lower():find(q, 1, true) ~= nil
-                local hits = {}
-                for _, el in ipairs(card._elements) do
-                    if not el._destroyed and el.Container then
-                        local name = tostring(el.Name or ""):lower()
-                        if name ~= "" and name:find(q, 1, true) ~= nil then
-                            hits[#hits + 1] = el
+                if entry.text:find(q, 1, true) ~= nil then
+                    local hits = {}
+                    for _, info in ipairs(entry.elements) do
+                        if not info.el._destroyed and info.el.Container then
+                            if (info.name ~= "" and info.name:find(q, 1, true) ~= nil)
+                                or (info.desc ~= "" and info.desc:find(q, 1, true) ~= nil) then
+                                hits[#hits + 1] = info.el
+                            end
                         end
                     end
-                end
-                if cardMatch or #hits > 0 then
                     matched += 1
+                    matchedIds[card.ID] = true
+                    if card._collapsed then
+                        self._searchExpanded[card.ID] = true
+                        card:SetCollapsed(false, true)
+                    end
                     self:_adoptInto(card, layout)
                     for _, el in ipairs(hits) do
                         self:_setElementHighlight(el, true)
@@ -15792,6 +16149,7 @@ function Window:_applySearch(query: string?)
                 end
             end
         end
+        self:_restoreSearchExpanded(matchedIds)
         layout:Relayout(true)
     end
     self._searchResultsCount = matched
@@ -15802,6 +16160,7 @@ function Window:_applySearch(query: string?)
         self._searchEmpty.Text = `No modules match "{raw}".`
         self._searchEmpty.Visible = matched == 0
     end
+    self:_updateNavIndicator(false)
     self:_updateHeader()
 end
 
@@ -15823,6 +16182,9 @@ function Window:_showTab(tab: any)
     end
     self:_clearSearchBox()
     if self._mode ~= "tab" then
+        if self._mode == "search" then
+            self:_restoreSearchExpanded(nil)
+        end
         self:_releaseAdoption()
         self:_clearHighlights()
     end
@@ -15864,6 +16226,7 @@ function Window:_showTab(tab: any)
     self:_paintFavoritesButton()
     self:_paintSettingsGear()
     self:_updateHeader()
+    self:_updateNavIndicator(false)
     self:_notifyChanged()
 end
 
@@ -16184,6 +16547,9 @@ function Window:SelectFavorites()
         return
     end
     self:_clearSearchBox()
+    if self._mode == "search" then
+        self:_restoreSearchExpanded(nil)
+    end
     self:_releaseAdoption()
     self:_clearHighlights()
     self._searchQuery = ""
@@ -16211,6 +16577,7 @@ function Window:SelectFavorites()
     self:_paintFavoritesButton()
     self:_paintSettingsGear()
     self:_rebuildFavorites()
+    self:_updateNavIndicator(false)
     self:_notifyChanged()
 end
 
@@ -16233,6 +16600,240 @@ function Window:SetSearch(query: string?)
         self._suppressSearch = false
     end
     self:_applySearch(text)
+end
+
+function Window:FocusSearch()
+    if self.Destroyed or not self._searchBox then
+        return
+    end
+    if self.State == "hidden" or self.State == "minimized" then
+        self:Restore()
+    end
+    pcall(function()
+        self._searchBox:CaptureFocus()
+    end)
+end
+
+--==================================================================================
+-- Navigation chrome (Stage 4C): sliding indicator, sidebar filter, tab sections
+--==================================================================================
+
+function Window:_updateNavIndicator(instant: boolean?)
+    if self.Destroyed then
+        return
+    end
+    local ind = self._navIndicator
+    local sidebar = self._sidebar
+    if not ind or not sidebar then
+        return
+    end
+    local tab = self.ActiveTab
+    local btn = tab and tab._sidebarButton
+    if self._mode ~= "tab" or not btn or not btn.Visible or not btn.Parent or not sidebar.Parent then
+        ind.Visible = false
+        self._navIndicatorY = nil
+        return
+    end
+    -- AbsolutePosition is in scaled screen pixels while Position offsets are
+    -- pre-scale, so divide by the sidebar's UIScale factor before comparing.
+    local scale = 1
+    if sidebar.Size.X.Offset > 0 and sidebar.AbsoluteSize.X > 0 then
+        scale = sidebar.AbsoluteSize.X / sidebar.Size.X.Offset
+    end
+    if scale <= 0.01 then
+        scale = 1
+    end
+    local relY = (btn.AbsolutePosition.Y - sidebar.AbsolutePosition.Y) / scale
+    local rowH = btn.AbsoluteSize.Y / scale
+    local target = UDim2.fromOffset(5, math.floor(relY + (rowH - 16) / 2 + 0.5))
+    local targetY = target.Y.Offset
+    ind.Visible = true
+    if instant or self._navIndicatorY == nil or math.abs(self._navIndicatorY - targetY) < 1 then
+        ind.Position = target
+    else
+        local tw = TweenService:Create(ind, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+            Position = target,
+        })
+        tw:Play()
+    end
+    self._navIndicatorY = targetY
+    -- AbsolutePosition of freshly laid-out rows settles one frame after a
+    -- view switch; re-measure once without tweening so the bar lands exactly.
+    if instant ~= true then
+        task.spawn(function()
+            task.wait()
+            if not self.Destroyed then
+                self:_updateNavIndicator(true)
+            end
+        end)
+    end
+end
+
+function Window:_refreshSidebarFilter()
+    if self.Destroyed or not self._sidebar or not self._tabsFilterBox then
+        return
+    end
+    local userCount = 0
+    for _, tab in ipairs(self._tabs) do
+        if tab._isUserTab then
+            userCount += 1
+        end
+    end
+    local show = self._sidebarFilterOpt == true or userCount > 6
+    self._tabsFilterBox.Visible = show
+    local scroll = self._tabsScroll
+    if not scroll then
+        return
+    end
+    if show then
+        scroll.Position = UDim2.fromOffset(8, 66)
+        scroll.Size = UDim2.new(1, -16, 1, -150)
+    else
+        scroll.Position = UDim2.fromOffset(8, 34)
+        scroll.Size = UDim2.new(1, -16, 1, -118)
+    end
+end
+
+function Window:_applySidebarFilter(query: string?)
+    if self.Destroyed then
+        return
+    end
+    local q = tostring(query or ""):match("^%s*(.-)%s*$") or ""
+    q = q:lower()
+    for _, tab in ipairs(self._tabs) do
+        local btn = tab._sidebarButton
+        if btn and not tab._destroyed then
+            if tab == self._settingsTab then
+                btn.Visible = true
+            elseif q == "" then
+                btn.Visible = true
+            else
+                local matches = tostring(tab.Name or ""):lower():find(q, 1, true) ~= nil
+                if not matches then
+                    for _, sub in ipairs(tab._subs or {}) do
+                        if tostring(sub.Name or ""):lower():find(q, 1, true) ~= nil then
+                            matches = true
+                            break
+                        end
+                    end
+                end
+                btn.Visible = matches
+            end
+        end
+    end
+    for _, section in ipairs(self._tabSections or {}) do
+        local label = section._label
+        if label and label.Parent then
+            if q ~= "" then
+                label.Visible = false
+            else
+                label.Visible = section.Hidden ~= true
+            end
+        end
+    end
+    self:_updateNavIndicator(true)
+end
+
+function Window:CreateTabSection(name: string): any
+    if self.Destroyed or not self._tabsScroll then
+        return nil
+    end
+    local win = self
+    local label = win:_new("TextLabel", {
+        Name = "TabSection",
+        Size = UDim2.new(1, 0, 0, 22),
+        BackgroundTransparency = 1,
+        Text = tostring(name or "Section"):upper(),
+        Font = FONT_BOLD,
+        TextSize = 10,
+        TextColor3 = Library._theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Bottom,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        LayoutOrder = win:_order(win._tabsScroll),
+        ZIndex = 5,
+    }, win._tabsScroll)
+    Library:_bindTheme(label, "TextColor3", "SubText", win._maid)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 3),
+    }, label)
+    local section: any = {
+        Name = tostring(name or "Section"),
+        Hidden = false,
+        _win = win,
+        _label = label,
+    }
+    function section:Show()
+        self.Hidden = false
+        if self._label and self._label.Parent then
+            self._label.Visible = true
+        end
+        return self
+    end
+    function section:Hide()
+        self.Hidden = true
+        if self._label and self._label.Parent then
+            self._label.Visible = false
+        end
+        return self
+    end
+    function section:Destroy()
+        if self._label then
+            self._label:Destroy()
+            self._label = nil
+        end
+    end
+    win._tabSections[#win._tabSections + 1] = section
+    win._currentSection = section
+    return section
+end
+
+-- One shared pointer controller per window: drags the active tab's pill strip
+-- horizontally when the pointer moves past a small threshold.
+function Window:_ensurePillDrag()
+    if self._pillDragBound then
+        return
+    end
+    self._pillDragBound = true
+    local win = self
+    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+        local d = win._pillDrag
+        if not d or not d.tab or d.tab._destroyed then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        local down = false
+        pcall(function()
+            down = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+        end)
+        if not down then
+            return
+        end
+        local dx = input.Position.X - d.x
+        if math.abs(dx) > 5 then
+            d.moved = true
+        end
+        if d.moved then
+            local strip = d.tab._strip
+            if strip and strip.Parent then
+                local maxScroll = math.max(0, strip.AbsoluteCanvasSize.X - strip.AbsoluteSize.X)
+                strip.CanvasPosition = Vector2.new(math.clamp(d.canvas - dx, 0, maxScroll), 0)
+            end
+        end
+    end))
+    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        local d = win._pillDrag
+        if d and d.moved and d.tab and not d.tab._destroyed then
+            d.tab._pillDragMoved = os.clock()
+        end
+        win._pillDrag = nil
+    end))
 end
 
 function Window:Resize(width: number?, height: number?)
@@ -16460,6 +17061,7 @@ function Library:Destroy()
     self._saveToken = (tonumber(self._saveToken) or 0) + 1
     self._discordRemembered = false
     self._destroyed = true
+    self.Destroyed = true
 end
 
 return Library

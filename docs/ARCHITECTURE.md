@@ -444,6 +444,47 @@ uses Quint/Quart Out between 0.14 s and 0.22 s.
   (cap 50), type→theme styling, determinate/indeterminate progress, and
   hover-paused timers. `Library:Destroy` clears all four state tables.
 
+### 8.2 Navigation, sub-tab pills and search index (Stage 4C)
+
+- **Pill strip** (`src/03_layout.luau` `Tab:_makePill` / `Tab:_selectSub`):
+  each pill is a `TextButton` with `AutomaticSize.X`, a `UIListLayout`
+  (horizontal, 6 px gap), 13 px side padding, optional 12 px icon and an
+  auto-width `TextLabel`. `_paintPill(animate)` tweens `BackgroundColor3` and
+  `BackgroundTransparency` with `MOTION.SubTabFade`; `_selectSub` assigns
+  `_activeSub` first so repaint order is deterministic. Pointer drag is handled
+  by one `UserInputService` pair per window in `Window:_ensurePillDrag`; a
+  moved drag stamps `tab._pillDragMoved` and suppresses the following click for
+  0.3 s. The strip scrolls horizontally (`ScrollingDirection.X`).
+- **Sidebar filter and sections** (`src/05a_window.luau`, `src/06_api.luau`):
+  `TabFilter` TextBox at the top of the sidebar; `_refreshSidebarFilter` shows it
+  when `SidebarFilter = true` or user tabs exceed 6 and shifts `_tabsScroll`
+  between y=34 and y=66. `_applySidebarFilter` hides non-matching tab buttons
+  (case-insensitive, tab + sub-tab names) and section captions, with the
+  Settings tab always visible. `Window:CreateTabSection(name)` returns a handle
+  with `Show`/`Hide`/`Destroy`; tabs created after it carry `tab._section`.
+- **Sliding indicator** (`Window:_updateNavIndicator`): 3×16 accent bar in the
+  sidebar. `AbsolutePosition` is scaled-screen pixels while `Position` offsets
+  are pre-scale, so the target row centre is divided by the sidebar's measured
+  scale factor before tweening; a one-frame `task.spawn` re-measure lands the
+  bar exactly after a view switch.
+- **Search index** (`_invalidateSearchIndex` / `_buildSearchIndex` /
+  `_getSearchIndex`): lazily built lowercase corpus per card containing title,
+  description, tab name, sub-tab name, and each live control's name and
+  description. Element registration, `SetDescription`, `Destroy`, and card
+  create/destroy invalidate it. `_applySearch` matches
+  against the corpus, adopts hits into `_searchLayout`, expands collapsed hits
+  (`_searchExpanded` map) and restores them via `_restoreSearchExpanded` when
+  they drop out or search closes. `_adoptInto` sets the card's `SourceCaption`
+  (`Tab › SubTab`) only while adopted by the search layout; `_releaseAdoption`
+  clears it.
+- **Shortcuts** (`src/04c_overlays_stage4b.luau` `_initOverlayShortcuts`):
+  `Ctrl+K` toggles the command palette, `Ctrl+F` calls `Window:FocusSearch()`
+  unless `SearchShortcut = false`, and `Esc` while the search box is focused
+  clears the query, releases focus, and exits search.
+- **Destroy**: `Library._destroyed` and `Library.Destroyed` are both set;
+  window destroy restores search state, clears pill-drag references, and the
+  shared `win._maid` disconnects the pill-drag listeners.
+
 ---
 
 ## 9. Verification log
@@ -487,5 +528,21 @@ Stage 4B live harness (`MittensStage4BTest.luau`, 89 pass / 0 fail):
 | Notifications v2 | typed styling, history record/cap/clear, update-by-Id keeps one history entry, progress numeric/indeterminate/false, live SetType, actions dismiss, queue cap 5 + pump, queued Dismiss, `DismissAllNotifications`, legacy string notify |
 | Destroy cleanup | keybind overlay, palette, dialogs, loading, watermark, context menu, active notifications all closed; GUI stale check false |
 
+Stage 4C live harness (`MittensStage4CTest.luau`, 79 pass / 0 fail):
+
+| Area | Result |
+|---|---|
+| Sub-tab pills | icon present when supplied, omitted otherwise, label text, horizontal layout, AutoSize X; strip visible for multiple subs, hidden for one, X scrolling |
+| Active pill | first sub painted accent/OnAccent, switching subs tweens active/inactive fills and label colours, theme change repaints pills |
+| Sidebar filter | filter auto-shows past 6 user tabs and shifts the list to y=66; narrows by tab and sub-tab name; clearing restores; `SidebarFilter = true` forces it on a small window |
+| Tab sections | caption uppercased, following tabs tagged, LayoutOrder precedes tab rows, `Hide`/`Show`, captions hidden while filtering |
+| Search index | invalidation on `SetDescription`, one entry per card, corpus includes title/description/tab/sub/control text, cached after first search |
+| Search results | matches element description, card description, cross-tab control, sub-tab name; empty state; source captions `Tab › SubTab`; collapsed hit expanded then restored; highlight cleared on exit |
+| Nav indicator | visible on active tab, centred on the active row (±1.5 px), moves on tab switch, hidden during search |
+| Focus + destroy | `FocusSearch` captures focus, `_clearSearchBox` empties text, `Library:Destroy` sets `Destroyed` and leaves no stale GUI |
+| Large fixture | 120 cards / 240 controls: index build 1.2 ms, single search 1.4 ms, broad 120-match search 50.5 ms |
+
 Not yet re-verified after the final rebuild: full drag gesture with real mouse
-input (drop target geometry and move path are verified programmatically).
+input (drop target geometry and move path are verified programmatically); the
+pill-strip pointer drag controller is bound and threshold-tested programmatically
+but no physical mouse drag was driven through the client.

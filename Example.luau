@@ -15,6 +15,8 @@
       - Floating panels (pop-out icon on a card header; stays up while hidden)
       - Live Theme Editor + Configuration + Interface cards in Settings
       - Top "Search features" box filtering cards across tabs and highlighting controls
+        (searches titles, descriptions, tab/sub-tab names and controls; Ctrl+F focus, Esc clear)
+      - Sidebar tab filter (auto with more than 6 tabs, or SidebarFilter = true) and CreateTabSection captions
       - Named Config profiles with layout, favorites, theme and floating positions
 ]]
 
@@ -57,6 +59,8 @@ local Window = Library:CreateWindow({
     SettingsTab = true,
     SecureMode = true,
     KeySystem = false,
+    -- SearchShortcut = false disables Ctrl+F; SidebarFilter = true always shows the tab filter.
+    SearchShortcut = true,
 
     Discord = {
         Enabled = false,
@@ -318,6 +322,12 @@ identityCard:CreateColorPicker({
 identityCard:CreateLabel("Right-click a keybind to clear it. Click it, then press a key to rebind.", "info")
 
 --==================================================================================
+-- Sidebar section captions group the tabs that follow them.
+--==================================================================================
+
+local automationSection = Window:CreateTabSection("Automation")
+
+--==================================================================================
 -- Tab 2: Automation — flat tab-level grid named via SetDefaultSubTabTitle
 --==================================================================================
 
@@ -453,6 +463,13 @@ viewsCard:CreateButton({
     Name = "Search for 'speed'",
     Callback = function()
         Window:SetSearch("speed")
+    end,
+})
+
+viewsCard:CreateButton({
+    Name = "Focus Search (also Ctrl+F)",
+    Callback = function()
+        Window:FocusSearch()
     end,
 })
 
