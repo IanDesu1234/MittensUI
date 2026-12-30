@@ -391,6 +391,79 @@ function Library:GetThemeOverrides(): { [string]: any }
     return cloneTable(self._themeOverrides)
 end
 
+-- Editor channel -> override keys that belong to that family. Clearing every
+-- key lets the active base palette's value flow back in through recompute.
+local THEME_CHANNEL_KEYS: { [string]: { string } } = {
+    Accent = { "Accent", "AccentAlt", "OnAccent" },
+    Background = { "Background", "BackgroundAlt" },
+    Surface = { "Surface", "Elevated", "Interactive", "Input" },
+    Border = { "Stroke" },
+    Text = { "Text", "SubText" },
+    Transparency = { "WindowTransparency" },
+    Radius = { "Radius" },
+}
+
+function Library:ResetThemeChannel(channel: string): boolean
+    local key = tostring(channel or ""):match("^%s*(.-)%s*$") or ""
+    local list = THEME_CHANNEL_KEYS[key]
+    if not list and key ~= "" then
+        -- Accept "Stroke" / "WindowTransparency" aliases from raw theme keys.
+        if key == "Stroke" then
+            list = THEME_CHANNEL_KEYS.Border
+        elseif key == "WindowTransparency" then
+            list = THEME_CHANNEL_KEYS.Transparency
+        end
+    end
+    if not list then
+        return false
+    end
+    local changed = false
+    for _, overrideKey in ipairs(list) do
+        if self._themeOverrides[overrideKey] ~= nil then
+            self._themeOverrides[overrideKey] = nil
+            changed = true
+        end
+    end
+    if not changed then
+        return false
+    end
+    self:_recomputeTheme()
+    self:_refreshTheme()
+    self:_syncThemeWindows()
+    return true
+end
+
+-- Portable JSON export/import of the active theme (Base + Overrides state).
+function Library:ExportTheme(): string?
+    local ok, json = pcall(function()
+        return HttpService:JSONEncode(self:GetThemeState())
+    end)
+    if not ok or type(json) ~= "string" then
+        return nil
+    end
+    return json
+end
+
+function Library:ImportTheme(json: string): (boolean, string)
+    local raw = tostring(json or ""):match("^%s*(.-)%s*$") or ""
+    if raw == "" then
+        return false, "Paste theme JSON first."
+    end
+    local ok, decoded = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    if not ok or type(decoded) ~= "table" then
+        return false, "That is not valid theme JSON."
+    end
+    if type(decoded.Overrides) ~= "table" and type(decoded.Base) ~= "string" then
+        return false, "JSON is missing Base and Overrides."
+    end
+    if not self:ApplyThemeState(decoded) then
+        return false, "Theme data could not be applied."
+    end
+    return true, "Theme imported."
+end
+
 -- Gold serialization form of the active theme, saved with each config profile.
 function Library:GetThemeState(): { [string]: any }
     local overrides: any = {}

@@ -510,7 +510,7 @@ function Library:ImportProfile(name: any, json: string): (boolean, string)
     end
     self:_loadConfigStore()
     self._profiles[clean] = decoded
-    if not self._writeConfigFile() then
+    if not self:_writeConfigFile() then
         return false, "Failed to write Config.json"
     end
     local win = self:_firstWindow()

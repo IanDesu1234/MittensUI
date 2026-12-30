@@ -94,6 +94,65 @@
                 win:_setThemeChannel("Radius", value)
             end,
         })
+        win._themeResetChannel = "Accent"
+        ui.resetChannel = themeCard:CreateDropdown({
+            Name = "Reset Channel",
+            Options = { "Accent", "Background", "Surface", "Border", "Text", "Transparency", "Radius" },
+            CurrentOption = "Accent",
+            Callback = function(choice: string)
+                win._themeResetChannel = choice
+            end,
+        })
+        themeCard:CreateButton({
+            Name = "Reset Selected Channel",
+            Callback = function()
+                local channel = win._themeResetChannel or "Accent"
+                if lib:ResetThemeChannel(channel) then
+                    lib:Notify({ Title = "Theme", Content = (`Reset {channel} to theme default`), Duration = 3 })
+                    win:_syncThemeUI()
+                else
+                    lib:Notify({ Title = "Theme", Content = (`{channel} is already at its theme default`), Duration = 3 })
+                end
+            end,
+        })
+        ui.themeExportInput = themeCard:CreateInput({
+            Name = "Theme JSON",
+            PlaceholderText = "Export fills this; paste JSON here to import",
+            Callback = function(_value: string) end,
+        })
+        themeCard:CreateButton({
+            Name = "Export Theme",
+            Callback = function()
+                local json = lib:ExportTheme()
+                if json == nil then
+                    lib:Notify({ Title = "Theme", Content = "Failed to encode theme.", Duration = 4 })
+                    return
+                end
+                if ui.themeExportInput and not ui.themeExportInput._destroyed and type(ui.themeExportInput._silentSet) == "function" then
+                    ui.themeExportInput._silentSet(json)
+                end
+                if type(setclipboard) == "function" then
+                    pcall(setclipboard, json)
+                end
+                lib:Notify({ Title = "Theme", Content = "Theme JSON copied to clipboard.", Duration = 3 })
+            end,
+        })
+        themeCard:CreateButton({
+            Name = "Import Theme",
+            Style = "primary",
+            Callback = function()
+                local raw = ""
+                if ui.themeExportInput and not ui.themeExportInput._destroyed and type(ui.themeExportInput.Get) == "function" then
+                    raw = tostring(ui.themeExportInput:Get() or "")
+                end
+                local ok, msg = lib:ImportTheme(raw)
+                lib:Notify({ Title = "Theme", Content = msg, Duration = ok and 3 or 5 })
+                if ok then
+                    win:_syncThemeUI()
+                end
+            end,
+        })
+
         ui.presetInput = { Value = "" }
         ui.presetInputEl = themeCard:CreateInput({
             Name = "Preset Name",
@@ -150,7 +209,7 @@
             end,
         })
         themeCard:CreateParagraph({
-            Content = "Changes apply live to every card, border and floating panel. Saved presets live beside your configs in Config.json.",
+            Content = "Changes apply live to every card, border and floating panel. Reset a single channel from the dropdown above, or export/import the whole theme as JSON. Saved presets live beside your configs in Config.json.",
         })
 
         ------------------------------------------------------------------
@@ -226,6 +285,43 @@
                     lib._saveToken += 1
                 end
                 win:_syncConfigUI()
+            end,
+        })
+        win._configExportEl = configCard:CreateInput({
+            Name = "Config JSON",
+            PlaceholderText = "Export fills this; paste JSON here to import",
+            Callback = function(_value: string) end,
+        })
+        configCard:CreateButton({
+            Name = "Export Config",
+            Callback = function()
+                local target = win._configSelected or win:_currentConfigName()
+                local json = win.Config:Export(target)
+                if json == nil then
+                    lib:Notify({ Title = "Config Manager", Content = "Pick or name an existing config first.", Duration = 4 })
+                    return
+                end
+                if win._configExportEl and not win._configExportEl._destroyed and type(win._configExportEl._silentSet) == "function" then
+                    win._configExportEl._silentSet(json)
+                end
+                lib:Notify({ Title = "Config Manager", Content = (`Exported "{target}" and copied to clipboard.`), Duration = 3 })
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Import Config",
+            Style = "primary",
+            Callback = function()
+                local raw = ""
+                if win._configExportEl and not win._configExportEl._destroyed and type(win._configExportEl.Get) == "function" then
+                    raw = tostring(win._configExportEl:Get() or "")
+                end
+                local name = win:_currentConfigName()
+                if name == "" then
+                    name = win._configSelected or "imported"
+                end
+                local ok, msg = win.Config:Import(name, raw)
+                lib:Notify({ Title = "Config Manager", Content = msg, Duration = ok and 3 or 5 })
+                win:_refreshConfigList()
             end,
         })
         win._configStatusLabel = configCard:CreateParagraph({

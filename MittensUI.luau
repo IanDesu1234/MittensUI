@@ -1030,6 +1030,79 @@ function Library:GetThemeOverrides(): { [string]: any }
     return cloneTable(self._themeOverrides)
 end
 
+-- Editor channel -> override keys that belong to that family. Clearing every
+-- key lets the active base palette's value flow back in through recompute.
+local THEME_CHANNEL_KEYS: { [string]: { string } } = {
+    Accent = { "Accent", "AccentAlt", "OnAccent" },
+    Background = { "Background", "BackgroundAlt" },
+    Surface = { "Surface", "Elevated", "Interactive", "Input" },
+    Border = { "Stroke" },
+    Text = { "Text", "SubText" },
+    Transparency = { "WindowTransparency" },
+    Radius = { "Radius" },
+}
+
+function Library:ResetThemeChannel(channel: string): boolean
+    local key = tostring(channel or ""):match("^%s*(.-)%s*$") or ""
+    local list = THEME_CHANNEL_KEYS[key]
+    if not list and key ~= "" then
+        -- Accept "Stroke" / "WindowTransparency" aliases from raw theme keys.
+        if key == "Stroke" then
+            list = THEME_CHANNEL_KEYS.Border
+        elseif key == "WindowTransparency" then
+            list = THEME_CHANNEL_KEYS.Transparency
+        end
+    end
+    if not list then
+        return false
+    end
+    local changed = false
+    for _, overrideKey in ipairs(list) do
+        if self._themeOverrides[overrideKey] ~= nil then
+            self._themeOverrides[overrideKey] = nil
+            changed = true
+        end
+    end
+    if not changed then
+        return false
+    end
+    self:_recomputeTheme()
+    self:_refreshTheme()
+    self:_syncThemeWindows()
+    return true
+end
+
+-- Portable JSON export/import of the active theme (Base + Overrides state).
+function Library:ExportTheme(): string?
+    local ok, json = pcall(function()
+        return HttpService:JSONEncode(self:GetThemeState())
+    end)
+    if not ok or type(json) ~= "string" then
+        return nil
+    end
+    return json
+end
+
+function Library:ImportTheme(json: string): (boolean, string)
+    local raw = tostring(json or ""):match("^%s*(.-)%s*$") or ""
+    if raw == "" then
+        return false, "Paste theme JSON first."
+    end
+    local ok, decoded = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    if not ok or type(decoded) ~= "table" then
+        return false, "That is not valid theme JSON."
+    end
+    if type(decoded.Overrides) ~= "table" and type(decoded.Base) ~= "string" then
+        return false, "JSON is missing Base and Overrides."
+    end
+    if not self:ApplyThemeState(decoded) then
+        return false, "Theme data could not be applied."
+    end
+    return true, "Theme imported."
+end
+
 -- Gold serialization form of the active theme, saved with each config profile.
 function Library:GetThemeState(): { [string]: any }
     local overrides: any = {}
@@ -2998,7 +3071,7 @@ function Library:ImportProfile(name: any, json: string): (boolean, string)
     end
     self:_loadConfigStore()
     self._profiles[clean] = decoded
-    if not self._writeConfigFile() then
+    if not self:_writeConfigFile() then
         return false, "Failed to write Config.json"
     end
     local win = self:_firstWindow()
@@ -15270,6 +15343,65 @@ function Library:CreateWindow(options: WindowOptions?)
                 win:_setThemeChannel("Radius", value)
             end,
         })
+        win._themeResetChannel = "Accent"
+        ui.resetChannel = themeCard:CreateDropdown({
+            Name = "Reset Channel",
+            Options = { "Accent", "Background", "Surface", "Border", "Text", "Transparency", "Radius" },
+            CurrentOption = "Accent",
+            Callback = function(choice: string)
+                win._themeResetChannel = choice
+            end,
+        })
+        themeCard:CreateButton({
+            Name = "Reset Selected Channel",
+            Callback = function()
+                local channel = win._themeResetChannel or "Accent"
+                if lib:ResetThemeChannel(channel) then
+                    lib:Notify({ Title = "Theme", Content = (`Reset {channel} to theme default`), Duration = 3 })
+                    win:_syncThemeUI()
+                else
+                    lib:Notify({ Title = "Theme", Content = (`{channel} is already at its theme default`), Duration = 3 })
+                end
+            end,
+        })
+        ui.themeExportInput = themeCard:CreateInput({
+            Name = "Theme JSON",
+            PlaceholderText = "Export fills this; paste JSON here to import",
+            Callback = function(_value: string) end,
+        })
+        themeCard:CreateButton({
+            Name = "Export Theme",
+            Callback = function()
+                local json = lib:ExportTheme()
+                if json == nil then
+                    lib:Notify({ Title = "Theme", Content = "Failed to encode theme.", Duration = 4 })
+                    return
+                end
+                if ui.themeExportInput and not ui.themeExportInput._destroyed and type(ui.themeExportInput._silentSet) == "function" then
+                    ui.themeExportInput._silentSet(json)
+                end
+                if type(setclipboard) == "function" then
+                    pcall(setclipboard, json)
+                end
+                lib:Notify({ Title = "Theme", Content = "Theme JSON copied to clipboard.", Duration = 3 })
+            end,
+        })
+        themeCard:CreateButton({
+            Name = "Import Theme",
+            Style = "primary",
+            Callback = function()
+                local raw = ""
+                if ui.themeExportInput and not ui.themeExportInput._destroyed and type(ui.themeExportInput.Get) == "function" then
+                    raw = tostring(ui.themeExportInput:Get() or "")
+                end
+                local ok, msg = lib:ImportTheme(raw)
+                lib:Notify({ Title = "Theme", Content = msg, Duration = ok and 3 or 5 })
+                if ok then
+                    win:_syncThemeUI()
+                end
+            end,
+        })
+
         ui.presetInput = { Value = "" }
         ui.presetInputEl = themeCard:CreateInput({
             Name = "Preset Name",
@@ -15326,7 +15458,7 @@ function Library:CreateWindow(options: WindowOptions?)
             end,
         })
         themeCard:CreateParagraph({
-            Content = "Changes apply live to every card, border and floating panel. Saved presets live beside your configs in Config.json.",
+            Content = "Changes apply live to every card, border and floating panel. Reset a single channel from the dropdown above, or export/import the whole theme as JSON. Saved presets live beside your configs in Config.json.",
         })
 
         ------------------------------------------------------------------
@@ -15402,6 +15534,43 @@ function Library:CreateWindow(options: WindowOptions?)
                     lib._saveToken += 1
                 end
                 win:_syncConfigUI()
+            end,
+        })
+        win._configExportEl = configCard:CreateInput({
+            Name = "Config JSON",
+            PlaceholderText = "Export fills this; paste JSON here to import",
+            Callback = function(_value: string) end,
+        })
+        configCard:CreateButton({
+            Name = "Export Config",
+            Callback = function()
+                local target = win._configSelected or win:_currentConfigName()
+                local json = win.Config:Export(target)
+                if json == nil then
+                    lib:Notify({ Title = "Config Manager", Content = "Pick or name an existing config first.", Duration = 4 })
+                    return
+                end
+                if win._configExportEl and not win._configExportEl._destroyed and type(win._configExportEl._silentSet) == "function" then
+                    win._configExportEl._silentSet(json)
+                end
+                lib:Notify({ Title = "Config Manager", Content = (`Exported "{target}" and copied to clipboard.`), Duration = 3 })
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Import Config",
+            Style = "primary",
+            Callback = function()
+                local raw = ""
+                if win._configExportEl and not win._configExportEl._destroyed and type(win._configExportEl.Get) == "function" then
+                    raw = tostring(win._configExportEl:Get() or "")
+                end
+                local name = win:_currentConfigName()
+                if name == "" then
+                    name = win._configSelected or "imported"
+                end
+                local ok, msg = win.Config:Import(name, raw)
+                lib:Notify({ Title = "Config Manager", Content = msg, Duration = ok and 3 or 5 })
+                win:_refreshConfigList()
             end,
         })
         win._configStatusLabel = configCard:CreateParagraph({
@@ -15568,6 +15737,23 @@ function Window:_initThemeEditor()
         Reset = function()
             lib:ResetTheme()
             win:_syncThemeUI()
+        end,
+        ResetChannel = function(_, channel: string)
+            local ok = lib:ResetThemeChannel(channel)
+            if ok then
+                win:_syncThemeUI()
+            end
+            return ok
+        end,
+        Export = function()
+            return lib:ExportTheme()
+        end,
+        Import = function(_, json: string)
+            local ok, msg = lib:ImportTheme(json)
+            if ok then
+                win:_syncThemeUI()
+            end
+            return ok, msg
         end,
     }
 end

@@ -408,3 +408,8 @@ existing public API; new options are additive and default to current behavior.
   source captions on search results, `Ctrl+F` / `Esc` shortcuts, `Library.Destroyed`; compile gate
   clean; live harness `MittensStage4CTest.luau` **79 pass / 0 fail**; covered in
   `docs/ARCHITECTURE.md` §8.2 and §9.
+- **Stage 4D:** Theme Editor v2 (`ResetThemeChannel`, `ExportTheme`, `ImportTheme`,
+  `Window.ThemeEditor.ResetChannel/Export/Import`), Settings UI for channel reset + theme JSON
+  export/import, Config JSON export/import buttons, fixed `ImportProfile` dot-call crash;
+  compile gate clean; live harness `MittensStage4DTest.luau` **44 pass / 0 fail**; covered in
+  `docs/ARCHITECTURE.md` §8.3 and §9.

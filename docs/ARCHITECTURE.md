@@ -485,6 +485,28 @@ uses Quint/Quart Out between 0.14 s and 0.22 s.
   window destroy restores search state, clears pill-drag references, and the
   shared `win._maid` disconnects the pill-drag listeners.
 
+### 8.3 Theme Editor v2 and config JSON UI (Stage 4D)
+
+- **Channel reset** (`Library:ResetThemeChannel`, `src/01b_library_core.luau`):
+  `THEME_CHANNEL_KEYS` maps editor channels to override families. Reset deletes
+  only that family's keys, recomputes the theme, refreshes bindings, and syncs
+  windows; a channel with no override returns `false` and changes nothing.
+  `Stroke` and `WindowTransparency` are accepted as aliases.
+- **Theme JSON** (`Library:ExportTheme` / `ImportTheme`): export encodes
+  `GetThemeState()` (`Base` + `Overrides`); import trims, rejects empty input,
+  invalid JSON, and objects with neither `Overrides` table nor `Base` string,
+  then applies through `ApplyThemeState` (which validates every key and clamps
+  numbers). `Window.ThemeEditor` exposes `ResetChannel`, `Export`, `Import`.
+- **Settings UI** (`src/05f_settings.luau`): "Reset Channel" dropdown + "Reset
+  Selected Channel" button (selection stored in `win._themeResetChannel`),
+  `Theme JSON` input with `Export Theme` (fills input, guarded clipboard copy)
+  and `Import Theme` buttons, and `Config JSON` input with `Export Config`
+  (uses `ConfigManager:Export`, fills input) and `Import Config` (uses
+  `ConfigManager:Import` under the typed name or selected profile).
+- **Bug fix**: `Library:ImportProfile` called `self._writeConfigFile()` as a dot
+  call, crashing on import because `self` was nil inside the method; changed to
+  `self:_writeConfigFile()`.
+
 ---
 
 ## 9. Verification log
@@ -541,6 +563,17 @@ Stage 4C live harness (`MittensStage4CTest.luau`, 79 pass / 0 fail):
 | Nav indicator | visible on active tab, centred on the active row (±1.5 px), moves on tab switch, hidden during search |
 | Focus + destroy | `FocusSearch` captures focus, `_clearSearchBox` empties text, `Library:Destroy` sets `Destroyed` and leaves no stale GUI |
 | Large fixture | 120 cards / 240 controls: index build 1.2 ms, single search 1.4 ms, broad 120-match search 50.5 ms |
+
+Stage 4D live harness (`MittensStage4DTest.luau`, 44 pass / 0 fail):
+
+| Area | Result |
+|---|---|
+| ThemeEditor API | `ResetChannel`, `Export`, `Import` exposed on `Window.ThemeEditor`; library-level `ResetThemeChannel`, `ExportTheme`, `ImportTheme` present |
+| Channel reset | override applied → reset returns true and base colour restored; second reset returns false; resetting Surface clears its tiers and keeps Border/Radius; Radius alias resets radius; Stroke alias clears border; unknown channel false |
+| Theme JSON | export JSON contains `Base` + `Overrides`; malformed, empty, and Base/Overrides-less JSON rejected; reset then import restores accent, radius, transparency; importing `{"Base":"Slate","Overrides":{}}` switches palette and re-export reports Slate |
+| Settings UI | reset-channel dropdown and theme/config JSON inputs created; dropdown `Set("Border")` updates `win._themeResetChannel` and resets that channel |
+| Config JSON | save → export → delete → import as new name → load restores flag; deleted source absent and imported profile listed; malformed config JSON rejected |
+| Destroy cleanup | `Library:Destroy` sets both `Destroyed` flags and leaves no stale GUI |
 
 Not yet re-verified after the final rebuild: full drag gesture with real mouse
 input (drop target geometry and move path are verified programmatically); the

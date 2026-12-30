@@ -95,6 +95,23 @@ function Window:_initThemeEditor()
             lib:ResetTheme()
             win:_syncThemeUI()
         end,
+        ResetChannel = function(_, channel: string)
+            local ok = lib:ResetThemeChannel(channel)
+            if ok then
+                win:_syncThemeUI()
+            end
+            return ok
+        end,
+        Export = function()
+            return lib:ExportTheme()
+        end,
+        Import = function(_, json: string)
+            local ok, msg = lib:ImportTheme(json)
+            if ok then
+                win:_syncThemeUI()
+            end
+            return ok, msg
+        end,
     }
 end
 
