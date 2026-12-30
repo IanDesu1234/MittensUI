@@ -1,0 +1,14 @@
+# Runtime config written by the library
+*.json.corrupt
+RayfieldConfigs/
+MittensUI/
+MittensUITest/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.tmp
+
+# Python
+__pycache__/
+*.pyc

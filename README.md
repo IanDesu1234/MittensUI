@@ -1,0 +1,119 @@
+# MittensUI / OllieUI — Sapphire Edition
+
+A dark-slate, OasisUI-inspired modular UI library for Roblox (Luau), Rayfield-compatible.
+Single-file drop-in, built from source fragments.
+
+![Sapphire Edition](Assets/logo.png)
+
+## Highlights
+
+- **Module Cards** — every tab page is a responsive masonry grid of self-contained cards with a draggable header, collapse arrow, favorite star, and pop-out button.
+- **Multi-column layout** — 2 columns by default, 3 on wide windows (`>= 820 px` inner width), with live card-height measurement.
+- **Drag-and-drop** — drag a card by its header to reorder within a column or move it between columns; hairline drop indicator and tweened snap.
+- **Sub-tabs** — `Tab:CreateSubTab(name, icon)` adds a pill strip under the tab title with its own card grid.
+- **Favorites** — star cards anywhere; the sidebar Favorites view gathers them live (same controls, same state).
+- **Floating panels** — pop a card out into a compact draggable HUD panel that stays visible when the main window is hidden or minimized, with a dock-back button.
+- **Live Theme Editor** — Settings tab with accent/background/surface/border/text pickers, transparency and corner-radius sliders, and saveable presets; updates every card, border, and floating panel live.
+- **Config Manager** — schema-3 `Config.json` with named profiles storing flags, favorites, card layout/order, theme, floating panel positions, collapsed cards, active views, and toggle keybind. Debounced auto-save, atomic writes, corrupt-file backup, v1/v2 migration.
+- **Live Search** — the top search bar filters visible module cards and highlights matching controls across all tabs and sub-tabs.
+- **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, and cancels tweens via a per-window Maid.
+
+## Quick start
+
+```lua
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/IanDesu1234/MittensUI/main/MittensUI.luau"))()
+
+local Window = Library:CreateWindow({
+    Name = "MittensUI",
+    Icon = "zap",
+    ToggleKeybind = "RightShift",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "MittensUI",
+        FileName = "Config.json",
+    },
+})
+
+local Tab = Window:CreateTab("Main", "home")
+local Sub = Tab:CreateSubTab("Alpha", "sliders")
+local Card = Sub:CreateCard("Core Controls")
+
+Card:CreateToggle({
+    Name = "Enable Feature",
+    Flag = "enabled",
+    CurrentValue = true,
+    Callback = function(value) print("enabled =", value) end,
+})
+
+Card:CreateSlider({
+    Name = "Speed",
+    Flag = "speed",
+    Range = { 1, 100 },
+    CurrentValue = 25,
+})
+```
+
+Legacy Rayfield-style calls keep working unchanged:
+
+```lua
+local Tab = Window:CreateTab("Legacy", "layers")
+Tab:CreateSection("General")
+Tab:CreateToggle({ Name = "Auto Run", Flag = "auto_run", CurrentValue = false })
+```
+
+`Example.luau` is a full API tour: tabs, sub-tabs, module cards, every element type, themes, theme presets, favorites, search, and config.
+
+## Public surface
+
+| Surface | Methods |
+|---|---|
+| `Library` | `CreateWindow`, `Notify`, `ChangeTheme`, `GetTheme`, `SaveConfiguration`, `LoadConfiguration`, `Destroy`, `SetThemeOverrides`, `ResetTheme`, `GetThemeState`, `ApplyThemeState`, `SaveThemePreset`, `ApplyThemePreset`, `DeleteThemePreset`, `ListThemePresets`, named profile helpers |
+| `Window` | `CreateTab`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `Resize`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor` |
+| `Tab` | `CreateSubTab`, `CreateCard`, `SetDefaultSubTabTitle`, plus every element builder |
+| `SubTab` / `ModuleCard` | Every element builder; `ModuleCard:SetTitle`, `SetCollapsed`, `ToggleCollapsed`, `SetFavorite`, `PopOut`, `Dock`, `Destroy` |
+| `Window.Config` | `Save`, `Load`, `Delete`, `Rename`, `List`, `GetActive`, `GetAutoload`, `SetAutoload`, `Refresh`, `Export`, `Import` |
+| `Window.ThemeEditor` | `Get`, `SetColor`, `SetRadius`, `SetTransparency`, `SavePreset`, `ApplyPreset`, `DeletePreset`, `ListPresets`, `Reset` |
+
+Element builders on `Tab`, `SubTab`, and `ModuleCard`:
+`CreateSection`, `CreateDivider`, `CreateLabel`, `CreateParagraph`, `CreateStat`, `CreateProgressBar`, `CreateConsole`, `CreateButton`, `CreateToggle`, `CreateSlider`, `CreateDropdown`, `CreateInput`, `CreateKeybind`, `CreateColorPicker`.
+
+## Repository layout
+
+```
+MittensUI.luau        built single-file library (ship this)
+Example.luau          full API tour
+src/                  source fragments (source of truth)
+  00_header.luau
+  01a_services_themes.luau
+  01b_library_core.luau
+  01c_assets_icons.luau
+  01d_gui_notifications.luau
+  02_config.luau
+  03_layout.luau
+  04_elements.luau
+  05a_window.luau ... 05g_finish.luau
+  06_api.luau
+tools/build_lib.py    concatenates src/*.luau -> MittensUI.luau
+tools/compile_check.luau  Lune compile gate
+docs/DESIGN.md        visual spec (colour, type, spacing, components)
+docs/ARCHITECTURE.md  module-card architecture breakdown
+Assets/               optional icon/plate pack
+```
+
+## Build
+
+Edit fragments in `src/`, then:
+
+```bash
+python tools/build_lib.py
+lune run tools/compile_check.luau -- MittensUI.luau Example.luau
+```
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — `ModuleCard`, `ColumnLayout`, `SubTab`, Favorites/Search adoption, `FloatingPanel`, `ThemeEditor`, `ConfigManager`.
+- [`docs/DESIGN.md`](docs/DESIGN.md) — Sapphire Edition design spec.
+
+## Credits
+
+Architecture inspired by [OasisUI](https://github.com/Mold53/OasisUI). Built on the existing MittensUI / OllieUI Rayfield-compatible codebase.

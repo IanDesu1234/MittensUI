@@ -1,0 +1,702 @@
+{
+  "version": 1,
+  "basePath": "Assets/",
+  "assets": {
+    "button_idle": {
+      "file": "button_idle.png",
+      "w": 96,
+      "h": 40,
+      "slice": {
+        "l": 12,
+        "t": 12,
+        "r": 12,
+        "b": 12
+      },
+      "tintable": true
+    },
+    "button_hover": {
+      "file": "button_hover.png",
+      "w": 96,
+      "h": 40,
+      "slice": {
+        "l": 12,
+        "t": 12,
+        "r": 12,
+        "b": 12
+      },
+      "tintable": true
+    },
+    "button_press": {
+      "file": "button_press.png",
+      "w": 96,
+      "h": 40,
+      "slice": {
+        "l": 12,
+        "t": 12,
+        "r": 12,
+        "b": 12
+      },
+      "tintable": true
+    },
+    "button_accent_idle": {
+      "file": "button_accent_idle.png",
+      "w": 96,
+      "h": 40,
+      "slice": {
+        "l": 12,
+        "t": 12,
+        "r": 12,
+        "b": 12
+      },
+      "tintable": true
+    },
+    "button_accent_hover": {
+      "file": "button_accent_hover.png",
+      "w": 96,
+      "h": 40,
+      "slice": {
+        "l": 12,
+        "t": 12,
+        "r": 12,
+        "b": 12
+      },
+      "tintable": true
+    },
+    "button_accent_press": {
+      "file": "button_accent_press.png",
+      "w": 96,
+      "h": 40,
+      "slice": {
+        "l": 12,
+        "t": 12,
+        "r": 12,
+        "b": 12
+      },
+      "tintable": true
+    },
+    "tab_idle": {
+      "file": "tab_idle.png",
+      "w": 160,
+      "h": 40,
+      "slice": {
+        "l": 10,
+        "t": 10,
+        "r": 10,
+        "b": 10
+      },
+      "tintable": true
+    },
+    "tab_hover": {
+      "file": "tab_hover.png",
+      "w": 160,
+      "h": 40,
+      "slice": {
+        "l": 10,
+        "t": 10,
+        "r": 10,
+        "b": 10
+      },
+      "tintable": true
+    },
+    "tab_active": {
+      "file": "tab_active.png",
+      "w": 160,
+      "h": 40,
+      "slice": {
+        "l": 10,
+        "t": 10,
+        "r": 10,
+        "b": 10
+      },
+      "tintable": true
+    },
+    "tile_idle": {
+      "file": "tile_idle.png",
+      "w": 40,
+      "h": 40,
+      "slice": {
+        "l": 10,
+        "t": 10,
+        "r": 10,
+        "b": 10
+      },
+      "tintable": true
+    },
+    "tile_hover": {
+      "file": "tile_hover.png",
+      "w": 40,
+      "h": 40,
+      "slice": {
+        "l": 10,
+        "t": 10,
+        "r": 10,
+        "b": 10
+      },
+      "tintable": true
+    },
+    "tile_press": {
+      "file": "tile_press.png",
+      "w": 40,
+      "h": 40,
+      "slice": {
+        "l": 10,
+        "t": 10,
+        "r": 10,
+        "b": 10
+      },
+      "tintable": true
+    },
+    "field": {
+      "file": "field.png",
+      "w": 96,
+      "h": 36,
+      "slice": {
+        "l": 10,
+        "t": 10,
+        "r": 10,
+        "b": 10
+      },
+      "tintable": true
+    },
+    "card": {
+      "file": "card.png",
+      "w": 96,
+      "h": 48,
+      "slice": {
+        "l": 12,
+        "t": 12,
+        "r": 12,
+        "b": 12
+      },
+      "tintable": true
+    },
+    "toggle_track_off": {
+      "file": "toggle_track_off.png",
+      "w": 44,
+      "h": 22,
+      "slice": {
+        "l": 11,
+        "t": 11,
+        "r": 11,
+        "b": 11
+      },
+      "tintable": true
+    },
+    "toggle_track_on": {
+      "file": "toggle_track_on.png",
+      "w": 44,
+      "h": 22,
+      "slice": {
+        "l": 11,
+        "t": 11,
+        "r": 11,
+        "b": 11
+      },
+      "tintable": true
+    },
+    "toggle_knob": {
+      "file": "toggle_knob.png",
+      "w": 20,
+      "h": 20,
+      "slice": null,
+      "tintable": true
+    },
+    "slider_thumb": {
+      "file": "slider_thumb.png",
+      "w": 14,
+      "h": 24,
+      "slice": null,
+      "tintable": true
+    },
+    "logo": {
+      "file": "logo.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "settings": {
+      "file": "icons/settings.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "gear": {
+      "file": "icons/gear.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "home": {
+      "file": "icons/home.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "user": {
+      "file": "icons/user.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "users": {
+      "file": "icons/users.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "shield": {
+      "file": "icons/shield.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "lock": {
+      "file": "icons/lock.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "key": {
+      "file": "icons/key.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "zap": {
+      "file": "icons/zap.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "bolt": {
+      "file": "icons/bolt.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "star": {
+      "file": "icons/star.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "terminal": {
+      "file": "icons/terminal.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "console": {
+      "file": "icons/console.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "sliders": {
+      "file": "icons/sliders.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "menu": {
+      "file": "icons/menu.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "package": {
+      "file": "icons/package.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "box": {
+      "file": "icons/box.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "search": {
+      "file": "icons/search.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "close": {
+      "file": "icons/close.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "x": {
+      "file": "icons/x.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "minimize": {
+      "file": "icons/minimize.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "minus": {
+      "file": "icons/minus.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "plus": {
+      "file": "icons/plus.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "check": {
+      "file": "icons/check.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "copy": {
+      "file": "icons/copy.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "clipboard": {
+      "file": "icons/clipboard.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "discord": {
+      "file": "icons/discord.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "save": {
+      "file": "icons/save.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "folder": {
+      "file": "icons/folder.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "file": {
+      "file": "icons/file.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "refresh": {
+      "file": "icons/refresh.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "reload": {
+      "file": "icons/reload.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "info": {
+      "file": "icons/info.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "alert": {
+      "file": "icons/alert.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "warning": {
+      "file": "icons/warning.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "heart": {
+      "file": "icons/heart.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "flag": {
+      "file": "icons/flag.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "fire": {
+      "file": "icons/fire.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "sparkles": {
+      "file": "icons/sparkles.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "cpu": {
+      "file": "icons/cpu.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "database": {
+      "file": "icons/database.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "globe": {
+      "file": "icons/globe.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "eye": {
+      "file": "icons/eye.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "code": {
+      "file": "icons/code.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "wand": {
+      "file": "icons/wand.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "gamepad": {
+      "file": "icons/gamepad.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "music": {
+      "file": "icons/music.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "image": {
+      "file": "icons/image.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "sword": {
+      "file": "icons/sword.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "crown": {
+      "file": "icons/crown.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "gift": {
+      "file": "icons/gift.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "clock": {
+      "file": "icons/clock.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "trash": {
+      "file": "icons/trash.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "edit": {
+      "file": "icons/edit.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "link": {
+      "file": "icons/link.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "wifi": {
+      "file": "icons/wifi.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "circle": {
+      "file": "icons/circle.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "dot": {
+      "file": "icons/dot.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "chevron": {
+      "file": "icons/chevron.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "default": {
+      "file": "icons/default.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "chevron-down": {
+      "file": "icons/chevron-down.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "chevron-right": {
+      "file": "icons/chevron-right.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "chevron-up": {
+      "file": "icons/chevron-up.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "wrench": {
+      "file": "icons/wrench.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "hammer": {
+      "file": "icons/hammer.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "caliper": {
+      "file": "icons/caliper.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "screwdriver": {
+      "file": "icons/screwdriver.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "worklamp": {
+      "file": "icons/worklamp.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "bench": {
+      "file": "icons/bench.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    }
+  }
+}

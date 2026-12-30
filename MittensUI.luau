@@ -1,0 +1,10370 @@
+--!nonstrict
+--[[
+    MittensUI / OllieUI — Oasis-inspired Modular UI Library (v3)
+    Single-file Luau for Roblox client executors and Roblox Studio.
+    Built from src/ fragments by tools/build_lib.py — edit fragments, then build.
+
+    Public surface (Rayfield-compatible, unchanged):
+      Library:CreateWindow(options)        -> Window
+      Window:CreateTab(name, icon)         -> Tab
+      Tab:Create<Element>(options)         -> Element      (legacy: auto card)
+      Library:Notify(options)              -> Notification
+      Library:ChangeTheme(name|table)      -> boolean
+      Library:SaveConfiguration()          -> boolean
+      Library:LoadConfiguration()          -> boolean
+      Library:Destroy()
+      Library.Flags[flag]
+      Library.Themes.Default / .Slate / .Light
+
+    New modular surface (OasisUI-inspired architecture):
+      Tab:CreateSubTab(name, icon)         -> SubTab (own card grid + pill strip)
+      Tab:CreateCard(title, opts)          -> ModuleCard (also SubTab:CreateCard)
+      Tab:SetDefaultSubTabTitle(title)     -> names the tab-level card grid
+      ModuleCard:Create<Element>(options)  -> Element      (same builders as Tab)
+      ModuleCard:SetTitle / SetCollapsed / SetFavorite / PopOut / Dock / Destroy
+      Window:SelectTab / SelectFavorites / SelectSettings / SetSearch / Resize
+      Window.Config                        -> ConfigManager (named profiles)
+      Window.ThemeEditor                   -> live theme editor state
+
+    Architecture:
+      ModuleCard      self-contained card: header (title, collapse, star, pop-out)
+                      + body of element cards; draggable by header.
+      ColumnLayout    responsive 2/3-column masonry per page; card heights are
+                      measured from live body size; drag/drop reorders with a
+                      hairline drop indicator and tweened snap.
+      SubTab          named pill-strip page inside a Tab, each with its own grid.
+      Favorites       sidebar view that adopts every starred card (live controls).
+      FloatingPanel   draggable HUD panel on the shared GUI layer that holds a
+                      detached ModuleCard; stays visible while the main window
+                      is hidden or minimized; dock button returns it home.
+      ThemeEditor     live accent/background/surface/border/text pickers,
+                      background transparency + corner radius sliders, presets.
+      ConfigManager   schema-3 Config.json profiles: flags, favorites, layout
+                      (column assignment + card order), collapsed state, theme
+                      customization, floating panel positions, active views.
+
+    Code standards: Maid-tracked teardown, task.* scheduling, guarded executor
+    globals (type(...) == "function"), type annotations on public functions,
+    TweenService motion (Quint/Quart Out, 0.14–0.22 s).
+]]
+
+--==================================================================================
+-- Services
+--==================================================================================
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local TextService = game:GetService("TextService")
+local RunService = game:GetService("RunService")
+
+-- Typography — four font tokens (§5). Nothing else in this file assigns Enum.Font.
+--   FONT      body, paragraphs, inputs, notification content, footer
+--   FONT_MED  card labels, tab labels, buttons, chips, captions
+--   FONT_BOLD window name, loading/page titles, section headers, card titles, toast title
+--   FONT_CODE numeric readouts, console lines, keybind names, key-gate input
+local FONT = Enum.Font.Gotham
+local FONT_MED = Enum.Font.GothamMedium
+local FONT_BOLD = Enum.Font.GothamBold
+local FONT_CODE = Enum.Font.Code
+
+-- Type scale (px, §5). Named so builders stop typing size literals.
+local TEXT_SIZE = {
+    LoadingTitle = 21,
+    PageTitle = 16,
+    Title = 14,
+    Control = 13,
+    Body = 13,
+    Section = 12,
+    Tab = 12,
+    Caption = 11,
+    Footer = 10,
+}
+
+--==================================================================================
+-- Constants
+--==================================================================================
+
+local CONFIG_SCHEMA_VERSION = 3
+local WINDOW_WIDTH = 920
+local WINDOW_HEIGHT = 580
+local WINDOW_MIN_WIDTH = 660
+local WINDOW_MIN_HEIGHT = 420
+local SIDEBAR_WIDTH = 168
+local TOPBAR_HEIGHT = 52
+local PAGE_HEADER_HEIGHT = 54
+local ELEMENT_GAP = 8
+
+-- Card grid (Oasis-inspired module cards inside tabs and sub-tabs).
+local CARD_HEADER_HEIGHT = 38
+local CARD_GAP = 12
+local CARD_PAD_X = 8
+local CARD_PAD_BOTTOM = 8
+local CARD_PLACEHOLDER_HEIGHT = 44
+local FLOAT_WIDTH = 288
+local FLOAT_HEADER_HEIGHT = 32
+local FLOAT_PAD = 6
+local COLUMN_3_MIN_WIDTH = 820
+local SUBTAB_HEIGHT = 44
+local SEARCH_DEBOUNCE = 0.05
+
+-- Spacing scale (4-pt grid, §6.1).
+local SPACE_1 = 4
+local SPACE_2 = 8
+local SPACE_3 = 12
+local SPACE_4 = 16
+local SPACE_5 = 20
+
+-- Radius scale (§6.2). These are the only corner radii the file is allowed to use.
+local R_MICRO = 3
+local R_CHIP = 6
+local R_CARD = 8
+local R_PANEL = 12
+local R_SHEET = 14
+
+-- Notification geometry (§7.2).
+local NOTIFY_WIDTH = 320
+local NOTIFY_GAP = 8
+local NOTIFY_EDGE = 16
+
+-- Motion (§9). Durations in seconds; Quart Out unless noted.
+local MOTION = {
+    Show = 0.18,
+    Hover = 0.08,
+    Press = 0.08,
+    Release = 0.10,
+    PageFade = 0.10,
+    ToastIn = 0.35,
+    ToastOut = 0.22,
+    Collapse = 0.20,
+    Reorder = 0.20,
+    SubTab = 0.18,
+    Float = 0.20,
+    Snap = 0.14,
+    SubTabFade = 0.15,
+}
+-- One tween profile for every layout/float motion in the library (Quint Out).
+local EASE_MOTION = TweenInfo.new(MOTION.Reorder, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local EASE_SNAP = TweenInfo.new(MOTION.Snap, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+local EASE_COLLAPSE = TweenInfo.new(MOTION.Collapse, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+local PRESS_SCALE = 0.985
+local DEFAULT_CONFIG_FOLDER = "RayfieldConfigs"
+local DEFAULT_CONFIG_FILE = "Config.json"
+local DEFAULT_KEY_FILE = "RayfieldKey.txt"
+local DISCORD_REMEMBER_FILE = "DiscordRemembered.txt"
+local VALID_INPUT = {
+    [Enum.UserInputType.MouseButton1] = true,
+    [Enum.UserInputType.MouseButton2] = true,
+    [Enum.UserInputType.MouseButton3] = true,
+    [Enum.UserInputType.Touch] = true,
+}
+
+--==================================================================================
+-- Generic helpers
+--==================================================================================
+
+local function safeCall(fn, ...)
+    if type(fn) ~= "function" then
+        return
+    end
+    local args = table.pack(...)
+    task.spawn(function()
+        local ok, err = xpcall(function()
+            fn(table.unpack(args, 1, args.n))
+        end, debug.traceback)
+        if not ok then
+            warn(`[OllieUI] callback error: {tostring(err)}`)
+        end
+    end)
+end
+
+local function randomName(): string
+    local parts = {}
+    for i = 1, 8 do
+        parts[i] = string.format("%x", math.random(0, 15))
+    end
+    return "r" .. table.concat(parts)
+end
+
+local function resolveGuiParent(): Instance
+    if type(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and typeof(hui) == "Instance" then
+            local readable, _ = pcall(function()
+                return hui:GetChildren()
+            end)
+            if readable then
+                return hui
+            end
+        end
+    end
+    -- Studio scripts cannot reliably parent into CoreGui; go straight to PlayerGui there.
+    local okRun, isStudio = pcall(function()
+        return RunService:IsStudio()
+    end)
+    if not (okRun and isStudio) then
+        local ok, cg = pcall(function()
+            return game:GetService("CoreGui")
+        end)
+        if ok and typeof(cg) == "Instance" then
+            local readable, _ = pcall(function()
+                return cg:GetChildren()
+            end)
+            if readable then
+                return cg
+            end
+        end
+    end
+    local ok2, pg = pcall(function()
+        return Players.LocalPlayer:WaitForChild("PlayerGui", 5)
+    end)
+    if ok2 and typeof(pg) == "Instance" then
+        return pg
+    end
+    error("[OllieUI] No valid GUI parent available")
+end
+
+--==================================================================================
+-- Executor API guards
+--==================================================================================
+
+local function hasFileApi(): boolean
+    return type(writefile) == "function" and type(readfile) == "function"
+end
+
+local function ensureFolder(folder: string): boolean
+    if type(isfolder) == "function" then
+        local ok, exists = pcall(isfolder, folder)
+        if ok and exists then
+            return true
+        end
+    end
+    if type(makefolder) == "function" then
+        local ok = pcall(makefolder, folder)
+        return ok
+    end
+    return false
+end
+
+local function fileExists(path: string): boolean
+    if type(isfile) ~= "function" then
+        return false
+    end
+    local ok, res = pcall(isfile, path)
+    return ok and res == true
+end
+
+local function readFileSafe(path: string): (boolean, string?)
+    if type(readfile) ~= "function" then
+        return false, nil
+    end
+    local ok, res = pcall(readfile, path)
+    if ok and type(res) == "string" then
+        return true, res
+    end
+    return false, nil
+end
+
+local function writeFileSafe(path: string, content: string): boolean
+    if type(writefile) ~= "function" then
+        return false
+    end
+    local ok = pcall(writefile, path, content)
+    return ok
+end
+
+local function deleteFileSafe(path: string): boolean
+    if type(delfile) ~= "function" then
+        return false
+    end
+    local ok = pcall(delfile, path)
+    return ok
+end
+
+local function writeFileAtomic(path: string, content: string): boolean
+    if type(writefile) ~= "function" then
+        return false
+    end
+    local tmp = `{path}.{string.format("%x", math.random(0, 16 ^ 6))}.tmp`
+    if not writeFileSafe(tmp, content) then
+        return writeFileSafe(path, content)
+    end
+    if type(renamefile) == "function" then
+        local ok = pcall(renamefile, tmp, path)
+        if ok then
+            return true
+        end
+        if fileExists(path) then
+            deleteFileSafe(path)
+        end
+        local ok2 = pcall(renamefile, tmp, path)
+        if ok2 then
+            return true
+        end
+    end
+    local ok = writeFileSafe(path, content)
+    deleteFileSafe(tmp)
+    return ok
+end
+
+local function copyToClipboard(text: string): boolean
+    if type(setclipboard) == "function" then
+        local ok = pcall(setclipboard, text)
+        if ok then
+            return true
+        end
+    end
+    if type(toclipboard) == "function" then
+        local ok = pcall(toclipboard, text)
+        if ok then
+            return true
+        end
+    end
+    return false
+end
+
+local function httpGet(url: string): (boolean, string)
+    if type(request) == "function" then
+        local ok, res = pcall(request, { Url = url, Method = "GET" })
+        if ok then
+            if type(res) == "table" and type(res.Body) == "string" then
+                return true, res.Body
+            elseif type(res) == "string" then
+                return true, res
+            end
+        end
+    end
+    if type(http_request) == "function" then
+        local ok, res = pcall(http_request, { Url = url, Method = "GET" })
+        if ok then
+            if type(res) == "table" and type(res.Body) == "string" then
+                return true, res.Body
+            elseif type(res) == "string" then
+                return true, res
+            end
+        end
+    end
+    if type(httpget) == "function" then
+        local ok, res = pcall(httpget, { Url = url, Method = "GET" })
+        if ok and type(res) == "string" then
+            return true, res
+        end
+    end
+    local ok, res = pcall(function()
+        return (game :: any):HttpGet(url)
+    end)
+    if ok and type(res) == "string" then
+        return true, res
+    end
+    return false, "no HTTP API available"
+end
+
+--==================================================================================
+-- Maid: tracks connections, instances, tweens, threads and plain cleanups
+--==================================================================================
+
+local Maid = {}
+Maid.__index = Maid
+
+function Maid.new()
+    return setmetatable({ _tasks = {}, _destroyed = false }, Maid)
+end
+
+function Maid:Add(item: any)
+    if item == nil then
+        return item
+    end
+    if self._destroyed then
+        -- Late additions to a dead owner are released immediately.
+        self:_release(item)
+        return item
+    end
+    self._tasks[#self._tasks + 1] = item
+    return item
+end
+
+function Maid:AddCleanup(fn: () -> ())
+    return self:Add(fn)
+end
+
+function Maid:_release(item: any)
+    local kind = typeof(item)
+    if kind == "RBXScriptConnection" then
+        pcall(item.Disconnect, item)
+    elseif kind == "Tween" then
+        pcall(item.Cancel, item)
+    elseif kind == "Instance" then
+        pcall(item.Destroy, item)
+    elseif kind == "thread" then
+        pcall(task.cancel, item)
+    elseif type(item) == "function" then
+        local ok, err = pcall(item)
+        if not ok then
+            warn(`[OllieUI] cleanup error: {tostring(err)}`)
+        end
+    elseif type(item) == "table" then
+        if type(item.Cancel) == "function" then
+            pcall(item.Cancel, item)
+        elseif type(item.Destroy) == "function" then
+            pcall(item.Destroy, item)
+        end
+    end
+end
+
+function Maid:DoCleaning()
+    local tasks = self._tasks
+    self._tasks = {}
+    for i = #tasks, 1, -1 do
+        self:_release(tasks[i])
+    end
+end
+
+function Maid:Destroy()
+    self._destroyed = true
+    self:DoCleaning()
+end
+
+--==================================================================================
+-- Theme definitions
+--==================================================================================
+
+-- Sapphire Edition palettes. Same 15 Theme fields + Name as baseline, plus two
+-- optional accent fields (AccentAlt, BackgroundAlt) that custom themes may omit.
+--   Default — "Sapphire" deep navy-black + royal blue
+--   Slate   — "Obsidian" greyscale graphite + silver
+--   Light   — "Paper"    cool white + cobalt
+local Themes: { [string]: Theme } = {
+    Default = {
+        Name = "Default",
+        Background = Color3.fromRGB(6, 6, 9),
+        BackgroundAlt = Color3.fromRGB(36, 38, 46),
+        Surface = Color3.fromRGB(12, 12, 16),
+        Elevated = Color3.fromRGB(24, 25, 32),
+        Interactive = Color3.fromRGB(33, 34, 43),
+        Input = Color3.fromRGB(20, 21, 28),
+        Text = Color3.fromRGB(232, 233, 240),
+        SubText = Color3.fromRGB(152, 154, 168),
+        Accent = Color3.fromRGB(78, 132, 255),
+        AccentAlt = Color3.fromRGB(140, 205, 255),
+        OnAccent = Color3.fromRGB(255, 255, 255),
+        Knob = Color3.fromRGB(255, 255, 255),
+        Stroke = Color3.fromRGB(88, 92, 110),
+        StrokeTransparency = 0.88,
+        Danger = Color3.fromRGB(236, 88, 88),
+        Shadow = Color3.fromRGB(0, 0, 0),
+    },
+    Slate = {
+        Name = "Slate",
+        Background = Color3.fromRGB(5, 5, 6),
+        BackgroundAlt = Color3.fromRGB(48, 48, 52),
+        Surface = Color3.fromRGB(11, 11, 12),
+        Elevated = Color3.fromRGB(24, 24, 27),
+        Interactive = Color3.fromRGB(34, 34, 38),
+        Input = Color3.fromRGB(20, 20, 22),
+        Text = Color3.fromRGB(232, 233, 240),
+        SubText = Color3.fromRGB(152, 154, 168),
+        Accent = Color3.fromRGB(222, 222, 228),
+        AccentAlt = Color3.fromRGB(120, 120, 130),
+        OnAccent = Color3.fromRGB(12, 12, 14),
+        Knob = Color3.fromRGB(255, 255, 255),
+        Stroke = Color3.fromRGB(92, 92, 100),
+        StrokeTransparency = 0.88,
+        Danger = Color3.fromRGB(236, 88, 88),
+        Shadow = Color3.fromRGB(0, 0, 0),
+    },
+    Light = {
+        Name = "Light",
+        Background = Color3.fromRGB(238, 240, 245),
+        BackgroundAlt = Color3.fromRGB(255, 255, 255),
+        Surface = Color3.fromRGB(255, 255, 255),
+        Elevated = Color3.fromRGB(236, 238, 244),
+        Interactive = Color3.fromRGB(226, 229, 238),
+        Input = Color3.fromRGB(244, 246, 250),
+        Text = Color3.fromRGB(24, 26, 34),
+        SubText = Color3.fromRGB(92, 98, 116),
+        Accent = Color3.fromRGB(42, 88, 220),
+        AccentAlt = Color3.fromRGB(116, 168, 255),
+        OnAccent = Color3.fromRGB(255, 255, 255),
+        Knob = Color3.fromRGB(255, 255, 255),
+        Stroke = Color3.fromRGB(176, 182, 198),
+        StrokeTransparency = 0.55,
+        Danger = Color3.fromRGB(189, 52, 52),
+        Shadow = Color3.fromRGB(0, 0, 0),
+    },
+}
+
+--==================================================================================
+-- Library core state + theme engine
+--==================================================================================
+
+local DEFAULT_STYLE = {
+    WindowTransparency = 0,
+    Radius = 8,
+}
+
+local function normalizeTheme(theme: any): any
+    local out: any = {}
+    for key, value in pairs(theme) do
+        out[key] = value
+    end
+    if out.WindowTransparency == nil then
+        out.WindowTransparency = DEFAULT_STYLE.WindowTransparency
+    end
+    if out.Radius == nil then
+        out.Radius = DEFAULT_STYLE.Radius
+    end
+    if out.BackgroundAlt == nil then
+        out.BackgroundAlt = out.Background
+    end
+    if out.AccentAlt == nil then
+        out.AccentAlt = out.Accent
+    end
+    return out
+end
+
+local function cloneTable(source: any): any
+    local out: any = {}
+    for key, value in pairs(source) do
+        out[key] = value
+    end
+    return out
+end
+
+local Library = {
+    Flags = {},
+    Themes = Themes,
+    Assets = {},
+    AssetOverrides = {},
+    AssetFolder = nil,
+    SecureMode = true,
+    _theme = normalizeTheme(Themes.Default),
+    _themeName = "Default",
+    _themeIsCustom = false,
+    _baseThemeName = "Default",
+    _themeOverrides = {},
+    _themePresets = {},
+    _radius = DEFAULT_STYLE.Radius,
+    _themeBindings = {},
+    _themeListeners = {},
+    _windows = {},
+    _elementsByFlag = {},
+    _gui = nil,
+    _guiMaid = nil,
+    _notifMaid = nil,
+    _notifStack = nil,
+    _notifLayer = nil,
+    _destroyed = false,
+    _config = {
+        Enabled = false,
+        FolderName = DEFAULT_CONFIG_FOLDER,
+        FileName = DEFAULT_CONFIG_FILE,
+    },
+    _profiles = {},
+    _profileActive = nil,
+    _profileAutoload = nil,
+    _saveToken = 0,
+    _discordRemembered = false,
+}
+
+Library.Themes = Themes
+
+function Library:_new(className: string, props: { [string]: any }?, parent: Instance?)
+    local inst = Instance.new(className)
+    if self.SecureMode then
+        inst.Name = randomName()
+    end
+    if props then
+        for key, value in pairs(props) do
+            inst[key] = value
+        end
+    end
+    if parent then
+        inst.Parent = parent
+    end
+    return inst
+end
+
+function Library:_bindTheme(obj: Instance, prop: string, key: string, maid: any?)
+    local target = { obj = obj, prop = prop, key = key, alive = true }
+    self._themeBindings[#self._themeBindings + 1] = target
+    local value = self._theme[key]
+    if value ~= nil then
+        pcall(function()
+            obj[prop] = value
+        end)
+    end
+    if maid then
+        maid:Add(function()
+            target.alive = false
+        end)
+    end
+    return target
+end
+
+function Library:_listenTheme(maid: any?, fn: (Theme) -> ())
+    local entry = { fn = fn, alive = true }
+    self._themeListeners[#self._themeListeners + 1] = entry
+    if maid then
+        maid:Add(function()
+            entry.alive = false
+        end)
+    end
+    return entry
+end
+
+function Library:_refreshTheme()
+    local theme = self._theme
+
+    local bindings = self._themeBindings
+    local write = 0
+    for i = 1, #bindings do
+        local target = bindings[i]
+        if target.alive then
+            write += 1
+            bindings[write] = target
+            local value = theme[target.key]
+            if value ~= nil then
+                pcall(function()
+                    target.obj[target.prop] = value
+                end)
+            end
+        end
+    end
+    for i = write + 1, #bindings do
+        bindings[i] = nil
+    end
+
+    local listeners = self._themeListeners
+    local kept = 0
+    for i = 1, #listeners do
+        local entry = listeners[i]
+        if entry.alive then
+            kept += 1
+            listeners[kept] = entry
+            local ok, err = pcall(entry.fn, theme)
+            if not ok then
+                warn(`[OllieUI] theme listener error: {tostring(err)}`)
+            end
+        end
+    end
+    for i = kept + 1, #listeners do
+        listeners[i] = nil
+    end
+
+    -- Corner radius tokens live outside per-property bindings (they are UDims),
+    -- so every window re-applies its tracked UICorners here.
+    self._radius = tonumber(theme.Radius) or DEFAULT_STYLE.Radius
+    for _, win in ipairs(self._windows) do
+        if not win.Destroyed and type(win._applyRadius) == "function" then
+            win:_applyRadius()
+        end
+    end
+end
+
+function Library:_recomputeTheme()
+    local base = normalizeTheme(self.Themes[self._baseThemeName] or self.Themes.Default)
+    local merged = cloneTable(base)
+    for key, value in pairs(self._themeOverrides) do
+        merged[key] = value
+    end
+    self._theme = normalizeTheme(merged)
+    local customizing = next(self._themeOverrides) ~= nil
+    self._themeIsCustom = customizing
+    self._themeName = customizing and "Custom" or self._baseThemeName
+    self._radius = tonumber(self._theme.Radius) or DEFAULT_STYLE.Radius
+end
+
+function Library:_syncThemeWindows()
+    for _, win in ipairs(self._windows) do
+        if not win.Destroyed and type(win._syncThemeUI) == "function" then
+            win:_syncThemeUI()
+        end
+    end
+end
+
+function Library:ChangeTheme(themeNameOrTable: (string | Theme)): boolean
+    if type(themeNameOrTable) == "string" then
+        local found = self.Themes[themeNameOrTable]
+        if not found then
+            warn(`[OllieUI] Unknown theme "{themeNameOrTable}"`)
+            return false
+        end
+        self._baseThemeName = themeNameOrTable
+        self._themeOverrides = {}
+        self:_recomputeTheme()
+    elseif type(themeNameOrTable) == "table" then
+        local source: any = themeNameOrTable
+        local baseName = type(source.Base) == "string" and self.Themes[source.Base] and source.Base or "Default"
+        local overrides: any = {}
+        for key, value in pairs(source) do
+            if key ~= "Name" and key ~= "Base" then
+                overrides[key] = value
+            end
+        end
+        self._baseThemeName = baseName
+        self._themeOverrides = overrides
+        self:_recomputeTheme()
+        -- A fully custom table is stored as the preset itself, not as overrides,
+        -- so ResetTheme returns to the stock palette underneath it.
+        if next(self._themeOverrides) == nil then
+            self:_recomputeTheme()
+        end
+    else
+        return false
+    end
+
+    self:_refreshTheme()
+    self:_syncThemeWindows()
+    return true
+end
+
+function Library:GetTheme(): string
+    return self._themeName
+end
+
+-- Live theme editor entry point: merges a partial override table (Accent,
+-- Background, Surface, Stroke, Text, WindowTransparency, Radius, ...) into the
+-- active base palette, recomputes, and pushes every change to open windows.
+function Library:SetThemeOverrides(partial: { [string]: any }?): boolean
+    if type(partial) ~= "table" then
+        return false
+    end
+    for key, value in pairs(partial) do
+        if value ~= nil then
+            self._themeOverrides[key] = value
+        end
+    end
+    self:_recomputeTheme()
+    self:_refreshTheme()
+    self:_syncThemeWindows()
+    return true
+end
+
+function Library:ResetTheme(): boolean
+    return self:ChangeTheme(self._baseThemeName)
+end
+
+function Library:GetThemeOverrides(): { [string]: any }
+    return cloneTable(self._themeOverrides)
+end
+
+-- Gold serialization form of the active theme, saved with each config profile.
+function Library:GetThemeState(): { [string]: any }
+    local overrides: any = {}
+    for key, value in pairs(self._themeOverrides) do
+        local kind = typeof(value)
+        if kind == "Color3" then
+            overrides[key] = { __type = "Color3", R = value.R, G = value.G, B = value.B }
+        elseif kind == "number" or kind == "string" or kind == "boolean" then
+            overrides[key] = value
+        end
+    end
+    return { Base = self._baseThemeName, Overrides = overrides }
+end
+
+function Library:ApplyThemeState(state: any): boolean
+    if type(state) ~= "table" then
+        return false
+    end
+    local baseName = type(state.Base) == "string" and self.Themes[state.Base] and state.Base or "Default"
+    local overrides: any = {}
+    if type(state.Overrides) == "table" then
+        for key, value in pairs(state.Overrides) do
+            if type(value) == "table" and value.__type == "Color3" then
+                overrides[key] = Color3.new(tonumber(value.R) or 0, tonumber(value.G) or 0, tonumber(value.B) or 0)
+            elseif type(value) == "number" or type(value) == "string" or type(value) == "boolean" then
+                if key == "Radius" then
+                    overrides[key] = math.clamp(tonumber(value) or DEFAULT_STYLE.Radius, 2, 18)
+                elseif key == "WindowTransparency" then
+                    overrides[key] = math.clamp(tonumber(value) or 0, 0, 0.6)
+                else
+                    overrides[key] = value
+                end
+            end
+        end
+    end
+    self._baseThemeName = baseName
+    self._themeOverrides = overrides
+    self:_recomputeTheme()
+    self:_refreshTheme()
+    self:_syncThemeWindows()
+    return true
+end
+
+-- Save the current customization as a named preset (stored beside profiles in
+-- Config.json so a preset can be applied from any profile).
+function Library:SaveThemePreset(name: string?): boolean
+    local clean = tostring(name or ""):match("^%s*(.-)%s*$") or ""
+    if clean == "" then
+        return false
+    end
+    self._themePresets[clean] = self:GetThemeState()
+    self:_writeConfigFile()
+    self:_syncThemeWindows()
+    return true
+end
+
+function Library:DeleteThemePreset(name: string): boolean
+    if self._themePresets[name] == nil then
+        return false
+    end
+    self._themePresets[name] = nil
+    self:_writeConfigFile()
+    self:_syncThemeWindows()
+    return true
+end
+
+function Library:ApplyThemePreset(name: string): boolean
+    if self.Themes[name] then
+        return self:ChangeTheme(name)
+    end
+    local preset = self._themePresets[name]
+    if type(preset) ~= "table" then
+        return false
+    end
+    return self:ApplyThemeState(preset)
+end
+
+function Library:ListThemePresets(): { string }
+    local out: { string } = {}
+    for name in pairs(self.Themes) do
+        out[#out + 1] = name
+    end
+    for name in pairs(self._themePresets) do
+        out[#out + 1] = name
+    end
+    table.sort(out)
+    return out
+end
+
+local function themeColor(key: string): Color3
+    return Library._theme[key]
+end
+
+local function colorToHex(color: Color3): string
+    return string.format(
+        "#%02x%02x%02x",
+        math.clamp(math.floor(color.R * 255 + 0.5), 0, 255),
+        math.clamp(math.floor(color.G * 255 + 0.5), 0, 255),
+        math.clamp(math.floor(color.B * 255 + 0.5), 0, 255)
+    )
+end
+
+local function hexToColor3(hex: string): Color3?
+    local clean = tostring(hex or ""):gsub("#", ""):match("^%s*(.-)%s*$") or ""
+    if #clean == 3 then
+        clean = clean:sub(1, 1):rep(2) .. clean:sub(2, 2):rep(2) .. clean:sub(3, 3):rep(2)
+    end
+    if #clean ~= 6 or clean:match("%x") == nil or #clean:gsub("%x", "") ~= 0 then
+        return nil
+    end
+    local r = tonumber(clean:sub(1, 2), 16) or 0
+    local g = tonumber(clean:sub(3, 4), 16) or 0
+    local b = tonumber(clean:sub(5, 6), 16) or 0
+    return Color3.fromRGB(r, g, b)
+end
+
+-- Asset resolver (Bench Edition §8)
+--   Library:_asset(key) -> image: string?   (single lookup; cached; never throws)
+--   resolveAsset(key) -> (image: string?, tint: "none"|"accent"|"subtext")
+--   createAssetImage(owner, parent, key, props, bind) -> ImageLabel?
+-- Resolution order (DESIGN §8.3): Library.AssetOverrides[key] -> Assets/assets.json
+-- entry (baked ASSET_MANIFEST with an executor-local overlay) -> getcustomasset on
+-- (Library.AssetFolder or "Assets") .. "/" .. file -> nil (procedural fallback).
+--==================================================================================
+
+local ASSET_MANIFEST_PATH = "Assets/assets.json"
+
+-- BEGIN ASSET_MANIFEST (generated from Assets/assets.json)
+local ASSET_MANIFEST: { [string]: any } = {
+    ["button_idle"] = { file = "button_idle.png", w = 96, h = 40, slice = { l = 12, t = 12, r = 12, b = 12 }, tintable = true, tint = "none" },
+    ["button_hover"] = { file = "button_hover.png", w = 96, h = 40, slice = { l = 12, t = 12, r = 12, b = 12 }, tintable = true, tint = "none" },
+    ["button_press"] = { file = "button_press.png", w = 96, h = 40, slice = { l = 12, t = 12, r = 12, b = 12 }, tintable = true, tint = "none" },
+    ["button_accent_idle"] = { file = "button_accent_idle.png", w = 96, h = 40, slice = { l = 12, t = 12, r = 12, b = 12 }, tintable = true, tint = "accent" },
+    ["button_accent_hover"] = { file = "button_accent_hover.png", w = 96, h = 40, slice = { l = 12, t = 12, r = 12, b = 12 }, tintable = true, tint = "accent" },
+    ["button_accent_press"] = { file = "button_accent_press.png", w = 96, h = 40, slice = { l = 12, t = 12, r = 12, b = 12 }, tintable = true, tint = "accent" },
+    ["tab_idle"] = { file = "tab_idle.png", w = 160, h = 40, slice = { l = 10, t = 10, r = 10, b = 10 }, tintable = true, tint = "none" },
+    ["tab_hover"] = { file = "tab_hover.png", w = 160, h = 40, slice = { l = 10, t = 10, r = 10, b = 10 }, tintable = true, tint = "none" },
+    ["tab_active"] = { file = "tab_active.png", w = 160, h = 40, slice = { l = 10, t = 10, r = 10, b = 10 }, tintable = true, tint = "none" },
+    ["tile_idle"] = { file = "tile_idle.png", w = 40, h = 40, slice = { l = 10, t = 10, r = 10, b = 10 }, tintable = true, tint = "none" },
+    ["tile_hover"] = { file = "tile_hover.png", w = 40, h = 40, slice = { l = 10, t = 10, r = 10, b = 10 }, tintable = true, tint = "none" },
+    ["tile_press"] = { file = "tile_press.png", w = 40, h = 40, slice = { l = 10, t = 10, r = 10, b = 10 }, tintable = true, tint = "none" },
+    ["field"] = { file = "field.png", w = 96, h = 36, slice = { l = 10, t = 10, r = 10, b = 10 }, tintable = true, tint = "none" },
+    ["card"] = { file = "card.png", w = 96, h = 48, slice = { l = 12, t = 12, r = 12, b = 12 }, tintable = true, tint = "none" },
+    ["toggle_track_off"] = { file = "toggle_track_off.png", w = 44, h = 22, slice = { l = 11, t = 11, r = 11, b = 11 }, tintable = true, tint = "none" },
+    ["toggle_track_on"] = { file = "toggle_track_on.png", w = 44, h = 22, slice = { l = 11, t = 11, r = 11, b = 11 }, tintable = true, tint = "none" },
+    ["toggle_knob"] = { file = "toggle_knob.png", w = 20, h = 20, slice = nil, tintable = true, tint = "none" },
+    ["slider_thumb"] = { file = "slider_thumb.png", w = 14, h = 24, slice = nil, tintable = true, tint = "none" },
+    ["logo"] = { file = "logo.png", w = 64, h = 64, slice = nil, tintable = true, tint = "accent" },
+    ["settings"] = { file = "icons/settings.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["gear"] = { file = "icons/gear.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["home"] = { file = "icons/home.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["user"] = { file = "icons/user.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["users"] = { file = "icons/users.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["shield"] = { file = "icons/shield.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["lock"] = { file = "icons/lock.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["key"] = { file = "icons/key.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["zap"] = { file = "icons/zap.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["bolt"] = { file = "icons/bolt.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["star"] = { file = "icons/star.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["terminal"] = { file = "icons/terminal.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["console"] = { file = "icons/console.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["sliders"] = { file = "icons/sliders.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["menu"] = { file = "icons/menu.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["package"] = { file = "icons/package.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["box"] = { file = "icons/box.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["search"] = { file = "icons/search.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["close"] = { file = "icons/close.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["x"] = { file = "icons/x.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["minimize"] = { file = "icons/minimize.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["minus"] = { file = "icons/minus.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["plus"] = { file = "icons/plus.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["check"] = { file = "icons/check.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["copy"] = { file = "icons/copy.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["clipboard"] = { file = "icons/clipboard.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["discord"] = { file = "icons/discord.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["save"] = { file = "icons/save.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["folder"] = { file = "icons/folder.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["file"] = { file = "icons/file.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["refresh"] = { file = "icons/refresh.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["reload"] = { file = "icons/reload.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["info"] = { file = "icons/info.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["alert"] = { file = "icons/alert.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["warning"] = { file = "icons/warning.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["heart"] = { file = "icons/heart.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["flag"] = { file = "icons/flag.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["fire"] = { file = "icons/fire.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["sparkles"] = { file = "icons/sparkles.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["cpu"] = { file = "icons/cpu.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["database"] = { file = "icons/database.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["globe"] = { file = "icons/globe.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["eye"] = { file = "icons/eye.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["code"] = { file = "icons/code.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["wand"] = { file = "icons/wand.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["gamepad"] = { file = "icons/gamepad.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["music"] = { file = "icons/music.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["image"] = { file = "icons/image.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["sword"] = { file = "icons/sword.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["crown"] = { file = "icons/crown.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["gift"] = { file = "icons/gift.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["clock"] = { file = "icons/clock.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["trash"] = { file = "icons/trash.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["edit"] = { file = "icons/edit.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["link"] = { file = "icons/link.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["wifi"] = { file = "icons/wifi.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["circle"] = { file = "icons/circle.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["dot"] = { file = "icons/dot.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["chevron"] = { file = "icons/chevron.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["default"] = { file = "icons/default.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["chevron-down"] = { file = "icons/chevron-down.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["chevron-right"] = { file = "icons/chevron-right.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["chevron-up"] = { file = "icons/chevron-up.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["wrench"] = { file = "icons/wrench.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["hammer"] = { file = "icons/hammer.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["caliper"] = { file = "icons/caliper.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["screwdriver"] = { file = "icons/screwdriver.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["worklamp"] = { file = "icons/worklamp.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+    ["bench"] = { file = "icons/bench.png", w = 64, h = 64, slice = nil, tintable = true, tint = "subtext" },
+}
+-- END ASSET_MANIFEST
+
+local ASSET_TINT_KEY: { [string]: string } = {
+    accent = "Accent",
+    text = "Text",
+    subtext = "SubText",
+}
+
+local VALID_ASSET_TINTS: { [string]: boolean } = {
+    none = true,
+    accent = true,
+    text = true,
+    subtext = true,
+}
+
+local assetRuntimeLoaded = false
+local assetSpecs: { [string]: any } = {}
+
+local function normalizeAssetTint(tint: any): string
+    if type(tint) == "string" and VALID_ASSET_TINTS[tint] then
+        return tint
+    end
+    return "none"
+end
+
+local function mergeAssetSpec(base: any, extra: any, target: { [string]: any })
+    if type(base) == "table" then
+        for key, value in pairs(base) do
+            target[key] = value
+        end
+    end
+    if type(extra) == "table" then
+        for key, value in pairs(extra) do
+            if key ~= "source" then
+                target[key] = value
+            end
+        end
+    end
+end
+
+-- Baked manifest first, executor-local Assets/assets.json second (if readable).
+local function loadAssetSpecs(): { [string]: any }
+    if assetRuntimeLoaded then
+        return assetSpecs
+    end
+    assetRuntimeLoaded = true
+    local specs: { [string]: any } = {}
+    for key, spec in pairs(ASSET_MANIFEST) do
+        local merged = {}
+        mergeAssetSpec(spec, nil, merged)
+        specs[key] = merged
+    end
+    if type(readfile) == "function" then
+        local ok, raw = pcall(readfile, ASSET_MANIFEST_PATH)
+        if ok and type(raw) == "string" and raw ~= "" then
+            local decodeOk, decoded = pcall(function()
+                return HttpService:JSONDecode(raw)
+            end)
+            local incoming = decodeOk and type(decoded) == "table" and (decoded.assets or decoded.slots)
+            if type(incoming) == "table" then
+                for key, spec in pairs(incoming) do
+                    if type(key) == "string" and type(spec) == "table" then
+                        local merged = {}
+                        mergeAssetSpec(specs[key], spec, merged)
+                        specs[key] = merged
+                    end
+                end
+            end
+        end
+    end
+    assetSpecs = specs
+    return specs
+end
+
+local function assetSpecFor(key: string): any
+    local ok, spec = pcall(function()
+        return loadAssetSpecs()[key]
+    end)
+    if ok and type(spec) == "table" then
+        return spec
+    end
+    return nil
+end
+
+function Library:SetAssetFolder(path: string)
+    if type(path) == "string" and path ~= "" then
+        local trimmed = path:gsub("[/\\]+$", "")
+        if trimmed ~= "" then
+            self.AssetFolder = trimmed
+            self._assetCache = {}
+        end
+    end
+end
+
+function Library:_asset(key: string): string?
+    if type(key) ~= "string" or key == "" then
+        return nil
+    end
+
+    -- 1. Caller override: Library.AssetOverrides[key] = { image = ... } or string/number.
+    local overrideOk, override = pcall(function()
+        if type(Library.AssetOverrides) ~= "table" then
+            return nil
+        end
+        return Library.AssetOverrides[key]
+    end)
+    if overrideOk and override ~= nil then
+        local image: any = override
+        if type(override) == "table" then
+            image = override.image or override.id or override.assetId
+        end
+        if type(image) == "number" then
+            image = "rbxassetid://" .. tostring(image)
+        end
+        if type(image) == "string" and image ~= "" then
+            return image
+        end
+    end
+
+    self._assetCache = self._assetCache or {}
+    local cache = self._assetCache
+    if cache[key] ~= nil then
+        return cache[key] or nil
+    end
+
+    local image: string? = nil
+    local spec = assetSpecFor(key)
+    local file = spec and spec.file or nil
+
+    -- 2. Manifest entry with a direct assetId wins over the local file.
+    if type(spec) == "table" then
+        local assetId = spec.assetId
+        if type(assetId) == "string" and assetId ~= "" then
+            image = assetId
+        elseif type(assetId) == "number" then
+            image = "rbxassetid://" .. tostring(assetId)
+        end
+    end
+
+    -- 3. getcustomasset((Library.AssetFolder or "Assets") .. "/" .. file), pcall-guarded.
+    if not image and type(file) == "string" and file ~= "" and type(getcustomasset) == "function" then
+        local ok, resolved = pcall(function()
+            local folder = Library.AssetFolder or "Assets"
+            return getcustomasset(folder .. "/" .. file)
+        end)
+        if ok and type(resolved) == "string" and resolved ~= "" then
+            image = resolved
+        end
+    end
+
+    cache[key] = image or false
+    return image
+end
+
+local function assetTintOf(key: string): string
+    local spec = assetSpecFor(key)
+    if type(spec) == "table" then
+        return normalizeAssetTint(spec.tint)
+    end
+    if key == "logo" or key:match("^button_accent_") then
+        return "accent"
+    end
+    if type(spec) == "table" and type(spec.file) == "string" and spec.file:match("^icons/") then
+        return "subtext"
+    end
+    return "none"
+end
+
+local function resolveAsset(key: string): (string?, string)
+    local image = Library:_asset(key)
+    return image, assetTintOf(key)
+end
+
+local function assetTintColor(tint: string): Color3
+    local key = ASSET_TINT_KEY[tint]
+    if key then
+        local value = themeColor(key)
+        if typeof(value) == "Color3" then
+            return value
+        end
+    end
+    return Color3.new(1, 1, 1)
+end
+
+-- Builds an ImageLabel for a manifest key, or nil when the key is unresolved.
+-- bind: optional (instance, property, themeKey) binder so tinted art follows theme changes.
+local function createAssetImage(owner: any, parent: Instance, key: string, props: { [string]: any }?, bind: ((Instance, string, string) -> any)?): Instance?
+    local image, tint = resolveAsset(key)
+    if not image then
+        return nil
+    end
+    local base: { [string]: any } = {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Image = image,
+        ImageColor3 = assetTintColor(tint),
+        ImageTransparency = 0,
+        ScaleType = Enum.ScaleType.Stretch,
+    }
+    local spec = assetSpecFor(key)
+    local slice = type(spec) == "table" and spec.slice or nil
+    if type(slice) == "table" then
+        local l, t, r, b = tonumber(slice.l), tonumber(slice.t), tonumber(slice.r), tonumber(slice.b)
+        if l and t and r and b then
+            base.ScaleType = Enum.ScaleType.Slice
+            base.SliceCenter = Rect.new(l, t, r, b)
+            base.SliceScale = 1
+        end
+    end
+    if props then
+        for prop, value in pairs(props) do
+            base[prop] = value
+        end
+    end
+    local inst = owner:_new("ImageLabel", base, parent)
+    local tintKey = ASSET_TINT_KEY[tint]
+    if tintKey and bind then
+        bind(inst, "ImageColor3", tintKey)
+    end
+    return inst
+end
+
+--==================================================================================
+-- Icon glyphs (§8.4). Monochrome Unicode only — no emoji, no variation selectors.
+-- Lucide-style names map to these glyphs; numeric / rbxassetid strings render as
+-- ImageLabels; manifest icon keys win over the glyph when the asset pack resolves.
+--==================================================================================
+
+local ICON_GLYPHS: { [string]: string } = {
+    settings = "⌘",
+    gear = "⌘",
+    home = "⌂",
+    user = "◉",
+    users = "◉",
+    discord = "◉",
+    eye = "◉",
+    shield = "▢",
+    lock = "⊘",
+    key = "⊸",
+    zap = "↯",
+    bolt = "↯",
+    star = "⋆",
+    terminal = "▣",
+    console = "▣",
+    cpu = "▣",
+    sliders = "≡",
+    menu = "≡",
+    package = "◈",
+    box = "◈",
+    gamepad = "◈",
+    gift = "◈",
+    search = "⌕",
+    close = "×",
+    x = "×",
+    minimize = "—",
+    minus = "—",
+    plus = "+",
+    check = "√",
+    copy = "▤",
+    clipboard = "▤",
+    save = "▼",
+    chevron = "▼",
+    folder = "▥",
+    file = "▥",
+    database = "▥",
+    refresh = "↺",
+    reload = "↺",
+    info = "ⓘ",
+    alert = "!",
+    warning = "!",
+    heart = "ⓗ",
+    flag = "◤",
+    fire = "▲",
+    sparkles = "◇",
+    wand = "◇",
+    globe = "◎",
+    wifi = "◎",
+    code = "‹›",
+    music = "▷",
+    image = "▦",
+    sword = "†",
+    crown = "▴",
+    clock = "◷",
+    trash = "⌫",
+    edit = "⌁",
+    link = "⇄",
+    circle = "●",
+    dot = "•",
+    default = "◆",
+}
+
+local function isAssetIcon(icon: any): boolean
+    if type(icon) == "number" then
+        return true
+    end
+    if type(icon) == "string" then
+        return icon:match("^%d+$") ~= nil or icon:match("^rbxassetid://%d+") ~= nil or icon:match("^rbxasset://") ~= nil
+    end
+    return false
+end
+
+local function normalizeAsset(icon: any): string
+    if type(icon) == "number" then
+        return "rbxassetid://" .. tostring(icon)
+    end
+    local text = tostring(icon)
+    if text:match("^%d+$") then
+        return "rbxassetid://" .. text
+    end
+    return text
+end
+
+local function glyphFor(icon: any): string
+    if type(icon) == "string" and icon ~= "" then
+        local found = ICON_GLYPHS[icon] or ICON_GLYPHS[icon:lower()]
+        if found then
+            return found
+        end
+    end
+    return ICON_GLYPHS.default
+end
+
+-- Creates either an ImageLabel (asset icon) or a glyph TextLabel.
+-- Returns: instance, isTextGlyph, tintKey ("Accent"|"Text"|"SubText"|nil)
+local function createIcon(owner: any, parent: Instance, icon: any, size: number, props: { [string]: any }?)
+    local base: { [string]: any } = {
+        BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(size, size),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+    }
+    if props then
+        for key, value in pairs(props) do
+            base[key] = value
+        end
+    end
+    local assetImage: string? = nil
+    local tintKey: string? = nil
+    if isAssetIcon(icon) then
+        assetImage = normalizeAsset(icon)
+        base.ImageColor3 = Color3.new(1, 1, 1)
+    elseif type(icon) == "string" and icon ~= "" then
+        local slug = icon:lower()
+        local resolved = Library:_asset(slug)
+        if resolved then
+            assetImage = resolved
+            tintKey = ASSET_TINT_KEY[assetTintOf(slug)] or "SubText"
+            base.ImageColor3 = themeColor(tintKey)
+        end
+    end
+    if assetImage then
+        base.Image = assetImage
+        local image = owner:_new("ImageLabel", base, parent)
+        return image, false, tintKey
+    end
+    base.Text = glyphFor(icon)
+    base.TextColor3 = themeColor("SubText")
+    base.Font = FONT_MED
+    base.TextSize = math.floor(size * 0.8)
+    base.TextXAlignment = Enum.TextXAlignment.Center
+    base.TextYAlignment = Enum.TextYAlignment.Center
+    local label = owner:_new("TextLabel", base, parent)
+    return label, true, "SubText"
+end
+
+--==================================================================================
+-- Shared GUI + notification layer
+--==================================================================================
+
+function Library:_ensureGui(): Instance
+    if self._gui and self._gui.Parent then
+        return self._gui
+    end
+
+    local parent = resolveGuiParent()
+
+    -- Anti-detection / reload hygiene: clear stale copies of this or earlier sessions.
+    local ok, children = pcall(function()
+        return parent:GetChildren()
+    end)
+    if ok then
+        for _, child in ipairs(children) do
+            if typeof(child) == "Instance" and child:IsA("ScreenGui") then
+                local stale = child.Name == "Rayfield-Old" or child.Name == "Rayfield"
+                if not stale then
+                    local attrOk, attr = pcall(function()
+                        return child:GetAttribute("RayfieldUI")
+                    end)
+                    stale = attrOk and attr == true
+                end
+                if stale then
+                    pcall(function()
+                        child:Destroy()
+                    end)
+                end
+            end
+        end
+    end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = self.SecureMode and randomName() or "Rayfield"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.DisplayOrder = 500
+    gui:SetAttribute("RayfieldUI", true)
+
+    if type(syn) == "table" and type(syn.protect_gui) == "function" then
+        pcall(syn.protect_gui, gui)
+    end
+
+    local parented = pcall(function()
+        gui.Parent = parent
+    end)
+    if not parented or gui.Parent == nil then
+        local localPlayer = Players.LocalPlayer
+        local playerGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+        if playerGui then
+            local okFallback = pcall(function()
+                gui.Parent = playerGui
+            end)
+            if not okFallback then
+                gui:Destroy()
+                error("[OllieUI] Could not parent ScreenGui to PlayerGui")
+            end
+        else
+            gui:Destroy()
+            error("[OllieUI] No writable GUI parent available")
+        end
+    end
+    self._gui = gui
+    self._guiMaid = Maid.new()
+    self._notifMaid = Maid.new()
+    self._notifOrder = 0
+
+    local layer = self:_new("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        ZIndex = 400,
+        Active = false,
+    }, gui)
+
+    local stack = self:_new("Frame", {
+        Position = UDim2.new(1, -NOTIFY_EDGE, 0, NOTIFY_EDGE),
+        AnchorPoint = Vector2.new(1, 0),
+        Size = UDim2.new(0, NOTIFY_WIDTH, 1, -NOTIFY_EDGE * 2),
+        BackgroundTransparency = 1,
+        ZIndex = 400,
+        Active = false,
+    }, layer)
+
+    self:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        VerticalAlignment = Enum.VerticalAlignment.Top,
+        Padding = UDim.new(0, NOTIFY_GAP),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, stack)
+
+    self._notifLayer = layer
+    self._notifStack = stack
+    return gui
+end
+
+--==================================================================================
+-- Notifications
+--==================================================================================
+
+function Library:Notify(options: NotificationOptions?)
+    options = options or {}
+    self:_ensureGui()
+    local stack = self._notifStack
+    local notifMaid = Maid.new()
+    local theme = self._theme
+    local bind = function(inst: Instance, prop: string, key: string)
+        return self:_bindTheme(inst, prop, key, notifMaid)
+    end
+
+    local title = tostring(options.Title or "Notification")
+    local content = tostring(options.Content or "")
+    local hasContent = content ~= ""
+    local duration = options.Duration
+    if duration == nil then
+        duration = 5
+    end
+    local actions = options.Actions
+    local image = options.Image
+
+    local hasImage = image ~= nil and image ~= ""
+    local leftPad = hasImage and 52 or 14
+    local textWidth = NOTIFY_WIDTH - leftPad - 44
+    local contentHeight = 0
+    if hasContent then
+        local ok, bounds = pcall(function()
+            return TextService:GetTextSize(content, 12, FONT, Vector2.new(textWidth - 12, 1000))
+        end)
+        if ok and bounds and typeof(bounds) == "Vector2" then
+            contentHeight = math.clamp(bounds.Y, 16, 68)
+        else
+            contentHeight = 34
+        end
+    end
+    local hasActions = type(actions) == "table" and #actions > 0
+    local toastHeight = 12 + 18 + (hasContent and (4 + contentHeight) or 0) + (hasActions and 30 or 0) + 12
+
+    local holder = self:_new("Frame", {
+        Size = UDim2.new(1, 0, 0, toastHeight),
+        BackgroundTransparency = 1,
+        LayoutOrder = self._notifOrder,
+        ZIndex = 401,
+        ClipsDescendants = false,
+    }, stack)
+    self._notifOrder += 1
+
+    local card = self:_new("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        Position = UDim2.fromScale(1.15, 0),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        ZIndex = 402,
+        ClipsDescendants = false,
+    }, holder)
+    self:_new("UICorner", { CornerRadius = UDim.new(0, R_PANEL) }, card)
+    local cardStroke = self:_new("UIStroke", {
+        Thickness = 1,
+        Color = theme.Stroke,
+        Transparency = theme.StrokeTransparency,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, card)
+    bind(card, "BackgroundColor3", "Elevated")
+    bind(cardStroke, "Color", "Stroke")
+
+    local accentBar = self:_new("Frame", {
+        Size = UDim2.new(0, 3, 1, -16),
+        Position = UDim2.new(0, 0, 0, 8),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        ZIndex = 403,
+    }, card)
+    self:_new("UICorner", { CornerRadius = UDim.new(0, R_MICRO) }, accentBar)
+    bind(accentBar, "BackgroundColor3", "Accent")
+
+    if hasImage then
+        local iconObj, isText = createIcon(self, card, image, 30, {
+            Position = UDim2.fromOffset(26, 24),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 404,
+        })
+        iconObj.ZIndex = 404
+        if isText then
+            bind(iconObj, "TextColor3", "Accent")
+        elseif type(image) == "string" and not isAssetIcon(image) then
+            -- Named icon resolved from the pack: tint as a text glyph.
+            bind(iconObj, "ImageColor3", "Text")
+        end
+    end
+
+    local titleLabel = self:_new("TextLabel", {
+        Position = UDim2.fromOffset(leftPad, 12),
+        Size = UDim2.new(1, -(leftPad + 40), 0, 18),
+        BackgroundTransparency = 1,
+        Text = title,
+        Font = FONT_BOLD,
+        TextSize = 13,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 404,
+    }, card)
+    bind(titleLabel, "TextColor3", "Text")
+
+    local contentLabel = self:_new("TextLabel", {
+        Position = UDim2.fromOffset(leftPad, 34),
+        Size = UDim2.new(1, -(leftPad + 16), 0, contentHeight),
+        BackgroundTransparency = 1,
+        Text = content,
+        Font = FONT,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Visible = hasContent,
+        ZIndex = 404,
+    }, card)
+    bind(contentLabel, "TextColor3", "SubText")
+
+    local dismissed = false
+    local notifHandle: any
+
+    local function dismiss()
+        if dismissed or notifMaid._destroyed then
+            return
+        end
+        dismissed = true
+        local slideOut = TweenService:Create(
+            card,
+            TweenInfo.new(MOTION.ToastOut, Enum.EasingStyle.Quart, Enum.EasingDirection.In),
+            { Position = UDim2.fromScale(1.2, 0) }
+        )
+        slideOut:Play()
+        task.delay(MOTION.ToastOut + 0.02, function()
+            notifMaid:Destroy()
+        end)
+    end
+
+    -- Close: 22x22 chip, glyph from the monochrome table, top-right.
+    local closeBtn = self:_new("TextButton", {
+        Position = UDim2.new(1, -30, 0, 8),
+        Size = UDim2.fromOffset(22, 22),
+        BackgroundColor3 = theme.Interactive,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = ICON_GLYPHS.close,
+        Font = FONT_MED,
+        TextSize = 14,
+        TextColor3 = theme.SubText,
+        AutoButtonColor = false,
+        ZIndex = 405,
+    }, card)
+    self:_new("UICorner", { CornerRadius = UDim.new(0, R_CHIP) }, closeBtn)
+    bind(closeBtn, "BackgroundColor3", "Interactive")
+    bind(closeBtn, "TextColor3", "SubText")
+    notifMaid:Add(closeBtn.MouseEnter:Connect(function()
+        closeBtn.BackgroundTransparency = 0
+        closeBtn.TextColor3 = themeColor("Text")
+    end))
+    notifMaid:Add(closeBtn.MouseLeave:Connect(function()
+        closeBtn.BackgroundTransparency = 1
+        closeBtn.TextColor3 = themeColor("SubText")
+    end))
+    notifMaid:Add(closeBtn.MouseButton1Click:Connect(dismiss))
+
+    if hasActions then
+        local actionRow = self:_new("Frame", {
+            Position = UDim2.new(0, leftPad, 1, -12 - 24),
+            Size = UDim2.new(1, -(leftPad + 16), 0, 24),
+            BackgroundTransparency = 1,
+            ZIndex = 404,
+        }, card)
+        self:_new("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            HorizontalAlignment = Enum.HorizontalAlignment.Left,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            Padding = UDim.new(0, 6),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }, actionRow)
+        local function hoverFill(): Color3
+            local current = self._theme
+            local light = (current.Background.R * 0.299 + current.Background.G * 0.587 + current.Background.B * 0.114) > 0.6
+            return light and current.Background or current.Elevated
+        end
+        for index, action in ipairs(actions) do
+            local btn = self:_new("TextButton", {
+                Size = UDim2.new(0, 0, 0, 24),
+                AutomaticSize = Enum.AutomaticSize.X,
+                BackgroundColor3 = theme.Interactive,
+                BackgroundTransparency = 0,
+                BorderSizePixel = 0,
+                Text = tostring(action.Name or "Action"),
+                Font = FONT_MED,
+                TextSize = 11,
+                TextColor3 = theme.Text,
+                AutoButtonColor = false,
+                LayoutOrder = index,
+                ZIndex = 405,
+            }, actionRow)
+            self:_new("UICorner", { CornerRadius = UDim.new(0, R_CHIP) }, btn)
+            self:_new("UIPadding", {
+                PaddingLeft = UDim.new(0, 10),
+                PaddingRight = UDim.new(0, 10),
+            }, btn)
+            bind(btn, "BackgroundColor3", "Interactive")
+            bind(btn, "TextColor3", "Text")
+            notifMaid:Add(btn.MouseEnter:Connect(function()
+                btn.BackgroundColor3 = hoverFill()
+            end))
+            notifMaid:Add(btn.MouseLeave:Connect(function()
+                btn.BackgroundColor3 = themeColor("Interactive")
+            end))
+            notifMaid:Add(btn.MouseButton1Click:Connect(function()
+                safeCall(action.Callback)
+                dismiss()
+            end))
+        end
+    end
+
+    notifMaid:AddCleanup(function()
+        if holder and holder.Parent then
+            holder:Destroy()
+        end
+    end)
+
+    local slideIn = TweenService:Create(
+        card,
+        TweenInfo.new(MOTION.ToastIn, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+        { Position = UDim2.fromOffset(0, 0) }
+    )
+    notifMaid:Add(slideIn)
+    slideIn:Play()
+
+    if type(duration) == "number" and duration > 0 then
+        task.delay(duration, function()
+            if not dismissed then
+                dismiss()
+            end
+        end)
+    end
+
+    notifHandle = {
+        Holder = holder,
+        Card = card,
+        Dismiss = dismiss,
+        Close = dismiss,
+    }
+    return notifHandle
+end
+
+--==================================================================================
+-- ConfigManager — schema-3 profiles in one atomic Config.json
+--
+--   {
+--     SchemaVersion = 3,
+--     Active = "pvp", Autoload = "pvp",
+--     Profiles = {
+--       pvp = { Flags, Theme, Layout, Favorites, Floating, Collapsed,
+--               Subtabs, ActiveTab, ToggleKeybind }
+--     },
+--     Presets = { [name] = { Base, Overrides } }
+--   }
+--
+-- v1/v2 flat files migrate to a "default" profile on first read. Corrupt files
+-- are moved aside to Config.json.corrupt before defaults are restored. All
+-- writes go through a unique temp file + rename (writeFileAtomic).
+--==================================================================================
+
+local function serializeValue(value: any): any
+    local kind = typeof(value)
+    if kind == "Color3" then
+        return { __type = "Color3", R = value.R, G = value.G, B = value.B }
+    elseif kind == "EnumItem" then
+        return value.Name
+    elseif type(value) == "table" then
+        local out = {}
+        for key, item in pairs(value) do
+            local encoded = serializeValue(item)
+            if encoded ~= nil then
+                out[key] = encoded
+            end
+        end
+        return out
+    elseif type(value) == "boolean" or type(value) == "number" or type(value) == "string" then
+        return value
+    end
+    return nil
+end
+
+local function deserializeValue(value: any): any
+    if type(value) == "table" then
+        if value.__type == "Color3" then
+            return Color3.new(
+                math.clamp(tonumber(value.R) or 0, 0, 1),
+                math.clamp(tonumber(value.G) or 0, 0, 1),
+                math.clamp(tonumber(value.B) or 0, 0, 1)
+            )
+        end
+        local out = {}
+        for key, item in pairs(value) do
+            if key ~= "__type" then
+                out[key] = deserializeValue(item)
+            end
+        end
+        return out
+    end
+    return value
+end
+
+local function cleanProfileName(name: any): string?
+    if type(name) ~= "string" then
+        return nil
+    end
+    local clean = name:gsub("[%c]", " "):match("^%s*(.-)%s*$") or ""
+    clean = clean:gsub("%s+", " ")
+    if clean == "" then
+        return nil
+    end
+    if #clean > 32 then
+        clean = clean:sub(1, 32):match("^%s*(.-)%s*$") or clean:sub(1, 32)
+    end
+    return clean
+end
+
+local ConfigManager = {}
+ConfigManager.__index = ConfigManager
+
+function ConfigManager.new(win: any)
+    return setmetatable({ _win = win }, ConfigManager)
+end
+
+function Library:_configPath(): string
+    local folder = self._config.FolderName
+    if type(folder) ~= "string" or folder == "" then
+        folder = DEFAULT_CONFIG_FOLDER
+    end
+    local fileName = self._config.FileName
+    if type(fileName) ~= "string" or fileName == "" then
+        fileName = DEFAULT_CONFIG_FILE
+    end
+    if not fileName:lower():match("%.json$") then
+        fileName ..= ".json"
+    end
+    return folder .. "/" .. fileName
+end
+
+-- Reads Config.json once per session into memory. Missing, unreadable or
+-- corrupt files silently yield an empty store (corrupt ones are backed up).
+function Library:_loadConfigStore(force: boolean?): any
+    if self._storeLoaded and not force then
+        return self
+    end
+    self._storeLoaded = true
+    self._profiles = {}
+    self._themePresets = {}
+    self._profileActive = nil
+    self._profileAutoload = nil
+
+    local raw: string? = nil
+    if hasFileApi() then
+        local path = self:_configPath()
+        if fileExists(path) then
+            local okRead, data = readFileSafe(path)
+            if okRead and type(data) == "string" and data ~= "" then
+                raw = data
+            end
+        end
+    elseif type(self._memoryConfig) == "string" then
+        raw = self._memoryConfig
+    end
+    if not raw then
+        return self
+    end
+
+    local okDecode, decoded = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    if not okDecode or type(decoded) ~= "table" then
+        if hasFileApi() then
+            local path = self:_configPath()
+            local moved = false
+            if type(renamefile) == "function" then
+                moved = pcall(renamefile, path, path .. ".corrupt")
+            end
+            if not moved then
+                writeFileSafe(path .. ".corrupt", raw)
+                deleteFileSafe(path)
+            end
+        end
+        warn("[OllieUI] Config.json was corrupt — backed up to Config.json.corrupt and reset.")
+        return self
+    end
+
+    if type(decoded.Profiles) == "table" then
+        for name, snapshot in pairs(decoded.Profiles) do
+            local clean = cleanProfileName(name)
+            if clean and type(snapshot) == "table" then
+                self._profiles[clean] = snapshot
+            end
+        end
+        if type(decoded.Presets) == "table" then
+            for name, preset in pairs(decoded.Presets) do
+                if type(name) == "string" and type(preset) == "table" then
+                    self._themePresets[name] = preset
+                end
+            end
+        end
+        if type(decoded.Active) == "string" and self._profiles[decoded.Active] then
+            self._profileActive = decoded.Active
+        end
+        if type(decoded.Autoload) == "string" and self._profiles[decoded.Autoload] then
+            self._profileAutoload = decoded.Autoload
+        end
+    elseif type(decoded.Flags) == "table" or type(decoded.Theme) == "string" then
+        -- Schema v1/v2: flat Flags + Theme string. Keep it as profile "default".
+        local legacy: any = { Flags = type(decoded.Flags) == "table" and decoded.Flags or {} }
+        if type(decoded.Theme) == "string" then
+            legacy.Theme = { Base = decoded.Theme, Overrides = {} }
+        end
+        if type(decoded.ToggleKeybind) == "string" then
+            legacy.ToggleKeybind = decoded.ToggleKeybind
+        end
+        self._profiles.default = legacy
+        self._profileActive = "default"
+    end
+
+    local version = tonumber(decoded.SchemaVersion) or 1
+    if version > CONFIG_SCHEMA_VERSION then
+        warn(`[OllieUI] config schema v{version} is newer than supported v{CONFIG_SCHEMA_VERSION}; loading known fields`)
+    end
+    return self
+end
+
+function Library:_writeConfigFile(): boolean
+    local payload: any = {
+        SchemaVersion = CONFIG_SCHEMA_VERSION,
+        Active = self._profileActive,
+        Autoload = self._profileAutoload,
+        Profiles = self._profiles,
+        Presets = self._themePresets,
+    }
+    local okEncode, json = pcall(function()
+        return HttpService:JSONEncode(payload)
+    end)
+    if not okEncode or type(json) ~= "string" then
+        warn("[OllieUI] failed to encode configuration: " .. tostring(json))
+        return false
+    end
+    if hasFileApi() then
+        local folder = self._config.FolderName
+        if type(folder) ~= "string" or folder == "" then
+            folder = DEFAULT_CONFIG_FOLDER
+        end
+        ensureFolder(folder)
+        return writeFileAtomic(self:_configPath(), json)
+    end
+    self._memoryConfig = json
+    return true
+end
+
+function Library:_firstWindow(): any
+    for _, win in ipairs(self._windows) do
+        if not win.Destroyed then
+            return win
+        end
+    end
+    return nil
+end
+
+-- Snapshots the live UI: element flags, theme customization, per-page card
+-- layout (column assignment + order), favorites, collapsed cards, floating
+-- panel positions, active subtabs and the toggle keybind.
+function Library:_takeSnapshot(win: any): any
+    local snapshot: any = {
+        Flags = {},
+        Theme = self:GetThemeState(),
+        Layout = {},
+        Favorites = {},
+        Floating = {},
+        Collapsed = {},
+        Subtabs = {},
+    }
+    for flag, value in pairs(self.Flags) do
+        local encoded = serializeValue(value)
+        if encoded ~= nil then
+            snapshot.Flags[flag] = encoded
+        end
+    end
+    if win then
+        if win.ToggleKey then
+            snapshot.ToggleKeybind = win.ToggleKey.Name
+        end
+        if type(win._snapshotLayout) == "function" then
+            snapshot.Layout = win:_snapshotLayout()
+        end
+        if type(win._snapshotFavorites) == "function" then
+            snapshot.Favorites = win:_snapshotFavorites()
+        end
+        if type(win._snapshotFloating) == "function" then
+            snapshot.Floating = win:_snapshotFloating()
+        end
+        if type(win._snapshotCollapsed) == "function" then
+            snapshot.Collapsed = win:_snapshotCollapsed()
+        end
+        if type(win._snapshotSubtabs) == "function" then
+            snapshot.Subtabs = win:_snapshotSubtabs()
+        end
+        if type(win._snapshotActiveTab) == "function" then
+            snapshot.ActiveTab = win:_snapshotActiveTab()
+        end
+    end
+    return snapshot
+end
+
+-- Applies a stored snapshot to a window: flags through each element's
+-- _silentSet (callbacks suppressed), theme through the live theme engine, then
+-- the window's own layout/favorites/floating restore.
+function Library:_applySnapshot(win: any, snapshot: any): boolean
+    if type(snapshot) ~= "table" then
+        return false
+    end
+    self._loadingConfig = true
+
+    if type(snapshot.Theme) == "table" then
+        self:ApplyThemeState(snapshot.Theme)
+    elseif type(snapshot.Theme) == "string" and self.Themes[snapshot.Theme] then
+        self:ChangeTheme(snapshot.Theme)
+    end
+
+    if type(snapshot.Flags) == "table" then
+        for flag, rawValue in pairs(snapshot.Flags) do
+            local value = deserializeValue(rawValue)
+            local el = self._elementsByFlag[flag]
+            if el and type(el._silentSet) == "function" then
+                local okSet, err = pcall(el._silentSet, value)
+                if not okSet then
+                    warn(`[OllieUI] config apply failed for flag "{tostring(flag)}": {tostring(err)}`)
+                end
+            else
+                self.Flags[flag] = value
+            end
+        end
+    end
+
+    if win then
+        if type(win._applySnapshotLayout) == "function" then
+            win:_applySnapshotLayout(snapshot)
+        end
+        if type(snapshot.ToggleKeybind) == "string" then
+            win:_applyToggleKeybindName(snapshot.ToggleKeybind)
+        end
+    end
+
+    self._loadingConfig = false
+    if win and type(win._syncConfigUI) == "function" then
+        win:_syncConfigUI()
+    end
+    return true
+end
+
+-- Debounced auto-save (1.2 s after the last mutation) into the active profile.
+function Library:_scheduleSave()
+    if not self._config.Enabled or self._loadingConfig or self._destroyed then
+        return
+    end
+    self._saveToken += 1
+    local token = self._saveToken
+    task.delay(1.2, function()
+        if self._destroyed or token ~= self._saveToken then
+            return
+        end
+        local win = self:_firstWindow()
+        if win then
+            local name = self._profileActive or "default"
+            self:_saveProfile(name, win)
+            if win._syncConfigUI then
+                win:_syncConfigUI()
+            end
+        end
+    end)
+end
+
+function Library:_saveProfile(name: string, win: any): boolean
+    self:_loadConfigStore()
+    self._profiles[name] = self:_takeSnapshot(win)
+    self._profileActive = name
+    return self:_writeConfigFile()
+end
+
+-- Public config surface -----------------------------------------------------------
+
+function Library:SaveProfile(name: any, win: any?): (boolean, string)
+    local clean = cleanProfileName(name)
+    if not clean then
+        return false, "Enter a config name first."
+    end
+    local target = win or self:_firstWindow()
+    if not target then
+        return false, "No window is open."
+    end
+    local ok = self:_saveProfile(clean, target)
+    if target._syncConfigUI then
+        target:_syncConfigUI()
+    end
+    return ok, ok and (`Saved "{clean}" to {self:_configPath()}`) or "Failed to write Config.json"
+end
+
+function Library:LoadProfile(name: any, win: any?): (boolean, string)
+    local clean = cleanProfileName(name)
+    if not clean then
+        return false, "Pick or type a config name first."
+    end
+    self:_loadConfigStore()
+    local snapshot = self._profiles[clean]
+    if type(snapshot) ~= "table" then
+        return false, (`No config named "{clean}"`)
+    end
+    local target = win or self:_firstWindow()
+    if not target then
+        return false, "No window is open."
+    end
+    self:_applySnapshot(target, snapshot)
+    self._profileActive = clean
+    self:_writeConfigFile()
+    if target._syncConfigUI then
+        target:_syncConfigUI()
+    end
+    return true, (`Loaded "{clean}"`)
+end
+
+function Library:DeleteProfile(name: any): (boolean, string)
+    local clean = cleanProfileName(name)
+    if not clean then
+        return false, "Pick a config name first."
+    end
+    self:_loadConfigStore()
+    if self._profiles[clean] == nil then
+        return false, (`No config named "{clean}"`)
+    end
+    self._profiles[clean] = nil
+    if self._profileActive == clean then
+        self._profileActive = nil
+    end
+    if self._profileAutoload == clean then
+        self._profileAutoload = nil
+    end
+    self:_writeConfigFile()
+    local win = self:_firstWindow()
+    if win and win._syncConfigUI then
+        win:_syncConfigUI()
+    end
+    return true, (`Deleted "{clean}"`)
+end
+
+function Library:RenameProfile(oldName: any, newName: any): (boolean, string)
+    local from = cleanProfileName(oldName)
+    local to = cleanProfileName(newName)
+    if not from or not to then
+        return false, "Both names are required."
+    end
+    if from == to then
+        return false, "Names are identical."
+    end
+    self:_loadConfigStore()
+    if self._profiles[from] == nil then
+        return false, (`No config named "{from}"`)
+    end
+    if self._profiles[to] ~= nil then
+        return false, (`"{to}" already exists`)
+    end
+    self._profiles[to] = self._profiles[from]
+    self._profiles[from] = nil
+    if self._profileActive == from then
+        self._profileActive = to
+    end
+    if self._profileAutoload == from then
+        self._profileAutoload = to
+    end
+    self:_writeConfigFile()
+    local win = self:_firstWindow()
+    if win and win._syncConfigUI then
+        win:_syncConfigUI()
+    end
+    return true, (`Renamed "{from}" to "{to}"`)
+end
+
+function Library:ListProfiles(): { string }
+    self:_loadConfigStore()
+    local out: { string } = {}
+    for name in pairs(self._profiles) do
+        out[#out + 1] = name
+    end
+    table.sort(out)
+    return out
+end
+
+function Library:SetAutoloadProfile(name: any): (boolean, string)
+    local clean = cleanProfileName(name)
+    if not clean then
+        return false, "Pick a config to autoload."
+    end
+    self:_loadConfigStore()
+    if self._profiles[clean] == nil then
+        return false, (`No config named "{clean}"`)
+    end
+    self._profileAutoload = clean
+    self:_writeConfigFile()
+    local win = self:_firstWindow()
+    if win and win._syncConfigUI then
+        win:_syncConfigUI()
+    end
+    return true, (`"{clean}" will autoload on start`)
+end
+
+function Library:GetAutoloadProfile(): string?
+    self:_loadConfigStore()
+    return self._profileAutoload
+end
+
+function Library:GetActiveProfile(): string?
+    self:_loadConfigStore()
+    return self._profileActive
+end
+
+function Library:ExportProfile(name: any): (string?, string?)
+    local clean = cleanProfileName(name or self._profileActive or "default")
+    if not clean then
+        return nil, "No config selected."
+    end
+    local win = self:_firstWindow()
+    local snapshot = (win and self._profileActive == clean) and self:_takeSnapshot(win) or self._profiles[clean]
+    if type(snapshot) ~= "table" then
+        return nil, (`No config named "{clean}"`)
+    end
+    local ok, json = pcall(function()
+        return HttpService:JSONEncode(snapshot)
+    end)
+    if not ok then
+        return nil, "Failed to encode config."
+    end
+    return json, nil
+end
+
+function Library:ImportProfile(name: any, json: string): (boolean, string)
+    local clean = cleanProfileName(name)
+    if not clean then
+        return false, "Enter a config name first."
+    end
+    local ok, decoded = pcall(function()
+        return HttpService:JSONDecode(json)
+    end)
+    if not ok or type(decoded) ~= "table" then
+        return false, "That is not valid config JSON."
+    end
+    self:_loadConfigStore()
+    self._profiles[clean] = decoded
+    if not self._writeConfigFile() then
+        return false, "Failed to write Config.json"
+    end
+    local win = self:_firstWindow()
+    if win and win._syncConfigUI then
+        win:_syncConfigUI()
+    end
+    return true, (`Imported "{clean}"`)
+end
+
+-- Legacy entry points (Rayfield-compatible) ---------------------------------------
+
+function Library:SaveConfiguration(silent: boolean?): boolean
+    local win = self:_firstWindow()
+    if not win then
+        return false
+    end
+    local name = self._profileActive or "default"
+    local ok = self:_saveProfile(name, win)
+    if win._syncConfigUI then
+        win:_syncConfigUI()
+    end
+    if not silent then
+        self:Notify({
+            Title = "Configuration",
+            Content = ok and (`Saved "{name}" to {self:_configPath()}`) or "Failed to write Config.json",
+            Duration = ok and 3 or 5,
+        })
+    end
+    return ok
+end
+
+function Library:LoadConfiguration(silent: boolean?): boolean
+    self:_loadConfigStore()
+    local name = self._profileAutoload or self._profileActive or "default"
+    local snapshot = self._profiles[name]
+    if type(snapshot) ~= "table" then
+        -- Fall back to the only profile if there is exactly one.
+        local names = self:ListProfiles()
+        if #names == 1 then
+            name = names[1]
+            snapshot = self._profiles[name]
+        end
+    end
+    local win = self:_firstWindow()
+    if type(snapshot) ~= "table" or not win then
+        if not silent then
+            self:Notify({ Title = "Configuration", Content = (`No saved config at {self:_configPath()}`), Duration = 4 })
+        end
+        return false
+    end
+    local ok = self:_applySnapshot(win, snapshot)
+    self._profileActive = name
+    if not silent then
+        self:Notify({
+            Title = "Configuration",
+            Content = ok and (`Loaded "{name}" from {self:_configPath()}`) or "Failed to load config.",
+            Duration = ok and 3 or 5,
+        })
+    end
+    return ok
+end
+
+-- Window-facing manager (Window.Config) --------------------------------------------
+
+function ConfigManager:Save(name: any?, silent: boolean?): (boolean, string)
+    local win = self._win
+    local clean = cleanProfileName(name or (win._configNameInput and win._configNameInput.Value) or "")
+    if not clean then
+        return false, "Enter a config name first."
+    end
+    local ok, msg = Library:SaveProfile(clean, win)
+    if not silent then
+        Library:Notify({ Title = "Config Manager", Content = msg, Duration = ok and 3 or 5 })
+    end
+    return ok, msg
+end
+
+function ConfigManager:Load(name: any?, silent: boolean?): (boolean, string)
+    local win = self._win
+    local clean = cleanProfileName(name or win._configSelected or (win._configNameInput and win._configNameInput.Value) or "")
+    if not clean then
+        return false, "Pick or type a config name first."
+    end
+    local ok, msg = Library:LoadProfile(clean, win)
+    if not silent then
+        Library:Notify({ Title = "Config Manager", Content = msg, Duration = ok and 3 or 5 })
+    end
+    return ok, msg
+end
+
+function ConfigManager:Delete(name: any?, silent: boolean?): (boolean, string)
+    local win = self._win
+    local clean = cleanProfileName(name or win._configSelected or (win._configNameInput and win._configNameInput.Value) or "")
+    if not clean then
+        return false, "Pick a config name first."
+    end
+    local ok, msg = Library:DeleteProfile(clean)
+    if not silent then
+        Library:Notify({ Title = "Config Manager", Content = msg, Duration = ok and 3 or 5 })
+    end
+    return ok, msg
+end
+
+function ConfigManager:Rename(oldName: any?, newName: any?, silent: boolean?): (boolean, string)
+    local win = self._win
+    local from = cleanProfileName(oldName or win._configSelected or "")
+    local to = cleanProfileName(newName or (win._configNameInput and win._configNameInput.Value) or "")
+    if not from or not to then
+        return false, "Pick a saved config and type the new name."
+    end
+    local ok, msg = Library:RenameProfile(from, to)
+    if ok then
+        win._configSelected = to
+        if win._configNameInput then
+            win:_setConfigNameText(to)
+        end
+    end
+    if not silent then
+        Library:Notify({ Title = "Config Manager", Content = msg, Duration = ok and 3 or 5 })
+    end
+    return ok, msg
+end
+
+function ConfigManager:List(): { string }
+    return Library:ListProfiles()
+end
+
+function ConfigManager:GetActive(): string?
+    return Library:GetActiveProfile()
+end
+
+function ConfigManager:GetAutoload(): string?
+    return Library:GetAutoloadProfile()
+end
+
+function ConfigManager:SetAutoload(name: any?, silent: boolean?): (boolean, string)
+    local win = self._win
+    local clean = cleanProfileName(name or win._configSelected or (win._configNameInput and win._configNameInput.Value) or "")
+    if not clean then
+        return false, "Pick a saved config first."
+    end
+    local ok, msg = Library:SetAutoloadProfile(clean)
+    if not silent then
+        Library:Notify({ Title = "Config Manager", Content = msg, Duration = ok and 3 or 5 })
+    end
+    return ok, msg
+end
+
+function ConfigManager:Refresh(note: boolean?): (boolean, string)
+    Library:_loadConfigStore(true)
+    if self._win._refreshConfigList then
+        self._win:_refreshConfigList()
+    end
+    if note then
+        Library:Notify({ Title = "Config Manager", Content = "Reloaded Config.json from disk.", Duration = 3 })
+    end
+    return true, "reloaded"
+end
+
+function ConfigManager:Export(name: any?): string?
+    local json = Library:ExportProfile(name or self._win._configSelected or self._win._configNameInput and self._win._configNameInput.Value)
+    if json and type(setclipboard) == "function" then
+        pcall(setclipboard, json)
+    end
+    return json
+end
+
+function ConfigManager:Import(name: any?, json: string?): (boolean, string)
+    return Library:ImportProfile(name or self._win._configNameInput and self._win._configNameInput.Value, json or "")
+end
+
+--==================================================================================
+-- Layout layer: ColumnLayout, ModuleCard, SubTab, Tab shell, FloatingPanel
+--==================================================================================
+
+local Window = {}
+Window.__index = Window
+
+local Tab = {}
+Tab.__index = Tab
+
+local SubTab = {}
+SubTab.__index = SubTab
+
+local ModuleCard = {}
+ModuleCard.__index = ModuleCard
+
+local ColumnLayout = {}
+ColumnLayout.__index = ColumnLayout
+
+local FloatingPanel = {}
+FloatingPanel.__index = FloatingPanel
+
+local Elements = {}
+local createTab
+
+local function slugify(text: any): string
+    local raw = tostring(text or ""):lower()
+    raw = raw:gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    if raw == "" then
+        raw = "item"
+    end
+    return raw
+end
+
+local function uniqueName(base: string, taken: { [string]: boolean }): string
+    if not taken[base] then
+        taken[base] = true
+        return base
+    end
+    local n = 2
+    while taken[base .. "-" .. tostring(n)] do
+        n += 1
+    end
+    local id = base .. "-" .. tostring(n)
+    taken[id] = true
+    return id
+end
+
+local function trimSpaces(text: any): string
+    return tostring(text or ""):match("^%s*(.-)%s*$") or ""
+end
+
+--==================================================================================
+-- ColumnLayout — responsive 2/3-column masonry grid with tweened placement
+--==================================================================================
+
+function ColumnLayout.new(win: any, scroll: ScrollingFrame)
+    local layer = win:_new("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClipsDescendants = false,
+        ZIndex = 5,
+    }, scroll)
+
+    local indicator = win:_new("Frame", {
+        Size = UDim2.fromOffset(0, 2),
+        Position = UDim2.fromOffset(0, 0),
+        BackgroundColor3 = Library._theme.Accent,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 70,
+    }, layer)
+    win:_corner(indicator, 1)
+    win:_bind(indicator, "BackgroundColor3", "Accent")
+
+    local self = setmetatable({
+        win = win,
+        scroll = scroll,
+        layer = layer,
+        indicator = indicator,
+        cols = { {}, {}, {} },
+        colCount = 2,
+        _tweens = {},
+        _relayoutQueued = false,
+        _dragging = nil,
+    }, ColumnLayout)
+
+    win._maid:Add(scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if not win.Destroyed then
+            self:Relayout(false)
+        end
+    end))
+    win._maid:Add(scroll)
+
+    return self
+end
+
+function ColumnLayout:_metrics(): (number, number, number, number)
+    local width = self.scroll.AbsoluteSize.X
+    if width <= 0 then
+        width = 716
+    end
+    local inner = width - 36
+    local wanted = inner >= COLUMN_3_MIN_WIDTH and 3 or 2
+    if wanted ~= self.colCount then
+        self:_rebalance(wanted)
+    end
+    local colW = (inner - CARD_GAP * (wanted - 1)) / wanted
+    return wanted, colW, 20, width
+end
+
+function ColumnLayout:_colX(ci: number, colW: number): number
+    return 20 + (ci - 1) * (colW + CARD_GAP)
+end
+
+function ColumnLayout:_colHeight(ci: number): number
+    local total = 0
+    for _, card in ipairs(self.cols[ci]) do
+        total += card:_layoutHeight() + CARD_GAP
+    end
+    return total
+end
+
+function ColumnLayout:_rebalance(count: number)
+    local flat: { any } = {}
+    for ci = 1, self.colCount do
+        for _, card in ipairs(self.cols[ci]) do
+            flat[#flat + 1] = card
+        end
+    end
+    -- Flatten column-major then redeal round-robin so reading order survives.
+    self.cols = { {}, {}, {} }
+    self.colCount = count
+    for i, card in ipairs(flat) do
+        local ci = ((i - 1) % count) + 1
+        table.insert(self.cols[ci], card)
+    end
+end
+
+function ColumnLayout:_shortestColumn(): number
+    local best, bestH = 1, math.huge
+    for ci = 1, self.colCount do
+        local h = self:_colHeight(ci)
+        if h < bestH then
+            best, bestH = ci, h
+        end
+    end
+    return best
+end
+
+function ColumnLayout:_find(card: any): (number?, number?)
+    for ci = 1, self.colCount do
+        for i, entry in ipairs(self.cols[ci]) do
+            if entry == card then
+                return ci, i
+            end
+        end
+    end
+    return nil, nil
+end
+
+function ColumnLayout:_place(target: Instance, pos: UDim2, size: UDim2, animate: boolean)
+    local pending = self._tweens[target]
+    if pending then
+        pending:Cancel()
+        self._tweens[target] = nil
+    end
+    if animate and target.Position ~= pos then
+        local tween = TweenService:Create(target, EASE_MOTION, { Position = pos, Size = size })
+        self._tweens[target] = tween
+        tween:Play()
+    else
+        target.Position = pos
+        target.Size = size
+    end
+end
+
+function ColumnLayout:Relayout(animate: boolean, dragged: any?)
+    self._relayoutQueued = false
+    local count, colW = self:_metrics()
+    local top = 8
+    local maxBottom = top
+
+    for ci = 1, count do
+        local y = top
+        local x = self:_colX(ci, colW)
+        for _, card in ipairs(self.cols[ci]) do
+            if card._floating then
+                local ph = card._placeholder
+                if ph then
+                    ph.Visible = true
+                    self:_place(ph, UDim2.fromOffset(x, y), UDim2.fromOffset(colW, CARD_PLACEHOLDER_HEIGHT), animate)
+                end
+                y += CARD_PLACEHOLDER_HEIGHT + CARD_GAP
+            elseif card._viewLayout == self and not card._destroyed then
+                if card._placeholder then
+                    card._placeholder.Visible = false
+                end
+                local h = card:_layoutHeight()
+                self:_place(card.frame, UDim2.fromOffset(x, y), UDim2.fromOffset(colW, h), animate)
+                y += h + CARD_GAP
+            end
+        end
+        if y > maxBottom then
+            maxBottom = y
+        end
+    end
+
+    local canvasH = math.max(maxBottom - CARD_GAP + 18, self.scroll.AbsoluteSize.Y)
+    self.scroll.CanvasSize = UDim2.new(0, 0, 0, canvasH)
+end
+
+function ColumnLayout:ScheduleRelayout()
+    if self._relayoutQueued or self.win.Destroyed then
+        return
+    end
+    self._relayoutQueued = true
+    task.defer(function()
+        if not self.win.Destroyed and self._relayoutQueued then
+            self:Relayout(true)
+        end
+    end)
+end
+
+function ColumnLayout:AddCard(card: any, ci: number?, index: number?)
+    card._layout = self
+    card._viewLayout = self
+    card.frame.Parent = self.layer
+    if card._placeholder then
+        card._placeholder.Parent = self.layer
+    end
+    local col = ci or self:_shortestColumn()
+    col = math.clamp(col, 1, 3)
+    self.cols[col] = self.cols[col] or {}
+    if index then
+        table.insert(self.cols[col], math.clamp(index, 1, #self.cols[col] + 1), card)
+    else
+        table.insert(self.cols[col], card)
+    end
+    self:Relayout(true)
+end
+
+function ColumnLayout:RemoveCard(card: any, silent: boolean?)
+    for ci = 1, 3 do
+        local list = self.cols[ci]
+        for i = #list, 1, -1 do
+            if list[i] == card then
+                table.remove(list, i)
+            end
+        end
+    end
+    if not silent then
+        self:Relayout(true)
+    end
+end
+
+function ColumnLayout:InsertCard(card: any, ci: number, index: number)
+    ci = math.clamp(ci, 1, self.colCount)
+    local list = self.cols[ci]
+    table.insert(list, math.clamp(index, 1, #list + 1), card)
+    card._layout = self
+    card._viewLayout = self
+    card.frame.Parent = self.layer
+end
+
+function ColumnLayout:MoveCard(card: any, ci: number, index: number)
+    self:RemoveCard(card, true)
+    self:InsertCard(card, ci, index)
+    self:Relayout(true)
+end
+
+function ColumnLayout:ClearCards()
+    self.cols = { {}, {}, {} }
+    self:Relayout(false)
+end
+
+-- Pointer target: nearest column center + insertion index + hairline Y.
+function ColumnLayout:DropTarget(px: number, py: number): (number, number, number)
+    local count, colW = self:_metrics()
+    local bestCi, bestDist = 1, math.huge
+    for ci = 1, count do
+        local center = self:_colX(ci, colW) + colW / 2
+        local d = math.abs(px - center)
+        if d < bestDist then
+            bestCi, bestDist = ci, d
+        end
+    end
+    local y = 8
+    local idx = #self.cols[bestCi] + 1
+    for i, card in ipairs(self.cols[bestCi]) do
+        local h = card._floating and CARD_PLACEHOLDER_HEIGHT or card:_layoutHeight()
+        if py < y + h / 2 then
+            idx = i
+            break
+        end
+        y += h + CARD_GAP
+    end
+    return bestCi, idx, y
+end
+
+function ColumnLayout:ShowIndicator(px: number, py: number)
+    local count, colW = self:_metrics()
+    local ci, idx, y = self:DropTarget(px, py)
+    self.indicator.Position = UDim2.fromOffset(self:_colX(ci, colW), y - 7)
+    self.indicator.Size = UDim2.fromOffset(colW, 2)
+    self.indicator.Visible = true
+end
+
+-- Applies a stored layout: ordered card IDs per column, unlisted cards appended.
+function ColumnLayout:ApplyLayout(cols: any)
+    if type(cols) ~= "table" then
+        return
+    end
+    local byId: { [string]: any } = {}
+    local all: { any } = {}
+    for ci = 1, self.colCount do
+        for _, card in ipairs(self.cols[ci]) do
+            byId[card.ID] = card
+            all[#all + 1] = card
+        end
+    end
+    -- Also catch cards parked in unused third column.
+    for ci = self.colCount + 1, 3 do
+        for _, card in ipairs(self.cols[ci]) do
+            byId[card.ID] = card
+            all[#all + 1] = card
+        end
+    end
+    local placed: { [string]: boolean } = {}
+    local fresh = { {}, {}, {} }
+    for ci = 1, 3 do
+        if type(cols[ci]) == "table" then
+            for _, id in ipairs(cols[ci]) do
+                local card = byId[id]
+                if card and not placed[id] then
+                    placed[id] = true
+                    table.insert(fresh[ci], card)
+                end
+            end
+        end
+    end
+    for _, card in ipairs(all) do
+        if not placed[card.ID] then
+            placed[card.ID] = true
+            local target = 1
+            local bestH = math.huge
+            for ci = 1, self.colCount do
+                local h = 0
+                for _, c in ipairs(fresh[ci]) do
+                    h += c:_layoutHeight() + CARD_GAP
+                end
+                if ci == 1 then
+                    h = h
+                end
+                if h < bestH then
+                    bestH = h
+                    target = ci
+                end
+            end
+            table.insert(fresh[target], card)
+        end
+    end
+    self.cols = fresh
+    for ci = 1, 3 do
+        for _, card in ipairs(self.cols[ci]) do
+            card._layout = self
+            if not card._floating then
+                card._viewLayout = self
+                card.frame.Parent = self.layer
+            end
+        end
+    end
+    self:Relayout(false)
+end
+
+function ColumnLayout:Snapshot(): { { string } }
+    local out: { { string } } = {}
+    for ci = 1, 3 do
+        out[ci] = {}
+        for _, card in ipairs(self.cols[ci]) do
+            table.insert(out[ci], card.ID)
+        end
+    end
+    return out
+end
+
+--==================================================================================
+-- ModuleCard — self-contained card with draggable header + auto-sized body
+--==================================================================================
+
+local function paintIcon(obj: Instance, isText: boolean, color: Color3)
+    if isText then
+        obj.TextColor3 = color
+    else
+        obj.ImageColor3 = color
+    end
+end
+
+function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
+    opts = opts or {}
+    local theme = Library._theme
+    local id = uniqueName(sub.ID .. ":" .. slugify(title), win._ids)
+
+    local card: any = setmetatable({
+        ID = id,
+        Name = title,
+        Title = title,
+        _win = win,
+        _sub = sub,
+        _layout = sub._layout,
+        _viewLayout = sub._layout,
+        _elements = {},
+        _decor = {},
+        _isUserTab = sub._isUserTab == true and opts._internal ~= true,
+        _collapsed = false,
+        _collapsible = opts.Collapsible ~= false,
+        _favorite = false,
+        _floating = false,
+        _adoptedBy = nil,
+        _destroyed = false,
+        _bodyHeight = 0,
+        _dragOrigin = nil,
+        _panel = nil,
+    }, ModuleCard)
+
+    local frame = win:_new("Frame", {
+        Name = "Card_" .. id,
+        Size = UDim2.new(1, 0, 0, CARD_HEADER_HEIGHT),
+        BackgroundColor3 = theme.Surface,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 6,
+    }, sub._layout.layer)
+    win:_corner(frame, R_CARD)
+    win:_bind(frame, "BackgroundColor3", "Surface")
+    local frameStroke = win:_stroke(frame, 1)
+    frameStroke.Transparency = 0.9
+
+    local body = win:_new("Frame", {
+        Name = "Body",
+        Position = UDim2.fromOffset(0, CARD_HEADER_HEIGHT),
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClipsDescendants = false,
+        ZIndex = 6,
+    }, frame)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, CARD_PAD_X),
+        PaddingRight = UDim.new(0, CARD_PAD_X),
+        PaddingBottom = UDim.new(0, CARD_PAD_BOTTOM),
+        PaddingTop = UDim.new(0, 0),
+    }, body)
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+        VerticalAlignment = Enum.VerticalAlignment.Top,
+        Padding = UDim.new(0, 6),
+    }, body)
+
+    local header = win:_new("Frame", {
+        Name = "Header",
+        Size = UDim2.new(1, 0, 0, CARD_HEADER_HEIGHT),
+        BackgroundTransparency = 1,
+        Active = true,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, frame)
+
+    local titleLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -96, 0, CARD_HEADER_HEIGHT),
+        BackgroundTransparency = 1,
+        Text = title,
+        Font = FONT_BOLD,
+        TextSize = 12,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 8,
+    }, header)
+    win:_bind(titleLabel, "TextColor3", "Text")
+
+    local hairline = win:_new("Frame", {
+        Position = UDim2.new(0, 10, 0, CARD_HEADER_HEIGHT - 1),
+        Size = UDim2.new(1, -20, 0, 1),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = 0.9,
+        BorderSizePixel = 0,
+        ZIndex = 8,
+    }, header)
+    win:_bind(hairline, "BackgroundColor3", "Stroke")
+
+    card._page = body
+    card._frame = frame
+    card.frame = frame
+    card._header = header
+    card._titleLabel = titleLabel
+    card._body = body
+    card._frameStroke = frameStroke
+    card._favorite = opts.Favorited == true
+
+    win._cardsById[id] = card
+    win._cards[#win._cards + 1] = card
+
+    local function makeHeaderButton(iconKey: string, xOffset: number, onClick: any): (TextButton, Instance, boolean)
+        local btn = win:_new("TextButton", {
+            Position = UDim2.new(1, xOffset, 0, 7),
+            Size = UDim2.fromOffset(24, 24),
+            BackgroundColor3 = theme.Interactive,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 10,
+        }, header)
+        win:_corner(btn, R_CHIP)
+        local obj, isText = createIcon(win, btn, iconKey, 13, {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            ZIndex = 11,
+        })
+        btn.MouseButton1Click:Connect(function()
+            if not card._destroyed then
+                onClick()
+            end
+        end)
+        return btn, obj, isText
+    end
+
+    -- Collapse / expand arrow ------------------------------------------------------
+    if card._collapsible then
+        local function paintCollapse(hovered: boolean)
+            local collapsed = card._collapsed
+            if card._collapseIsText then
+                card._collapseObj.Text = collapsed and "+" or "−"
+            else
+                local asset = collapsed and Library:_asset("chevron-right") or Library:_asset("chevron-down")
+                if asset then
+                    card._collapseObj.Image = asset
+                end
+            end
+            paintIcon(card._collapseObj, card._collapseIsText, hovered and themeColor("Text") or themeColor("SubText"))
+            card._collapseBtn.BackgroundTransparency = hovered and 0.55 or 1
+        end
+        local collapseBtn, collapseObj, collapseIsText = makeHeaderButton("chevron-down", -60, function()
+            card:SetCollapsed(not card._collapsed)
+        end)
+        card._collapseBtn, card._collapseObj, card._collapseIsText = collapseBtn, collapseObj, collapseIsText
+        card._paintCollapse = paintCollapse
+        collapseBtn.MouseEnter:Connect(function()
+            paintCollapse(true)
+        end)
+        collapseBtn.MouseLeave:Connect(function()
+            paintCollapse(false)
+        end)
+        paintCollapse(false)
+    end
+
+    -- Favorite star ----------------------------------------------------------------
+    if card._isUserTab and opts.Favorite ~= false then
+        local function paintStar(hovered: boolean)
+            local on = card._favorite
+            paintIcon(card._starObj, card._starIsText, on and themeColor("Accent") or (hovered and themeColor("Text") or themeColor("SubText")))
+            card._starBtn.BackgroundTransparency = hovered and 0.55 or 1
+        end
+        local starBtn, starObj, starIsText = makeHeaderButton("star", -34, function()
+            card:SetFavorite(not card._favorite)
+        end)
+        card._starBtn, card._starObj, card._starIsText = starBtn, starObj, starIsText
+        card._paintStar = paintStar
+        starBtn.MouseEnter:Connect(function()
+            paintStar(true)
+        end)
+        starBtn.MouseLeave:Connect(function()
+            paintStar(false)
+        end)
+        paintStar(false)
+    end
+
+    -- Pop-out ----------------------------------------------------------------------
+    if card._isUserTab then
+        local function paintPop(hovered: boolean)
+            paintIcon(card._popObj, card._popIsText, hovered and themeColor("Text") or themeColor("SubText"))
+            card._popBtn.BackgroundTransparency = hovered and 0.55 or 1
+        end
+        local popBtn, popObj, popIsText = makeHeaderButton("package", -10, function()
+            if card._floating then
+                card:SetFloating(false)
+            else
+                card:SetFloating(true)
+            end
+        end)
+        card._popBtn, card._popObj, card._popIsText = popBtn, popObj, popIsText
+        card._paintPop = paintPop
+        popBtn.MouseEnter:Connect(function()
+            paintPop(true)
+        end)
+        popBtn.MouseLeave:Connect(function()
+            paintPop(false)
+        end)
+        paintPop(false)
+    end
+
+    -- Header hover affordance -------------------------------------------------------
+    header.MouseEnter:Connect(function()
+        if not card._dragging then
+            frame.BackgroundColor3 = themeColor("Elevated")
+        end
+    end)
+    header.MouseLeave:Connect(function()
+        if not card._dragging then
+            frame.BackgroundColor3 = themeColor("Surface")
+        end
+    end)
+
+    -- Placeholder shown in the home grid while the card floats ----------------------
+    local placeholder = win:_new("Frame", {
+        Name = "FloatingSlot",
+        Size = UDim2.fromOffset(100, CARD_PLACEHOLDER_HEIGHT),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0.45,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 4,
+        Parent = sub._layout.layer,
+    })
+    win:_corner(placeholder, R_CARD)
+    win:_stroke(placeholder, 1)
+    local phIcon, phIsText = createIcon(win, placeholder, "package", 13, {
+        Position = UDim2.fromOffset(16, CARD_PLACEHOLDER_HEIGHT / 2),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        ZIndex = 5,
+    })
+    paintIcon(phIcon, phIsText, themeColor("Accent"))
+    local phLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(30, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        BackgroundTransparency = 1,
+        Text = title,
+        Font = FONT_MED,
+        TextSize = 11,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, placeholder)
+    win:_bind(phLabel, "TextColor3", "SubText")
+    local phHit = win:_new("TextButton", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 6,
+    }, placeholder)
+    phHit.MouseButton1Click:Connect(function()
+        if card._panel then
+            card._panel:Focus()
+        end
+    end)
+    card._placeholder = placeholder
+    card._placeholderLabel = phLabel
+    card._placeholderIcon = phIcon
+    card._placeholderIconIsText = phIsText
+
+    -- Body size tracking ------------------------------------------------------------
+    body:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if card._destroyed then
+            return
+        end
+        local h = body.AbsoluteSize.Y
+        if math.abs(h - card._bodyHeight) > 0.25 then
+            card._bodyHeight = h
+            card:_refreshHeight()
+        end
+    end)
+
+    -- Drag-and-drop by header -------------------------------------------------------
+    local pendingPos: Vector2? = nil
+    local pendingInput: InputObject? = nil
+    local dragInput: InputObject? = nil
+    local grabOffset = Vector2.new(0, 0)
+
+    local function updateDrag(input: InputObject)
+        local layout = card._layout
+        if not layout then
+            return
+        end
+        local localPos = input.Position - layout.layer.AbsolutePosition - grabOffset
+        card.frame.Position = UDim2.fromOffset(localPos.X, localPos.Y)
+        layout:ShowIndicator(localPos.X + grabOffset.X, localPos.Y + card.frame.AbsoluteSize.Y / 2)
+    end
+
+    local function startDrag(input: InputObject)
+        local layout = card._layout
+        if card._dragging or card._floating or card._viewLayout ~= layout then
+            return
+        end
+        local ci, idx = layout:_find(card)
+        if not ci or not idx then
+            return
+        end
+        card._dragOrigin = { ci = ci, idx = idx, layout = layout }
+        table.remove(layout.cols[ci], idx)
+        layout:Relayout(true)
+        card._dragging = true
+        layout._dragging = card
+        frame.ZIndex = 60
+        local abs = frame.AbsolutePosition
+        grabOffset = Vector2.new(input.Position.X - abs.X, input.Position.Y - abs.Y)
+        dragInput = input
+        layout:ShowIndicator(input.Position.X - layout.layer.AbsolutePosition.X, input.Position.Y - layout.layer.AbsolutePosition.Y)
+    end
+
+    local function finishDrag()
+        local layout = card._layout
+        card._dragging = false
+        if not layout then
+            return
+        end
+        local indicatorPos = layout.indicator.Position
+        local px = indicatorPos.X.Offset + 1
+        local py = indicatorPos.Y.Offset + 8
+        local ci, idx = layout:DropTarget(px, py)
+        layout.indicator.Visible = false
+        layout._dragging = nil
+        frame.ZIndex = 6
+        card._dragOrigin = nil
+        layout:InsertCard(card, ci, idx)
+        layout:Relayout(true)
+        win:_notifyChanged()
+    end
+
+    local function cancelDrag()
+        local origin = card._dragOrigin
+        card._dragging = false
+        card._dragOrigin = nil
+        if not origin or not origin.layout then
+            return
+        end
+        local layout = origin.layout
+        layout.indicator.Visible = false
+        layout._dragging = nil
+        frame.ZIndex = 6
+        layout:InsertCard(card, origin.ci, origin.idx)
+        layout:Relayout(true)
+    end
+
+    if card._isUserTab then
+        header.InputBegan:Connect(function(input)
+            if card._destroyed or card._floating then
+                return
+            end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                pendingPos = Vector2.new(input.Position.X, input.Position.Y)
+                pendingInput = input
+            end
+        end)
+        win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+            if card._destroyed then
+                return
+            end
+            if pendingInput ~= nil and pendingPos ~= nil then
+                local okInput = input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch
+                if okInput and (Vector2.new(input.Position.X, input.Position.Y) - pendingPos).Magnitude >= 4 then
+                    local startInput = pendingInput
+                    pendingPos = nil
+                    pendingInput = nil
+                    startDrag(startInput)
+                end
+            end
+            if card._dragging and dragInput ~= nil then
+                local isMove = input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch
+                if isMove then
+                    updateDrag(input)
+                end
+            end
+        end))
+        win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+            if card._destroyed then
+                return
+            end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                pendingPos = nil
+                pendingInput = nil
+                if card._dragging then
+                    dragInput = nil
+                    -- Accept the drop only when the pointer is inside the grid.
+                    local layout = card._layout
+                    if layout then
+                        local rel = input.Position - layout.layer.AbsolutePosition
+                        if rel.X >= 0 and rel.Y >= 0 and rel.X <= layout.layer.AbsoluteSize.X and rel.Y <= math.max(layout.scroll.AbsoluteSize.Y, layout.scroll.CanvasSize.Y.Offset) then
+                            finishDrag()
+                        else
+                            cancelDrag()
+                        end
+                    else
+                        cancelDrag()
+                    end
+                end
+            end
+        end))
+    end
+
+    frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if card._floating and card._panel and not card._destroyed then
+            card._panel:_syncSize(true)
+        end
+    end)
+
+    if opts.Collapsed == true then
+        card._collapsed = false
+        card:SetCollapsed(true, true)
+    end
+
+    return card
+end
+
+function ModuleCard:_layoutHeight(): number
+    if self._floating then
+        return CARD_PLACEHOLDER_HEIGHT
+    end
+    if self._collapsed then
+        return CARD_HEADER_HEIGHT
+    end
+    return CARD_HEADER_HEIGHT + math.max(0, self._bodyHeight)
+end
+
+function ModuleCard:_refreshHeight()
+    if self._destroyed then
+        return
+    end
+    if self._floating then
+        if self._panel then
+            self._panel:_syncSize(true)
+        end
+        return
+    end
+    if self._collapsed then
+        return
+    end
+    if self._layout then
+        self._layout:ScheduleRelayout()
+    end
+end
+
+function ModuleCard:SetTitle(text: string): ()
+    if self._destroyed then
+        return
+    end
+    self.Title = tostring(text)
+    self.Name = self.Title
+    self._titleLabel.Text = self.Title
+    if self._placeholderLabel then
+        self._placeholderLabel.Text = self.Title
+    end
+    if self._panel then
+        self._panel._titleLabel.Text = self.Title
+    end
+end
+
+function ModuleCard:SetCollapsed(state: boolean, instant: boolean?): ()
+    if self._destroyed then
+        return
+    end
+    state = state == true
+    if self._collapsed == state and not instant then
+        return
+    end
+    self._collapsed = state
+    if self._collapsible and self._paintCollapse then
+        self._paintCollapse(false)
+    end
+    if not state then
+        self._body.Visible = true
+    end
+    local layout = self._layout
+    if self._floating then
+        if self._panel then
+            self._panel:_syncSize(not instant)
+        end
+    elseif layout then
+        layout:Relayout(not instant)
+    end
+    if state then
+        task.delay(MOTION.Collapse + 0.02, function()
+            if not self._destroyed and self._collapsed then
+                self._body.Visible = false
+            end
+        end)
+    end
+    self._win:_notifyChanged()
+    if self._win._mode == "search" and self._win._searchQuery ~= "" then
+        self._win:_refreshSearchHighlights()
+    end
+end
+
+function ModuleCard:ToggleCollapsed(): ()
+    self:SetCollapsed(not self._collapsed)
+end
+
+function ModuleCard:SetFavorite(state: boolean): ()
+    if self._destroyed then
+        return
+    end
+    self._favorite = state == true
+    if self._paintStar then
+        self._paintStar(false)
+    end
+    self._win:_onFavoriteChanged(self, self._favorite)
+end
+
+function ModuleCard:IsFavorite(): boolean
+    return self._favorite == true
+end
+
+function ModuleCard:IsCollapsed(): boolean
+    return self._collapsed == true
+end
+
+function ModuleCard:IsFloating(): boolean
+    return self._floating == true
+end
+
+function ModuleCard:_cardForElements(): any
+    return self
+end
+
+function ModuleCard:_onElementAdded(el: any): ()
+    local win = self._win
+    if win._mode == "search" and win._searchQuery ~= "" then
+        win:_queueSearchRefresh()
+    end
+end
+
+function ModuleCard:SetFloating(state: boolean, storedPos: any?): ()
+    if self._destroyed then
+        return
+    end
+    state = state == true
+    if self._floating == state then
+        return
+    end
+    local win = self._win
+    if state then
+        win:_releaseAdoption()
+        self._floating = true
+        if self._popBtn then
+            self._popBtn.Visible = false
+        end
+        if self._panel then
+            self._panel:Destroy(true)
+            self._panel = nil
+        end
+        self._panel = FloatingPanel.new(win, self, storedPos)
+        -- The floating panel brings its own header + dock button; the card frame
+        -- inside it renders only the body so the title is never shown twice.
+        self._header.Visible = false
+        self._body.Position = UDim2.fromOffset(0, 0)
+        self._body.Visible = not self._collapsed
+        self.frame.BackgroundTransparency = 1
+        if self._frameStroke then
+            self._frameStroke.Enabled = false
+        end
+        self._viewLayout = self._layout
+        self.frame.Parent = self._panel._body
+        self.frame.Position = UDim2.fromOffset(0, 0)
+        local bodyH = self._collapsed and 0 or math.max(self._bodyHeight, self._body.AbsoluteSize.Y)
+        self.frame.Size = UDim2.new(1, 0, 0, bodyH)
+        self.frame.ZIndex = 3
+        self._panel:_syncSize(true)
+        if self._layout then
+            self._layout:Relayout(true)
+        end
+        if win._mode == "favorites" then
+            win:_rebuildFavorites()
+        end
+        win:_notifyChanged()
+    else
+        local homeSub = self._sub
+        if self._panel then
+            self._panel:Destroy(false)
+            self._panel = nil
+        end
+        self._floating = false
+        self._viewLayout = self._layout
+        self.frame.Parent = self._layout.layer
+        self.frame.ZIndex = 6
+        self.frame.BackgroundTransparency = 0
+        if self._frameStroke then
+            self._frameStroke.Enabled = true
+        end
+        if self._header then
+            self._header.Visible = true
+        end
+        self._body.Position = UDim2.fromOffset(0, CARD_HEADER_HEIGHT)
+        self._body.Visible = not self._collapsed
+        if self._popBtn then
+            self._popBtn.Visible = true
+        end
+        if self._placeholder then
+            self._placeholder.Visible = false
+        end
+        if homeSub and homeSub._layout == self._layout then
+            self._layout:Relayout(true)
+        end
+        win:_notifyChanged()
+        if win._mode == "favorites" then
+            win:_rebuildFavorites()
+        end
+    end
+end
+
+function ModuleCard:PopOut(): ()
+    self:SetFloating(true)
+end
+
+function ModuleCard:Dock(): ()
+    self:SetFloating(false)
+end
+
+function ModuleCard:Destroy(): ()
+    if self._destroyed then
+        return
+    end
+    self._destroyed = true
+    local win = self._win
+    if self._panel then
+        self._panel:Destroy(true)
+        self._panel = nil
+    end
+    if self._viewLayout and self._viewLayout ~= self._layout then
+        self._viewLayout:RemoveCard(self, true)
+    end
+    if self._layout then
+        self._layout:RemoveCard(self, true)
+        self._layout:Relayout(false)
+    end
+    if self._placeholder then
+        self._placeholder:Destroy()
+        self._placeholder = nil
+    end
+    for _, el in ipairs(self._elements) do
+        if el.Flag and Library._elementsByFlag[el.Flag] == el then
+            Library._elementsByFlag[el.Flag] = nil
+        end
+    end
+    self._elements = {}
+    if self._sub then
+        for i = #self._sub._cards, 1, -1 do
+            if self._sub._cards[i] == self then
+                table.remove(self._sub._cards, i)
+            end
+        end
+    end
+    win._cardsById[self.ID] = nil
+    for i = #win._cards, 1, -1 do
+        if win._cards[i] == self then
+            table.remove(win._cards, i)
+        end
+    end
+    win:_removeFavoriteId(self.ID)
+    self.frame:Destroy()
+    win:_notifyChanged()
+end
+
+--==================================================================================
+-- SubTab — one page (own scrolling frame + ColumnLayout + card list)
+--==================================================================================
+
+function SubTab.new(win: any, tab: any, name: string, icon: any?)
+    local id = uniqueName(tab.ID .. "/" .. slugify(name), win._pageIds)
+    local theme = Library._theme
+    local page = win:_new("ScrollingFrame", {
+        Name = "Sub_" .. id,
+        Size = UDim2.new(1, 0, 1, 0),
+        Position = UDim2.fromOffset(0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = theme.Interactive,
+        ScrollBarImageTransparency = 0.35,
+        ClipsDescendants = true,
+        Active = true,
+        Visible = false,
+        ZIndex = 5,
+    }, tab._subHolder)
+    win:_bind(page, "ScrollBarImageColor3", "Interactive")
+    win:_corner(page, 0)
+
+    local self = setmetatable({
+        ID = id,
+        Name = name,
+        Icon = icon,
+        _win = win,
+        _tab = tab,
+        _tabId = tab.ID,
+        _isUserTab = tab._isUserTab,
+        _elements = {},
+        _decor = {},
+        _cards = {},
+        _page = page,
+        _layout = ColumnLayout.new(win, page),
+        _defaultCard = nil,
+        _pill = nil,
+    }, SubTab)
+    win._subsById[id] = self
+    return self
+end
+
+function SubTab:CreateCard(title: string, opts: any?): any
+    if self._win.Destroyed then
+        return nil
+    end
+    opts = opts or {}
+    if opts._internal == nil and not self._isUserTab then
+        opts = table.clone(opts)
+        opts._internal = true
+    end
+    local card = ModuleCard.new(self._win, self, tostring(title or "Module"), opts)
+    table.insert(self._cards, card)
+    self._layout:AddCard(card)
+    return card
+end
+
+function SubTab:_defaultCard(): any
+    if self._defaultCard == nil or self._defaultCard._destroyed then
+        self._defaultCard = self:CreateCard("General", { Collapsible = true })
+    end
+    return self._defaultCard
+end
+
+function SubTab:_cardForElements(): any
+    return self:_defaultCard()
+end
+
+function SubTab:Destroy(): ()
+    for i = #self._cards, 1, -1 do
+        local card = self._cards[i]
+        self._cards[i] = nil
+        card:Destroy()
+    end
+    self._page:Destroy()
+end
+
+--==================================================================================
+-- Tab construction — sidebar entry, sub-tab strip, page holder
+--==================================================================================
+
+createTab = function(win: any, name: string, icon: any, opts: any?): any
+    opts = opts or {}
+    local lib = Library
+    local theme = lib._theme
+    local isUser = opts.UserTab ~= false
+
+    local page = win:_new("Frame", {
+        Name = "Tab_" .. slugify(name),
+        Size = UDim2.fromScale(1, 1),
+        Position = UDim2.fromOffset(0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 5,
+    }, win._pagesHolder)
+
+    local strip = win:_new("ScrollingFrame", {
+        Name = "SubTabs",
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 0, SUBTAB_HEIGHT),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.X,
+        ScrollingDirection = Enum.ScrollingDirection.X,
+        ScrollBarThickness = 0,
+        VerticalScrollBarInset = Enum.ScrollBarInset.None,
+        ClipsDescendants = true,
+        Visible = false,
+        ZIndex = 6,
+    }, page)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 20),
+        PaddingRight = UDim.new(0, 16),
+        PaddingTop = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 8),
+    }, strip)
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+        Padding = UDim.new(0, 6),
+    }, strip)
+
+    local subHolder = win:_new("Frame", {
+        Name = "SubHolder",
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 5,
+    }, page)
+
+    local tab: any = setmetatable({
+        ID = uniqueName(slugify(name), win._ids),
+        Name = name,
+        Icon = icon,
+        _win = win,
+        _isUserTab = isUser,
+        _page = page,
+        _strip = strip,
+        _subHolder = subHolder,
+        _subs = {},
+        _activeSub = nil,
+        _active = false,
+        _elements = {},
+        _decor = {},
+        _cards = {},
+        _hovered = false,
+        _destroyed = false,
+        _defaultSub = nil,
+    }, Tab)
+
+    -- Sidebar entry ---------------------------------------------------------------
+    local btn = win:_new("TextButton", {
+        Name = "Tab_" .. tab.ID,
+        Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = theme.Interactive,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = #win._tabs + 1,
+        ZIndex = 4,
+    }, win._tabsScroll)
+    win:_corner(btn, R_CHIP)
+
+    local iconSize = 15
+    local iconObj, iconIsText = createIcon(win, btn, icon or "circle", iconSize, {
+        Position = UDim2.fromOffset(20, 17),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        ZIndex = 5,
+    })
+    local label = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(34, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        BackgroundTransparency = 1,
+        Text = name,
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, btn)
+
+    tab._sidebarButton = btn
+    tab._sidebarIcon = iconObj
+    tab._sidebarIconIsText = iconIsText
+    tab._sidebarLabel = label
+
+    tab._paintSidebar = function(hovered: boolean?)
+        local t = lib._theme
+        local active = win._mode == "tab" and win.ActiveTab == tab
+        local hover = hovered == true or tab._hovered
+        btn.BackgroundColor3 = t.Interactive
+        btn.BackgroundTransparency = active and 0.35 or (hover and 0.72 or 1)
+        if active then
+            paintIcon(iconObj, iconIsText, t.Accent)
+            label.TextColor3 = t.Text
+            label.Font = FONT_BOLD
+        else
+            paintIcon(iconObj, iconIsText, hover and t.Text or t.SubText)
+            label.TextColor3 = hover and t.Text or t.SubText
+            label.Font = FONT_MED
+        end
+    end
+
+    win._maid:Add(btn.MouseEnter:Connect(function()
+        tab._hovered = true
+        tab._paintSidebar(true)
+    end))
+    win._maid:Add(btn.MouseLeave:Connect(function()
+        tab._hovered = false
+        tab._paintSidebar(false)
+    end))
+    win._maid:Add(btn.MouseButton1Click:Connect(function()
+        if not win.Destroyed then
+            win:_selectTab(tab)
+        end
+    end))
+
+    table.insert(win._tabs, tab)
+    win._tabById[tab.ID] = tab
+    if isUser then
+        table.insert(win._allTabs, tab)
+        table.insert(win.Tabs, tab)
+    end
+
+    if win._firstTab == nil and isUser then
+        win._firstTab = tab
+    end
+
+    return tab
+end
+
+function Tab:_refreshStrip()
+    local count = #self._subs
+    local show = count > 1
+    self._strip.Visible = show
+    local offset = show and SUBTAB_HEIGHT or 0
+    self._subHolder.Position = UDim2.fromOffset(0, offset)
+    self._subHolder.Size = UDim2.new(1, 0, 1, -offset)
+    self._strip.CanvasSize = UDim2.new(0, 0, 0, 0)
+end
+
+function Tab:_updateHeader()
+    local win = self._win
+    if win.Destroyed then
+        return
+    end
+    if win._mode == "tab" and win.ActiveTab == self then
+        win:_updateHeader()
+    end
+end
+
+function Tab:_selectSub(sub: any, silent: boolean?)
+    if sub == nil or sub._page == nil then
+        return
+    end
+    if self._activeSub == sub and sub._page.Visible then
+        return
+    end
+    if self._activeSub and self._activeSub ~= sub then
+        self._activeSub._page.Visible = false
+        if self._activeSub._paintPill then
+            self._activeSub._paintPill()
+        end
+    end
+    self._activeSub = sub
+    sub._page.Visible = true
+    if sub._paintPill then
+        sub._paintPill()
+    end
+    if self == self._win.ActiveTab or silent == nil then
+        sub._page.Position = UDim2.fromOffset(0, 8)
+        TweenService:Create(sub._page, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+            Position = UDim2.fromOffset(0, 0),
+        }):Play()
+        sub._layout:Relayout(false)
+    end
+    self:_updateHeader()
+    if not silent then
+        self._win:_notifyChanged()
+    end
+end
+
+function Tab:_ensureSub(): any
+    if #self._subs == 0 then
+        local sub = SubTab.new(self._win, self, "General", "circle")
+        table.insert(self._subs, sub)
+        self:_refreshStrip()
+        self._activeSub = sub
+        sub._page.Visible = true
+        self._defaultSub = sub
+        return sub
+    end
+    return self._activeSub or self._subs[1]
+end
+
+-- Names the tab-level card grid (the implicit "General" sub-tab created the
+-- first time Tab:CreateCard / Tab:Create<Element> is called).
+function Tab:SetDefaultSubTabTitle(title: string): any
+    if self._win.Destroyed then
+        return self
+    end
+    local sub = self:_ensureSub()
+    local clean = tostring(title or ""):match("^%s*(.-)%s*$") or ""
+    if clean == "" then
+        clean = "General"
+    end
+    sub.Name = clean
+    if sub._pill then
+        sub._pill.Text = clean
+    end
+    self:_updateHeader()
+    if self == self._win.ActiveTab then
+        self._win:_updateHeader()
+    end
+    return self
+end
+
+function Tab:_makePill(sub: any)
+    if sub._pill ~= nil or sub._destroyed then
+        return
+    end
+    local strip = self._strip
+    local theme = Library._theme
+    local pill = self._win:_new("TextButton", {
+        Name = "Pill_" .. sub.ID,
+        Size = UDim2.new(0, 0, 0, 28),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundColor3 = theme.Interactive,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = sub.Name,
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        AutoButtonColor = false,
+        LayoutOrder = table.find(self._subs, sub) or #self._subs,
+        ZIndex = 7,
+    }, strip)
+    self._win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 14),
+        PaddingRight = UDim.new(0, 14),
+    }, pill)
+    self._win:_corner(pill, R_PANEL)
+    sub._pill = pill
+    sub._pillHovered = false
+
+    sub._paintPill = function()
+        local t = Library._theme
+        local active = self._activeSub == sub
+        if active then
+            pill.BackgroundColor3 = t.Accent
+            pill.BackgroundTransparency = 0
+            pill.TextColor3 = t.OnAccent
+            pill.Font = FONT_BOLD
+        else
+            pill.BackgroundColor3 = t.Interactive
+            pill.BackgroundTransparency = sub._pillHovered and 0.5 or 1
+            pill.TextColor3 = sub._pillHovered and t.Text or t.SubText
+            pill.Font = FONT_MED
+        end
+    end
+
+    self._win._maid:Add(pill.MouseEnter:Connect(function()
+        sub._pillHovered = true
+        sub._paintPill()
+    end))
+    self._win._maid:Add(pill.MouseLeave:Connect(function()
+        sub._pillHovered = false
+        sub._paintPill()
+    end))
+    self._win._maid:Add(pill.MouseButton1Click:Connect(function()
+        if not self._win.Destroyed then
+            self:_selectSub(sub)
+        end
+    end))
+end
+
+function Tab:CreateSubTab(name: string, icon: any?): any
+    if self._win.Destroyed then
+        return nil
+    end
+    local hadNone = #self._subs == 0
+    local sub = SubTab.new(self._win, self, tostring(name or "Sub Tab"), icon)
+    table.insert(self._subs, sub)
+    self:_makePill(sub)
+    -- A tab-level grid created before the first explicit sub-tab already owns
+    -- _subs[1]; give it a pill too so it stays reachable under the strip.
+    for _, existing in ipairs(self._subs) do
+        if existing._pill == nil then
+            self:_makePill(existing)
+        end
+    end
+    self:_refreshStrip()
+    if hadNone or self._activeSub == nil then
+        self:_selectSub(sub, true)
+    else
+        -- Keep the current page on screen; the new pill is ready but its grid
+        -- stays hidden until clicked.
+        sub._page.Visible = false
+        if sub._paintPill then
+            sub._paintPill()
+        end
+    end
+    self:_updateHeader()
+    self._win:_notifyChanged()
+    return sub
+end
+
+function Tab:CreateCard(title: string, opts: any?): any
+    local sub = self:_ensureSub()
+    return sub:CreateCard(title, opts)
+end
+
+function Tab:_defaultCard(): any
+    local sub = self:_ensureSub()
+    return sub:_defaultCard()
+end
+
+function Tab:_cardForElements(): any
+    return self:_defaultCard()
+end
+
+function Tab:Destroy(): ()
+    if self._destroyed then
+        return
+    end
+    self._destroyed = true
+    for i = #self._subs, 1, -1 do
+        local sub = self._subs[i]
+        self._subs[i] = nil
+        sub:Destroy()
+    end
+    if self._sidebarButton then
+        self._sidebarButton:Destroy()
+    end
+    self._page:Destroy()
+end
+
+--==================================================================================
+-- FloatingPanel — draggable HUD panel holding a detached ModuleCard
+--==================================================================================
+
+function FloatingPanel.new(win: any, card: any, storedPos: any?)
+    local theme = Library._theme
+    win._floatZ = (win._floatZ or 200) + 1
+    local z = win._floatZ
+
+    local panel = win:_new("Frame", {
+        Name = "Float_" .. card.ID,
+        Size = UDim2.fromOffset(FLOAT_WIDTH, 120),
+        BackgroundColor3 = theme.Surface,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        ZIndex = z,
+        Visible = true,
+    }, win._floatLayer)
+    win:_corner(panel, R_CARD)
+    win:_bind(panel, "BackgroundColor3", "Surface")
+    win:_bind(panel, "BackgroundTransparency", "WindowTransparency")
+    local stroke = win:_new("UIStroke", {
+        Thickness = 1,
+        Color = theme.Stroke,
+        Transparency = 0.82,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, panel)
+    win:_bind(stroke, "Color", "Stroke")
+
+    local header = win:_new("Frame", {
+        Name = "Header",
+        Size = UDim2.new(1, 0, 0, FLOAT_HEADER_HEIGHT),
+        BackgroundTransparency = 1,
+        Active = true,
+        BorderSizePixel = 0,
+        ZIndex = z + 1,
+    }, panel)
+
+    local titleLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -48, 0, FLOAT_HEADER_HEIGHT),
+        BackgroundTransparency = 1,
+        Text = card.Title,
+        Font = FONT_BOLD,
+        TextSize = 11,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = z + 2,
+    }, header)
+    win:_bind(titleLabel, "TextColor3", "Text")
+
+    local dockBtn = win:_new("TextButton", {
+        Position = UDim2.new(1, -32, 0, 5),
+        Size = UDim2.fromOffset(24, 22),
+        BackgroundColor3 = theme.Interactive,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = z + 3,
+    }, header)
+    win:_corner(dockBtn, R_CHIP)
+    local dockIcon, dockIsText = createIcon(win, dockBtn, "home", 12, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        ZIndex = z + 4,
+    })
+    paintIcon(dockIcon, dockIsText, theme.SubText)
+    dockBtn.MouseEnter:Connect(function()
+        paintIcon(dockIcon, dockIsText, themeColor("Accent"))
+        dockBtn.BackgroundTransparency = 0.55
+    end)
+    dockBtn.MouseLeave:Connect(function()
+        paintIcon(dockIcon, dockIsText, themeColor("SubText"))
+        dockBtn.BackgroundTransparency = 1
+    end)
+
+    local body = win:_new("Frame", {
+        Name = "Body",
+        Position = UDim2.fromOffset(FLOAT_PAD, FLOAT_HEADER_HEIGHT + FLOAT_PAD),
+        Size = UDim2.new(1, -FLOAT_PAD * 2, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClipsDescendants = false,
+        ZIndex = z + 1,
+    }, panel)
+
+    local self = setmetatable({
+        _win = win,
+        _card = card,
+        _panel = panel,
+        _header = header,
+        _titleLabel = titleLabel,
+        _dockBtn = dockBtn,
+        _body = body,
+        _stroke = stroke,
+        _z = z,
+        _destroyed = false,
+    }, FloatingPanel)
+
+    -- Position: stored config wins, else a cascaded spot near the top-right.
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local px, py
+    if type(storedPos) == "table" and tonumber(storedPos.X) and tonumber(storedPos.Y) then
+        px, py = tonumber(storedPos.X), tonumber(storedPos.Y)
+    elseif type(win._floatingPos[card.ID]) == "table" then
+        px, py = win._floatingPos[card.ID].X, win._floatingPos[card.ID].Y
+    else
+        local count = 0
+        for _ in pairs(win._floatingPos) do
+            count += 1
+        end
+        px = math.max(8, viewport.X - FLOAT_WIDTH - 24 - (count % 5) * 18)
+        py = 64 + (count % 6) * 22
+    end
+    px = math.clamp(px, 0, math.max(0, viewport.X - FLOAT_WIDTH))
+    py = math.clamp(py, 0, math.max(0, viewport.Y - 60))
+    panel.Position = UDim2.fromOffset(px, py)
+
+    -- Pop-in scale animation.
+    local scale = win:_new("UIScale", { Scale = 0.92 }, panel)
+    local scaleTween = TweenService:Create(scale, TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
+    scaleTween:Play()
+
+    -- Drag by header ---------------------------------------------------------------
+    local dragging = false
+    local dragStartPos = Vector2.new(0, 0)
+    local dragStartPanel = Vector2.new(0, 0)
+
+    header.InputBegan:Connect(function(input)
+        if self._destroyed then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            self:Focus()
+            dragStartPos = Vector2.new(input.Position.X, input.Position.Y)
+            dragStartPanel = Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset)
+            -- refresh viewport each drag so resolution changes are respected
+            viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or viewport
+        end
+    end)
+    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+        if self._destroyed or not dragging then
+            return
+        end
+        local isMove = input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch
+        if not isMove then
+            return
+        end
+        local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStartPos
+        local nx = math.clamp(dragStartPanel.X + delta.X, 0, math.max(0, viewport.X - panel.AbsoluteSize.X))
+        local ny = math.clamp(dragStartPanel.Y + delta.Y, 0, math.max(0, viewport.Y - FLOAT_HEADER_HEIGHT))
+        panel.Position = UDim2.fromOffset(nx, ny)
+    end))
+    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+        if self._destroyed or not dragging then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+            win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset }
+            win:_notifyChanged()
+        end
+    end))
+
+    win._maid:Add(dockBtn.MouseButton1Click:Connect(function()
+        if self._destroyed then
+            return
+        end
+        win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset }
+        card:SetFloating(false)
+    end))
+
+    win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset }
+    win._panels[card.ID] = self
+
+    return self
+end
+
+function FloatingPanel:Focus(): ()
+    if self._destroyed then
+        return
+    end
+    local win = self._win
+    win._floatZ = (win._floatZ or 200) + 1
+    local z = win._floatZ
+    self._z = z
+    self._panel.ZIndex = z
+    self._header.ZIndex = z + 1
+    self._titleLabel.ZIndex = z + 2
+    self._dockBtn.ZIndex = z + 3
+    self._body.ZIndex = z + 1
+    for _, child in ipairs(self._dockBtn:GetChildren()) do
+        if child:IsA("GuiObject") then
+            child.ZIndex = z + 4
+        end
+    end
+end
+
+function FloatingPanel:_syncSize(animate: boolean): number
+    if self._destroyed then
+        return 0
+    end
+    local card = self._card
+    local bodyH = card._collapsed and 0 or math.max(card._bodyHeight, (card._body and card._body.AbsoluteSize.Y) or 0)
+    card.frame.Size = UDim2.new(1, 0, 0, bodyH)
+    local targetH = FLOAT_HEADER_HEIGHT + FLOAT_PAD + bodyH + FLOAT_PAD
+    local panel = self._panel
+    local target = UDim2.fromOffset(FLOAT_WIDTH, targetH)
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local x = panel.Position.X.Offset
+    local y = panel.Position.Y.Offset
+    local maxY = math.max(0, viewport.Y - targetH)
+    if y > maxY then
+        y = maxY
+        panel.Position = UDim2.fromOffset(x, y)
+    end
+    if animate then
+        TweenService:Create(panel, EASE_COLLAPSE, { Size = target }):Play()
+    else
+        panel.Size = target
+    end
+    return targetH
+end
+
+function FloatingPanel:Destroy(silent: boolean): ()
+    if self._destroyed then
+        return
+    end
+    self._destroyed = true
+    local win = self._win
+    if win._panels[self._card.ID] == self then
+        win._panels[self._card.ID] = nil
+    end
+    -- Reparent the card out before destroying the panel: Destroy() locks the
+    -- Parent of every descendant, which would make the card undockable.
+    local card = self._card
+    if card and card.frame and self._panel and card.frame.Parent == self._body then
+        card.frame.Parent = win._floatLayer
+    end
+    if self._panel then
+        self._panel:Destroy()
+        self._panel = nil
+    end
+end
+
+--==================================================================================
+-- Element factory generation — Tab / SubTab / ModuleCard all expose Create<X>
+--==================================================================================
+
+local ELEMENT_KINDS = {
+    "Section", "Divider", "Label", "Paragraph", "Stat", "ProgressBar", "Console",
+    "Button", "Toggle", "Slider", "Dropdown", "Input", "Keybind", "ColorPicker",
+}
+
+local function attachElementFactories(cls: any)
+    for _, kind in ipairs(ELEMENT_KINDS) do
+        cls["Create" .. kind] = function(self: any, ...: any)
+            if self._destroyed then
+                return nil
+            end
+            local card = self:_cardForElements()
+            if not card then
+                return nil
+            end
+            local win = self._win or card._win
+            return Elements[kind](win, card, ...)
+        end
+    end
+end
+
+attachElementFactories(Tab)
+attachElementFactories(SubTab)
+attachElementFactories(ModuleCard)
+
+--==================================================================================
+-- Element builders: shared helpers
+--==================================================================================
+
+local function formatNumber(n: number): string
+    if math.abs(n - math.floor(n + 0.5)) < 1e-9 then
+        local rounded = math.floor(n + 0.5)
+        if rounded == 0 then
+            return "0"
+        end
+        return tostring(rounded)
+    end
+    local text = string.format("%.4f", n)
+    text = text:gsub("0+$", ""):gsub("%.$", "")
+    if text == "-0" or text == "" then
+        return "0"
+    end
+    return text
+end
+
+-- 9-slice plate over a control surface. bindKey keeps the tint on a theme token;
+-- omit bindKey when the caller paints ImageColor3 from a live state (hover/toggle).
+local function attachPlate(win: any, parent: Instance, key: string, props: { [string]: any }?, bindKey: string?)
+    local plate = createAssetImage(win, parent, key, props)
+    -- Plates default to a neutral tint in the manifest, so createAssetImage never
+    -- fires its tint callback for them; bind the token here so theme switches land.
+    if plate and bindKey then
+        win:_bind(plate, "ImageColor3", bindKey)
+    end
+    return plate
+end
+
+-- Lifts a card between Elevated (rest) and Interactive (hover) on both the
+-- procedural frame fill and the 9-slice plate when the asset pack resolves.
+local function tintCard(card: Instance, plate: Instance?, key: string)
+    local color = themeColor(key)
+    card.BackgroundColor3 = color
+    if plate then
+        plate.ImageColor3 = color
+    end
+end
+
+-- Flat Oasis-style control card: sits one step above the module card fill so
+-- nested controls read as tiles, not cutouts. Returns (card, nil).
+local function makeCard(win: any, tab: any, height: number, parentOverride: Instance?)
+    local theme = Library._theme
+    local parent = parentOverride or tab._page
+    local card = win:_new("Frame", {
+        Size = UDim2.new(1, 0, 0, height),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        LayoutOrder = win:_order(tab._page),
+        ClipsDescendants = false,
+        ZIndex = 6,
+    }, parent)
+    win:_corner(card, R_CARD)
+    win:_stroke(card, 1)
+    win:_bind(card, "BackgroundColor3", "Elevated")
+    return card, nil
+end
+
+local function makeNameLabel(win: any, card: Instance, text: string, widthOffset: number?, headerHeight: number?)
+    local label = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(SPACE_3, 0),
+        Size = headerHeight and UDim2.new(1, -(widthOffset or 24), 0, headerHeight) or UDim2.new(1, -(widthOffset or 24), 1, 0),
+        BackgroundTransparency = 1,
+        Text = text,
+        Font = FONT_MED,
+        TextSize = TEXT_SIZE.Control,
+        TextColor3 = themeColor("Text"),
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+    win:_bind(label, "TextColor3", "Text")
+    return label
+end
+
+local function initElement(el: any, win: any, tab: any, searchable: boolean?)
+    el._win = win
+    el._tab = tab
+    el._origin = el.Container and el.Container.Parent or tab._page
+    el._searchable = (searchable ~= false) and tab._isUserTab == true and el.Container ~= nil
+    el._destroyed = false
+    el.Destroy = function()
+        if el._destroyed then
+            return
+        end
+        el._destroyed = true
+        if el.Container and el.Container.Parent then
+            el.Container:Destroy()
+        end
+        if el.Flag and Library._elementsByFlag[el.Flag] == el then
+            Library._elementsByFlag[el.Flag] = nil
+        end
+    end
+    table.insert(win._elements, el)
+    table.insert(tab._elements, el)
+    if el.Flag then
+        Library._elementsByFlag[el.Flag] = el
+    end
+    if tab._onElementAdded then
+        tab:_onElementAdded(el)
+    end
+    if win.ActiveTab == tab then
+        win:_updateTabCaption()
+    end
+    return el
+end
+
+--==================================================================================
+-- Section / Divider / Label / Paragraph
+--==================================================================================
+
+function Elements.Section(win, tab, name: string)
+    local theme = Library._theme
+    local holder = win:_new("Frame", {
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundTransparency = 1,
+        LayoutOrder = win:_order(tab._page),
+        ZIndex = 6,
+    }, tab._page)
+    local accent = win:_new("Frame", {
+        Position = UDim2.new(0, 2, 0.5, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        Size = UDim2.fromOffset(5, 5),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, holder)
+    win:_corner(accent, 2)
+    win:_bind(accent, "BackgroundColor3", "Accent")
+    local label = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(15, 0),
+        Size = UDim2.new(1, -18, 1, 0),
+        BackgroundTransparency = 1,
+        Text = string.upper(tostring(name or "Section")),
+        Font = FONT_BOLD,
+        TextSize = TEXT_SIZE.Section - 1,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, holder)
+    win:_bind(label, "TextColor3", "SubText")
+
+    -- Fading hairline trailing the label: measures the text so the rule starts
+    -- a fixed 12 px after the last glyph, never runs under it.
+    local rule = win:_new("Frame", {
+        Position = UDim2.new(0, 60, 0.5, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        Size = UDim2.new(0, 0, 0, 1),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = theme.StrokeTransparency + 0.1,
+        BorderSizePixel = 0,
+        ZIndex = 6,
+    }, holder)
+    win:_bind(rule, "BackgroundColor3", "Stroke")
+    win:_new("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, rule)
+    local RULE_FALLBACK = WINDOW_WIDTH - SIDEBAR_WIDTH - 20 - 16 - 14
+    local function layoutRule(text: string)
+        local width = 56
+        local ok, bounds = pcall(function()
+            return TextService:GetTextSize(text, TEXT_SIZE.Section - 1, FONT_BOLD, Vector2.new(10000, 100))
+        end)
+        if ok and bounds and typeof(bounds) == "Vector2" then
+            width = bounds.X
+        end
+        -- The rule tracks the live holder width so it fits a two-column module
+        -- card as cleanly as the old full-width page.
+        local holderW = holder.AbsoluteSize.X
+        local maxW = holderW > 32 and (holderW - 20) or RULE_FALLBACK
+        local x = 15 + width + 12
+        local remaining = maxW - x
+        if remaining < 16 then
+            rule.Visible = false
+            return
+        end
+        rule.Visible = true
+        rule.Position = UDim2.new(0, x, 0.5, 0)
+        rule.Size = UDim2.new(0, remaining, 0, 1)
+    end
+    layoutRule(label.Text)
+    win._maid:Add(holder:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if holder.Parent then
+            layoutRule(label.Text)
+        end
+    end))
+
+    table.insert(tab._decor, holder)
+    local el: any = {
+        Container = holder,
+        Name = tostring(name or "Section"),
+    }
+    el.Set = function(self, newName: string)
+        if self._destroyed then
+            return
+        end
+        local text = tostring(newName or "")
+        label.Text = string.upper(text)
+        self.Name = text
+        layoutRule(label.Text)
+    end
+    el.Destroy = function()
+        if holder.Parent then
+            holder:Destroy()
+        end
+    end
+    return el
+end
+
+function Elements.Divider(win, tab)
+    local theme = Library._theme
+    local holder = win:_new("Frame", {
+        Size = UDim2.new(1, 0, 0, 9),
+        BackgroundTransparency = 1,
+        LayoutOrder = win:_order(tab._page),
+        ZIndex = 6,
+    }, tab._page)
+    local line = win:_new("Frame", {
+        Position = UDim2.new(0, 4, 0.5, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        Size = UDim2.new(1, -8, 0, 1),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = theme.StrokeTransparency + 0.03,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, holder)
+    win:_bind(line, "BackgroundColor3", "Stroke")
+    table.insert(tab._decor, holder)
+    return {
+        Container = holder,
+        Destroy = function()
+            if holder.Parent then
+                holder:Destroy()
+            end
+        end,
+    }
+end
+
+function Elements.Label(win, tab, text: string, icon: any?)
+    local theme = Library._theme
+    local holder = win:_new("Frame", {
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundTransparency = 1,
+        LayoutOrder = win:_order(tab._page),
+        ZIndex = 6,
+    }, tab._page)
+
+    local textX = 2
+    if icon ~= nil then
+        local iconObj, isText, tintKey = createIcon(Library, holder, icon, 16, {
+            Position = UDim2.new(0, 10, 0.5, 0),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 7,
+        })
+        if isText then
+            win:_bind(iconObj, "TextColor3", "SubText")
+        elseif tintKey then
+            win:_bind(iconObj, "ImageColor3", tintKey)
+        end
+        textX = 24
+    end
+
+    local label = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(textX, 0),
+        Size = UDim2.new(1, -(textX + 2), 1, 0),
+        BackgroundTransparency = 1,
+        Text = tostring(text or ""),
+        Font = FONT,
+        TextSize = TEXT_SIZE.Body,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, holder)
+    win:_bind(label, "TextColor3", "Text")
+
+    local el: any = {
+        Container = holder,
+        Name = tostring(text or "Label"),
+        Set = function(self, value: string)
+            if self._destroyed then
+                return
+            end
+            label.Text = tostring(value or "")
+            self.Name = label.Text
+        end,
+    }
+    return initElement(el, win, tab, true)
+end
+
+-- Card width (page 612 minus page padding 36) minus the card's own 24px inset.
+-- Must match the live label width or wrapped paragraphs mis-size their cards.
+local PARAGRAPH_TEXT_WIDTH = WINDOW_WIDTH - SIDEBAR_WIDTH - 20 - 16 - 24
+
+local function measureWrapped(text: string, size: number, width: number): number
+    if text == "" then
+        return 0
+    end
+    local ok, bounds = pcall(function()
+        return TextService:GetTextSize(text, size, FONT, Vector2.new(width, 10000))
+    end)
+    if ok and bounds and typeof(bounds) == "Vector2" then
+        return math.max(16, math.ceil(bounds.Y))
+    end
+    return 32
+end
+
+function Elements.Paragraph(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Title or "")
+    local content = tostring(opts.Content or "")
+    local titleH = title ~= "" and 18 or 0
+
+    local card = makeCard(win, tab, 14 + titleH + 18 + 14)
+    local function liveContentWidth(): number
+        local w = card.AbsoluteSize.X
+        if w > 24 then
+            return w - 24
+        end
+        return PARAGRAPH_TEXT_WIDTH
+    end
+    local contentH = measureWrapped(content, 12, liveContentWidth())
+    card.Size = UDim2.new(1, 0, 0, 14 + titleH + ((titleH > 0 and contentH > 0) and 4 or 0) + contentH + 14)
+    local y = 12
+    local titleLabel = nil
+    if title ~= "" then
+        titleLabel = win:_new("TextLabel", {
+            Position = UDim2.fromOffset(12, y),
+            Size = UDim2.new(1, -24, 0, titleH),
+            BackgroundTransparency = 1,
+            Text = title,
+            Font = FONT_BOLD,
+            TextSize = 13,
+            TextColor3 = theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 7,
+        }, card)
+        win:_bind(titleLabel, "TextColor3", "Text")
+        y += titleH + 4
+    end
+    local contentLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(12, y),
+        Size = UDim2.new(1, -24, 0, contentH),
+        BackgroundTransparency = 1,
+        Text = content,
+        Font = FONT,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        ZIndex = 7,
+    }, card)
+    win:_bind(contentLabel, "TextColor3", "SubText")
+
+    local el: any = {
+        Container = card,
+        Name = title ~= "" and title or (content ~= "" and content:sub(1, 24) or "Paragraph"),
+        Set = function(self, value: string)
+            if self._destroyed then
+                return
+            end
+            content = tostring(value or "")
+            if title == "" then
+                self.Name = content ~= "" and content:sub(1, 24) or "Paragraph"
+            end
+            local newContentH = measureWrapped(content, 12, liveContentWidth())
+            contentLabel.Text = content
+            contentLabel.Size = UDim2.new(1, -24, 0, newContentH)
+            card.Size = UDim2.new(1, 0, 0, 14 + titleH + ((titleH > 0 and newContentH > 0) and 4 or 0) + newContentH + 14)
+        end,
+    }
+    win._maid:Add(card:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if el._destroyed or not card.Parent then
+            return
+        end
+        local h = measureWrapped(content, 12, liveContentWidth())
+        if h ~= contentH then
+            contentH = h
+            contentLabel.Size = UDim2.new(1, -24, 0, h)
+            card.Size = UDim2.new(1, 0, 0, 14 + titleH + ((titleH > 0 and h > 0) and 4 or 0) + h + 14)
+        end
+    end))
+    return initElement(el, win, tab, true)
+end
+
+--==================================================================================
+-- Stat
+--==================================================================================
+
+function Elements.Stat(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local card = makeCard(win, tab, 44)
+    local title = tostring(opts.Name or "Stat")
+    makeNameLabel(win, card, title, 140)
+
+    local trendText = opts.Trend and tostring(opts.Trend) or ""
+    local trendLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -12, 0.5, 0),
+        Size = UDim2.fromOffset(90, 16),
+        BackgroundTransparency = 1,
+        Text = trendText,
+        Font = FONT_CODE,
+        TextSize = 11,
+        TextColor3 = theme.Accent,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+
+    local valueLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -12, 0.5, 0),
+        Size = UDim2.fromOffset(130, 18),
+        BackgroundTransparency = 1,
+        Text = tostring(opts.Value or ""),
+        Font = FONT_CODE,
+        TextSize = 13,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+    win:_bind(valueLabel, "TextColor3", "Text")
+
+    -- Value then delta, flush right: measure both strings so the pair reads as
+    -- one figure with a delta and never overlaps when the value grows.
+    local function measureStatText(text: string, size: number): number
+        if text == "" then
+            return 0
+        end
+        local ok, bounds = pcall(function()
+            return TextService:GetTextSize(text, size, FONT_CODE, Vector2.new(10000, 100))
+        end)
+        if ok and bounds and typeof(bounds) == "Vector2" then
+            return bounds.X
+        end
+        return 0
+    end
+    local function layoutTrend()
+        local valueW = measureStatText(valueLabel.Text, 13)
+        local trendW = measureStatText(trendLabel.Text, 11)
+        local trendBox = trendW > 0 and math.ceil(trendW) or 0
+        local gap = trendBox > 0 and 8 or 0
+        trendLabel.Visible = trendBox > 0
+        trendLabel.Size = UDim2.fromOffset(math.max(1, trendBox), 16)
+        trendLabel.Position = UDim2.new(1, -12, 0.5, 0)
+        valueLabel.Position = UDim2.new(1, -(12 + trendBox + gap), 0.5, 0)
+        valueLabel.Size = UDim2.fromOffset(math.max(130, math.ceil(valueW) + 8), 18)
+    end
+    layoutTrend()
+
+    local function paintTrend()
+        if not trendLabel.Parent then
+            return
+        end
+        local negative = trendText:sub(1, 1) == "-"
+        trendLabel.TextColor3 = negative and themeColor("Danger") or themeColor("Accent")
+    end
+    paintTrend()
+    win:_listen(paintTrend)
+
+    local el: any = {
+        Container = card,
+        Name = title,
+        Set = function(self, value: any, trend: any?)
+            if self._destroyed then
+                return
+            end
+            valueLabel.Text = tostring(value)
+            if trend ~= nil then
+                trendText = tostring(trend)
+                trendLabel.Text = trendText
+                paintTrend()
+            end
+            layoutTrend()
+        end,
+    }
+    return initElement(el, win, tab, true)
+end
+
+--==================================================================================
+-- ProgressBar
+--==================================================================================
+
+function Elements.ProgressBar(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Progress")
+    local maxValue = tonumber(opts.MaxValue) or 100
+    if maxValue <= 0 then
+        maxValue = 100
+    end
+    local suffix = tostring(opts.Suffix or "")
+    local current = math.clamp(tonumber(opts.CurrentValue) or 0, 0, maxValue)
+    local flag = opts.Flag
+    local percent = math.clamp(current / maxValue, 0, 1)
+
+    local card = makeCard(win, tab, 56)
+    makeNameLabel(win, card, title, 148)
+
+    local valueLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -12, 0, 9),
+        Size = UDim2.fromOffset(130, 18),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT_CODE,
+        TextSize = 11,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+    win:_bind(valueLabel, "TextColor3", "SubText")
+
+    local track = win:_new("Frame", {
+        Position = UDim2.fromOffset(12, 37),
+        Size = UDim2.new(1, -24, 0, 6),
+        BackgroundColor3 = theme.Interactive,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, card)
+    win:_corner(track, 3)
+    win:_bind(track, "BackgroundColor3", "Interactive")
+
+    local fill = win:_new("Frame", {
+        Size = UDim2.new(percent, 0, 1, 0),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        ZIndex = 8,
+    }, track)
+    win:_corner(fill, 3)
+    win:_bind(fill, "BackgroundColor3", "Accent")
+
+    local function paintLabel()
+        valueLabel.Text = (`{formatNumber(current)} / {formatNumber(maxValue)}{suffix}`)
+    end
+    paintLabel()
+    if flag then
+        Library.Flags[flag] = current
+    end
+
+    local function setValue(value: any, silent: boolean)
+        local numeric = tonumber(value)
+        if numeric == nil then
+            return
+        end
+        current = math.clamp(numeric, 0, maxValue)
+        percent = math.clamp(current / maxValue, 0, 1)
+        local targetSize = UDim2.new(percent, 0, 1, 0)
+        if silent then
+            fill.Size = targetSize
+        else
+            local tween = TweenService:Create(
+                fill,
+                TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Size = targetSize }
+            )
+            tween:Play()
+        end
+        paintLabel()
+        if flag then
+            Library.Flags[flag] = current
+        end
+        if not silent then
+            win:_notifyChanged()
+            if type(opts.Callback) == "function" then
+                safeCall(opts.Callback, current)
+            end
+        end
+    end
+
+    local el: any = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+        Set = function(self, value: any)
+            if self._destroyed then
+                return
+            end
+            setValue(value, false)
+        end,
+        _silentSet = function(value: any)
+            setValue(value, true)
+        end,
+    }
+    return initElement(el, win, tab, true)
+end
+
+--==================================================================================
+-- Console
+--==================================================================================
+
+function Elements.Console(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Console")
+    local maxLines = math.max(1, math.floor(tonumber(opts.MaxLines) or 100))
+
+    local card = makeCard(win, tab, 178)
+    makeNameLabel(win, card, title, 80, 38)
+
+    local clearBtn = win:_new("TextButton", {
+        Position = UDim2.new(1, -58, 0, 10),
+        Size = UDim2.fromOffset(46, 24),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        Text = "",
+        Font = FONT_MED,
+        TextSize = TEXT_SIZE.Caption,
+        TextColor3 = theme.Text,
+        AutoButtonColor = false,
+        ZIndex = 7,
+    }, card)
+    win:_corner(clearBtn, R_CHIP)
+    win:_stroke(clearBtn, 1)
+    local clearHovered = false
+    local clearPressed = false
+    win:_bind(clearBtn, "BackgroundColor3", "Elevated")
+    local clearLabel = win:_new("TextLabel", {
+        Position = UDim2.fromScale(0, 0),
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Text = "Clear",
+        Font = FONT_MED,
+        TextSize = TEXT_SIZE.Caption,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 8,
+    }, clearBtn)
+    win:_bind(clearLabel, "TextColor3", "Text")
+    local function paintClear()
+        if not clearBtn.Parent then
+            return
+        end
+        local t = Library._theme
+        local fill = clearPressed and t.Interactive:Lerp(t.Shadow, 0.12) or (clearHovered and t.Interactive or t.Elevated)
+        clearBtn.BackgroundColor3 = fill
+        clearBtn.TextColor3 = t.Text
+        clearLabel.TextColor3 = t.Text
+    end
+    win:_listen(paintClear)
+    paintClear()
+    win._maid:Add(clearBtn.MouseEnter:Connect(function()
+        clearHovered = true
+        paintClear()
+    end))
+    win._maid:Add(clearBtn.MouseLeave:Connect(function()
+        clearHovered = false
+        clearPressed = false
+        paintClear()
+    end))
+    win._maid:Add(clearBtn.MouseButton1Down:Connect(function()
+        clearPressed = true
+        paintClear()
+    end))
+    win._maid:Add(clearBtn.MouseButton1Up:Connect(function()
+        clearPressed = false
+        paintClear()
+    end))
+
+    local logFrame = win:_new("ScrollingFrame", {
+        Position = UDim2.fromOffset(12, 34),
+        Size = UDim2.new(1, -24, 0, 130),
+        BackgroundColor3 = theme.Input,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = theme.Interactive,
+        ClipsDescendants = true,
+        ZIndex = 7,
+    }, card)
+    win:_corner(logFrame, 6)
+    win:_bind(logFrame, "BackgroundColor3", "Input")
+    win:_bind(logFrame, "ScrollBarImageColor3", "Interactive")
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 2),
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+    }, logFrame)
+    win:_new("UIPadding", {
+        PaddingTop = UDim.new(0, 6),
+        PaddingBottom = UDim.new(0, 6),
+        PaddingLeft = UDim.new(0, 8),
+        PaddingRight = UDim.new(0, 8),
+    }, logFrame)
+
+    local lines = {}
+    local lineOrder = 0
+    local VALID_COLOR_KEYS = { SubText = true, Text = true, Accent = true, Danger = true }
+
+    local function scrollToBottom()
+        task.defer(function()
+            if not logFrame.Parent then
+                return
+            end
+            pcall(function()
+                local canvasY = logFrame.AbsoluteCanvasSize.Y
+                local windowY = logFrame.AbsoluteWindowSize.Y
+                logFrame.CanvasPosition = Vector2.new(0, math.max(0, canvasY - windowY))
+            end)
+        end)
+    end
+
+    local function logLine(text: string, colorKey: string?)
+        if not logFrame.Parent then
+            return
+        end
+        local key = type(colorKey) == "string" and VALID_COLOR_KEYS[colorKey] and colorKey or "SubText"
+        local stamp = os.date("%H:%M:%S")
+        local full = `[{stamp}] {text}`
+        lineOrder += 1
+        local label = win:_new("TextLabel", {
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            Text = full,
+            Font = FONT_CODE,
+            TextSize = 11,
+            TextColor3 = theme[key],
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            LayoutOrder = lineOrder,
+            ZIndex = 8,
+        }, logFrame)
+        win:_bind(label, "TextColor3", key)
+        table.insert(lines, label)
+        while #lines > maxLines do
+            local oldest = table.remove(lines, 1)
+            if oldest and oldest.Parent then
+                oldest:Destroy()
+            end
+        end
+        scrollToBottom()
+    end
+
+    local function clearLines()
+        for _, label in ipairs(lines) do
+            if label.Parent then
+                label:Destroy()
+            end
+        end
+        table.clear(lines)
+        if logFrame.Parent then
+            logFrame.CanvasPosition = Vector2.new(0, 0)
+        end
+    end
+
+    win._maid:Add(clearBtn.MouseButton1Click:Connect(clearLines))
+
+    local el: any = {
+        Container = card,
+        Name = title,
+        Log = function(self, text: any, colorKey: string?)
+            if self._destroyed then
+                return
+            end
+            local raw = tostring(text or "")
+            for piece in (raw .. "\n"):gmatch("(.-)\n") do
+                if piece ~= "" then
+                    logLine(piece, colorKey)
+                end
+            end
+        end,
+        Clear = function(self)
+            if self._destroyed then
+                return
+            end
+            clearLines()
+        end,
+    }
+    return initElement(el, win, tab, true)
+end
+
+--==================================================================================
+-- Button
+--==================================================================================
+
+function Elements.Button(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Button")
+    local styleIn = type(opts.Style) == "string" and opts.Style:lower() or "default"
+    local style = (styleIn == "primary" and "Primary") or (styleIn == "danger" and "Danger") or "Default"
+    local disabled = opts.Disabled == true
+
+    local btn = win:_new("TextButton", {
+        Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = theme.Elevated,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = win:_order(tab._page),
+        ZIndex = 6,
+    }, tab._page)
+    win:_corner(btn, R_CARD)
+    local stroke = win:_stroke(btn, 1)
+
+    -- Flat centered button: accent primary, elevated default, danger wash.
+    local label = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -24, 1, 0),
+        BackgroundTransparency = 1,
+        Text = title,
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 8,
+    }, btn)
+
+    local scale = win:_new("UIScale", { Scale = 1 }, btn)
+
+    local el: any = {
+        Container = btn,
+        Name = title,
+        Callback = opts.Callback,
+        Set = function() end,
+    }
+    initElement(el, win, tab, true)
+
+    local hovered = false
+    local pressed = false
+
+    local function blend(a: Color3, b: Color3, t: number): Color3
+        return Color3.new(a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t)
+    end
+
+    local function paint()
+        if el._destroyed then
+            return
+        end
+        local current = Library._theme
+        local fill, textColor
+        if style == "Primary" then
+            textColor = current.OnAccent
+            fill = current.Accent
+            if hovered then
+                fill = blend(fill, current.Text, 0.1)
+            end
+            if pressed then
+                fill = blend(fill, current.Shadow, 0.18)
+            end
+        elseif style == "Danger" then
+            textColor = current.Danger
+            fill = current.Elevated
+            if hovered then
+                fill = blend(fill, current.Danger, 0.16)
+            end
+            if pressed then
+                fill = blend(fill, current.Danger, 0.28)
+            end
+        else
+            textColor = current.Text
+            fill = current.Elevated
+            if hovered then
+                fill = current.Interactive
+            end
+            if pressed then
+                fill = blend(current.Interactive, current.Shadow, 0.25)
+            end
+        end
+        if disabled then
+            textColor = current.SubText
+        end
+        btn.BackgroundColor3 = fill
+        btn.BackgroundTransparency = disabled and 0.45 or 0
+        label.TextColor3 = textColor
+        label.TextTransparency = disabled and 0.45 or 0
+        stroke.Color = style == "Danger" and current.Danger or current.Stroke
+        stroke.Transparency = style == "Primary" and 1
+            or (hovered and math.max(0, current.StrokeTransparency - 0.08) or current.StrokeTransparency)
+    end
+    win:_listen(paint)
+    paint()
+
+    local function tweenScale(target: number, duration: number)
+        local tween = TweenService:Create(
+            scale,
+            TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+            { Scale = target }
+        )
+        win._maid:Add(tween)
+        tween:Play()
+    end
+
+    win._maid:Add(btn.MouseEnter:Connect(function()
+        if disabled then
+            return
+        end
+        hovered = true
+        paint()
+    end))
+    win._maid:Add(btn.MouseLeave:Connect(function()
+        hovered = false
+        pressed = false
+        tweenScale(1, MOTION.Release)
+        paint()
+    end))
+    win._maid:Add(btn.MouseButton1Down:Connect(function()
+        if disabled then
+            return
+        end
+        pressed = true
+        tweenScale(PRESS_SCALE, MOTION.Press)
+        paint()
+    end))
+    win._maid:Add(btn.MouseButton1Up:Connect(function()
+        pressed = false
+        tweenScale(1, MOTION.Release)
+        paint()
+    end))
+    win._maid:Add(btn.MouseButton1Click:Connect(function()
+        if el._destroyed or disabled then
+            return
+        end
+        win:_notifyChanged()
+        safeCall(opts.Callback)
+    end))
+    return el
+end
+
+function Elements.Toggle(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Toggle")
+    local flag = opts.Flag
+    local value = opts.CurrentValue == true
+
+    local card, cardPlate = makeCard(win, tab, 44)
+    makeNameLabel(win, card, title, 76)
+
+    -- Oasis pill switch: 34x18 track, 12px knob, 3px inset.
+    local track = win:_new("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -SPACE_3, 0.5, 0),
+        Size = UDim2.fromOffset(34, 18),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, card)
+    win:_corner(track, R_PANEL)
+    local trackStroke = win:_stroke(track, 1)
+
+    local knob = win:_new("Frame", {
+        Position = UDim2.fromOffset(3, 3),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundColor3 = theme.Knob,
+        BorderSizePixel = 0,
+        ZIndex = 8,
+    }, track)
+    win:_corner(knob, R_PANEL)
+    win:_bind(knob, "BackgroundColor3", "Knob")
+
+    local hit = win:_new("TextButton", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, card)
+
+    local hovered = false
+    local pressed = false
+
+    local function paintHover()
+        if not card.Parent then
+            return
+        end
+        local t = Library._theme
+        if pressed then
+            local base = t.Elevated
+            local fill = Color3.new(
+                base.R + (t.Interactive.R - base.R) * 0.5,
+                base.G + (t.Interactive.G - base.G) * 0.5,
+                base.B + (t.Interactive.B - base.B) * 0.5
+            )
+            card.BackgroundColor3 = fill
+            if cardPlate then
+                cardPlate.ImageColor3 = fill
+            end
+            return
+        end
+        tintCard(card, cardPlate, hovered and "Interactive" or "Elevated")
+    end
+
+    local function paint(animated: boolean)
+        local t = Library._theme
+        -- On light surfaces a white knob needs a deeper off-track to stay legible.
+        local bgLum = t.Background.R * 0.299 + t.Background.G * 0.587 + t.Background.B * 0.114
+        local offTrack = bgLum > 0.6 and t.Elevated:Lerp(t.SubText, 0.55) or t.Elevated
+        local trackColor = value and t.Accent or offTrack
+        local targetPos = UDim2.fromOffset(value and 19 or 3, 3)
+        local targetStroke = value and 1 or t.StrokeTransparency
+        if animated then
+            TweenService:Create(
+                track,
+                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { BackgroundColor3 = trackColor }
+            ):Play()
+            TweenService:Create(
+                trackStroke,
+                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Transparency = targetStroke }
+            ):Play()
+            TweenService:Create(
+                knob,
+                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Position = targetPos }
+            ):Play()
+        else
+            track.BackgroundColor3 = trackColor
+            trackStroke.Transparency = targetStroke
+            knob.Position = targetPos
+        end
+    end
+
+    paint(false)
+    paintHover()
+    win:_listen(function()
+        paint(false)
+        paintHover()
+    end)
+
+    if flag then
+        Library.Flags[flag] = value
+    end
+
+    local function setValue(raw: any, silent: boolean)
+        local newValue = raw == true
+        local changed = newValue ~= value
+        value = newValue
+        paint(not silent)
+        if flag then
+            Library.Flags[flag] = value
+        end
+        if not silent and changed then
+            win:_notifyChanged()
+            if type(opts.Callback) == "function" then
+                safeCall(opts.Callback, value)
+            end
+        end
+    end
+
+    local el: any = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+        Set = function(self, raw: any)
+            if self._destroyed then
+                return
+            end
+            setValue(raw, false)
+        end,
+        Get = function()
+            return value
+        end,
+        _silentSet = function(raw: any)
+            setValue(raw, true)
+        end,
+    }
+    initElement(el, win, tab, true)
+
+    win._maid:Add(hit.MouseEnter:Connect(function()
+        hovered = true
+        paintHover()
+    end))
+    win._maid:Add(hit.MouseLeave:Connect(function()
+        hovered = false
+        pressed = false
+        paintHover()
+    end))
+    win._maid:Add(hit.MouseButton1Down:Connect(function()
+        pressed = true
+        paintHover()
+    end))
+    win._maid:Add(hit.MouseButton1Up:Connect(function()
+        pressed = false
+        paintHover()
+    end))
+    win._maid:Add(hit.MouseButton1Click:Connect(function()
+        if el._destroyed then
+            return
+        end
+        setValue(not value, false)
+    end))
+    return el
+end
+
+--==================================================================================
+-- Slider
+--==================================================================================
+
+function Elements.Slider(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Slider")
+    local range = type(opts.Range) == "table" and opts.Range or { 0, 100 }
+    local minValue = tonumber(range[1]) or 0
+    local maxValue = tonumber(range[2]) or 100
+    if maxValue <= minValue then
+        maxValue = minValue + 1
+    end
+    local increment = tonumber(opts.Increment) or 1
+    if increment <= 0 then
+        increment = 1
+    end
+    local suffix = tostring(opts.Suffix or "")
+    local flag = opts.Flag
+
+    local function clampToStep(raw: any): number
+        local numeric = math.clamp(tonumber(raw) or minValue, minValue, maxValue)
+        local steps = math.floor((numeric - minValue) / increment + 0.5)
+        local snapped = minValue + steps * increment
+        if snapped > maxValue + 1e-9 then
+            snapped = maxValue
+        end
+        snapped = math.floor(snapped * 1e9 + 0.5) / 1e9
+        return math.clamp(snapped, minValue, maxValue)
+    end
+
+    local current = clampToStep(tonumber(opts.CurrentValue) or minValue)
+
+    local card, cardPlate = makeCard(win, tab, 56)
+    makeNameLabel(win, card, title, 112)
+
+    local valueLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -SPACE_3, 0, SPACE_2),
+        Size = UDim2.fromOffset(90, 18),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT_CODE,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+    win:_bind(valueLabel, "TextColor3", "SubText")
+
+    local track = win:_new("Frame", {
+        Position = UDim2.fromOffset(SPACE_3, 39),
+        Size = UDim2.new(1, -24, 0, 4),
+        BackgroundColor3 = theme.Interactive,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, card)
+    win:_corner(track, 2)
+    win:_bind(track, "BackgroundColor3", "Interactive")
+
+    local fill = win:_new("Frame", {
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        ZIndex = 8,
+    }, track)
+    win:_corner(fill, 2)
+    win:_bind(fill, "BackgroundColor3", "Accent")
+
+    -- Round white thumb with an accent ring; no bevel plates.
+    local handle = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 0, 0, 41),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundColor3 = theme.Knob,
+        BorderSizePixel = 0,
+        ZIndex = 9,
+    }, card)
+    win:_corner(handle, R_PANEL)
+    win:_bind(handle, "BackgroundColor3", "Knob")
+    local handleRing = win:_new("UIStroke", {
+        Thickness = 2,
+        Color = theme.Accent,
+        Transparency = 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, handle)
+
+    local hit = win:_new("TextButton", {
+        Position = UDim2.fromOffset(SPACE_3, 28),
+        Size = UDim2.new(1, -24, 0, 26),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, card)
+
+    local hovered = false
+    local dragging = false
+    local function paintHover()
+        if not card.Parent then
+            return
+        end
+        tintCard(card, cardPlate, hovered and "Interactive" or "Elevated")
+    end
+
+    local function paint(animate: boolean)
+        local t = Library._theme
+        local percent = (current - minValue) / (maxValue - minValue)
+        local targetSize = UDim2.new(percent, 0, 1, 0)
+        local targetPos = UDim2.new(percent, 0, 0, 41)
+        if animate then
+            TweenService:Create(
+                fill,
+                TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Size = targetSize }
+            ):Play()
+            TweenService:Create(
+                handle,
+                TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Position = targetPos }
+            ):Play()
+        else
+            fill.Size = targetSize
+            handle.Position = targetPos
+        end
+        local active = hovered or dragging
+        handle.Size = active and UDim2.fromOffset(14, 14) or UDim2.fromOffset(12, 12)
+        handleRing.Transparency = active and 0 or 0.25
+        valueLabel.Text = `{formatNumber(current)}{suffix}`
+    end
+
+    paint(false)
+    paintHover()
+    win:_listen(function()
+        paint(false)
+        paintHover()
+    end)
+
+    if flag then
+        Library.Flags[flag] = current
+    end
+
+    local function setValue(raw: any, silent: boolean)
+        local snapped = clampToStep(raw)
+        local changed = snapped ~= current
+        current = snapped
+        -- During a drag the handle must track the pointer on the same frame; a
+        -- 0.12s tween per mouse move stacks and leaves the thumb trailing behind.
+        paint(not silent and not dragging)
+        if flag then
+            Library.Flags[flag] = current
+        end
+        if not silent and changed then
+            win:_notifyChanged()
+            if type(opts.Callback) == "function" then
+                safeCall(opts.Callback, current)
+            end
+        end
+    end
+
+    local el: any = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+        Set = function(self, raw: any)
+            if self._destroyed then
+                return
+            end
+            setValue(raw, false)
+        end,
+        Get = function()
+            return current
+        end,
+        _silentSet = function(raw: any)
+            setValue(raw, true)
+        end,
+    }
+    initElement(el, win, tab, true)
+
+    local function updateFromInput(input: InputObject)
+        local abs = hit.AbsolutePosition
+        local width = hit.AbsoluteSize.X
+        if width <= 0 then
+            return
+        end
+        local percent = math.clamp((input.Position.X - abs.X) / width, 0, 1)
+        setValue(clampToStep(minValue + (maxValue - minValue) * percent), false)
+    end
+
+    win._maid:Add(hit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            paint(false)
+            updateFromInput(input)
+        end
+    end))
+    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+        if not dragging or el._destroyed then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            updateFromInput(input)
+        end
+    end))
+    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if dragging then
+                dragging = false
+                paint(false)
+            end
+        end
+    end))
+    win._maid:Add(hit.MouseEnter:Connect(function()
+        hovered = true
+        paintHover()
+        paint(false)
+    end))
+    win._maid:Add(hit.MouseLeave:Connect(function()
+        hovered = false
+        paintHover()
+        paint(false)
+    end))
+
+    return el
+end
+
+--==================================================================================
+-- Input
+--==================================================================================
+
+local function sanitizeNumericText(text: string): string
+    local out = {}
+    local hasDot = false
+    local hasMinus = false
+    for i = 1, #text do
+        local ch = text:sub(i, i)
+        if ch:match("%d") then
+            out[#out + 1] = ch
+        elseif ch == "." and not hasDot then
+            hasDot = true
+            out[#out + 1] = ch
+        elseif ch == "-" and not hasMinus and #out == 0 then
+            hasMinus = true
+            out[#out + 1] = ch
+        end
+    end
+    return table.concat(out)
+end
+
+function Elements.Input(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Input")
+    local flag = opts.Flag
+    local numbersOnly = opts.NumbersOnly == true
+    local clearAfter = opts.RemoveTextAfterFocusLost == true
+    local current = tostring(opts.CurrentValue or "")
+
+    -- Two-row tile: label on top, full-width field beneath. A side-by-side
+    -- field would collide with the label inside a narrow column card.
+    local card = makeCard(win, tab, 72)
+    local titleLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(SPACE_3, 8),
+        Size = UDim2.new(1, -24, 0, 18),
+        BackgroundTransparency = 1,
+        Text = title,
+        Font = FONT_MED,
+        TextSize = TEXT_SIZE.Control,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+    win:_bind(titleLabel, "TextColor3", "Text")
+
+    local box = win:_new("TextBox", {
+        Position = UDim2.fromOffset(SPACE_3, 32),
+        Size = UDim2.new(1, -24, 0, 30),
+        BackgroundColor3 = theme.Input,
+        BorderSizePixel = 0,
+        Text = current,
+        PlaceholderText = tostring(opts.PlaceholderText or ""),
+        PlaceholderColor3 = theme.SubText,
+        TextColor3 = theme.Text,
+        Font = FONT,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ClearTextOnFocus = false,
+        ZIndex = 8,
+    }, card)
+    if numbersOnly then
+        box.Font = FONT_CODE
+    end
+    win:_corner(box, R_CHIP)
+    local boxStroke = win:_stroke(box, 1)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 8),
+    }, box)
+    win:_bind(box, "BackgroundColor3", "Input")
+    win:_bind(box, "TextColor3", "Text")
+    win:_bind(box, "PlaceholderColor3", "SubText")
+
+    local focused = false
+    local function paintStroke()
+        if not box.Parent then
+            return
+        end
+        local t = Library._theme
+        box.BackgroundColor3 = focused and t.Input:Lerp(t.Elevated, 0.5) or t.Input
+        boxStroke.Color = focused and t.Accent or t.Stroke
+        boxStroke.Transparency = focused and 0.15 or t.StrokeTransparency
+    end
+    win:_listen(paintStroke)
+    paintStroke()
+    win._maid:Add(box.Focused:Connect(function()
+        focused = true
+        paintStroke()
+    end))
+    win._maid:Add(box.FocusLost:Connect(function()
+        focused = false
+        paintStroke()
+    end))
+
+    if flag then
+        Library.Flags[flag] = current
+    end
+
+    local function setValue(raw: any, silent: boolean, clearVisual: boolean)
+        local value = tostring(raw or "")
+        if numbersOnly then
+            value = sanitizeNumericText(value)
+        end
+        local changed = value ~= current
+        current = value
+        if flag then
+            Library.Flags[flag] = current
+        end
+        if silent then
+            box.Text = current
+        else
+            if clearAfter and clearVisual then
+                box.Text = ""
+            else
+                box.Text = current
+            end
+            if changed then
+                win:_notifyChanged()
+                if type(opts.Callback) == "function" then
+                    safeCall(opts.Callback, current)
+                end
+            end
+        end
+    end
+
+    win._maid:Add(box.FocusLost:Connect(function()
+        setValue(box.Text, false, true)
+    end))
+
+    local el: any = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+        _textBox = box,
+        Set = function(self, raw: any)
+            if self._destroyed then
+                return
+            end
+            setValue(raw, false, false)
+        end,
+        Get = function()
+            return current
+        end,
+        _silentSet = function(raw: any)
+            setValue(raw, true, false)
+        end,
+    }
+    return initElement(el, win, tab, true)
+end
+
+--==================================================================================
+-- Keybind
+--==================================================================================
+
+local function formatKeyName(name: string?): string
+    if name == nil or name == "" or name == "None" then
+        return "None"
+    end
+    local text = tostring(name):gsub("^%l", string.upper)
+    text = text:gsub("(%l)(%u)", "%1 %2")
+    text = text:gsub("MouseButton(%d)", "Mouse %1")
+    return text
+end
+
+local function keyFromInput(input: InputObject): string?
+    if input.KeyCode ~= Enum.KeyCode.Unknown then
+        return input.KeyCode.Name
+    end
+    local ut = input.UserInputType
+    if ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.MouseButton2 or ut == Enum.UserInputType.MouseButton3 then
+        return ut.Name
+    end
+    return nil
+end
+
+-- Accepts a KeyCode EnumItem, a valid KeyCode name, or a mouse button name.
+-- Anything else collapses to "None" so Set/config restores never poison state.
+local function normalizeKeyName(raw: any): string
+    if typeof(raw) == "EnumItem" then
+        if raw.EnumType == Enum.KeyCode then
+            return raw.Name
+        end
+        return "None"
+    end
+    if type(raw) == "number" then
+        raw = tostring(raw)
+    end
+    if type(raw) ~= "string" or raw == "" then
+        return "None"
+    end
+    if raw == "None" then
+        return "None"
+    end
+    if raw == "MouseButton1" or raw == "MouseButton2" or raw == "MouseButton3" then
+        return raw
+    end
+    local ok, item = pcall(function()
+        return Enum.KeyCode[raw]
+    end)
+    if ok and item ~= nil then
+        return raw
+    end
+    return "None"
+end
+
+function Elements.Keybind(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Keybind")
+    local flag = opts.Flag
+    local hold = opts.HoldToInteract == true
+    local keyName: string
+    if opts.CurrentKeybind == nil or opts.CurrentKeybind == "" then
+        keyName = "K"
+    else
+        keyName = normalizeKeyName(opts.CurrentKeybind)
+    end
+    local capturing = false
+
+    local card = makeCard(win, tab, 44)
+    makeNameLabel(win, card, title, 104)
+
+    -- Flat keycap: sized to its glyphs with a 44px floor, no bevel plate.
+    local keyBtn = win:_new("TextButton", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -SPACE_3, 0.5, 0),
+        Size = UDim2.fromOffset(44, 24),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        Text = formatKeyName(keyName),
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.Text,
+        AutoButtonColor = false,
+        ZIndex = 7,
+    }, card)
+    win:_corner(keyBtn, R_CHIP)
+    local keyStroke = win:_stroke(keyBtn, 1)
+
+    local function layoutChip()
+        local text = keyBtn.Text
+        local width = 0
+        local ok, bounds = pcall(function()
+            return TextService:GetTextSize(text, 12, FONT_MED, Vector2.new(10000, 100))
+        end)
+        if ok and bounds and typeof(bounds) == "Vector2" then
+            width = bounds.X
+        end
+        local chipW = math.max(44, math.ceil(width) + 24)
+        keyBtn.Size = UDim2.fromOffset(chipW, 24)
+    end
+    layoutChip()
+
+    if flag then
+        Library.Flags[flag] = keyName
+    end
+
+    local el: any = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+    }
+    initElement(el, win, tab, true)
+
+    local buttonHovered = false
+
+    local function paintChip()
+        if not keyBtn.Parent then
+            return
+        end
+        local t = Library._theme
+        if capturing then
+            keyBtn.BackgroundColor3 = t.Accent
+            keyBtn.TextColor3 = t.OnAccent
+            keyStroke.Color = t.Accent
+            keyStroke.Transparency = 1
+        else
+            keyBtn.BackgroundColor3 = buttonHovered and t.Interactive or t.Elevated
+            keyBtn.TextColor3 = t.Text
+            keyStroke.Color = t.Stroke
+            keyStroke.Transparency = buttonHovered and math.max(0, t.StrokeTransparency - 0.1) or t.StrokeTransparency
+        end
+    end
+    win:_listen(paintChip)
+    paintChip()
+
+    local function startCapturing()
+        if el._destroyed then
+            return
+        end
+        local previous = win._capturingKeybind
+        if previous and previous ~= el and type(previous._stopCapture) == "function" then
+            previous:_stopCapture()
+        end
+        capturing = true
+        win._capturingKeybind = el
+        keyBtn.Text = "Press a key"
+        layoutChip()
+        paintChip()
+    end
+
+    local function stopCapturing()
+        capturing = false
+        if win._capturingKeybind == el then
+            win._capturingKeybind = nil
+        end
+        if el._destroyed then
+            return
+        end
+        keyBtn.Text = formatKeyName(keyName)
+        layoutChip()
+        paintChip()
+    end
+
+    local function setValue(raw: any, silent: boolean)
+        local normalized = normalizeKeyName(raw)
+        local previous = keyName
+        capturing = false
+        if win._capturingKeybind == el then
+            win._capturingKeybind = nil
+        end
+        keyName = normalized
+        keyBtn.Text = formatKeyName(keyName)
+        layoutChip()
+        paintChip()
+        if flag then
+            Library.Flags[flag] = keyName
+        end
+        if not silent then
+            win:_notifyChanged()
+            if previous ~= normalized and type(opts.OnKeyChanged) == "function" then
+                safeCall(opts.OnKeyChanged, keyName)
+            end
+        end
+    end
+
+    el.Set = function(self, raw: any)
+        if self._destroyed then
+            return
+        end
+        setValue(raw, false)
+    end
+    el.Get = function()
+        return keyName
+    end
+    el._silentSet = function(raw: any)
+        setValue(raw, true)
+    end
+    el._startCapture = function()
+        startCapturing()
+    end
+    el._stopCapture = function()
+        stopCapturing()
+    end
+    el._chip = keyBtn
+    local baseDestroy = el.Destroy
+    el.Destroy = function(self)
+        if win._capturingKeybind == self then
+            capturing = false
+            win._capturingKeybind = nil
+        end
+        if win._keybindHovered == self then
+            win._keybindHovered = nil
+        end
+        baseDestroy(self)
+    end
+
+    win._maid:Add(keyBtn.MouseEnter:Connect(function()
+        buttonHovered = true
+        win._keybindHovered = el
+        paintChip()
+    end))
+    win._maid:Add(keyBtn.MouseLeave:Connect(function()
+        buttonHovered = false
+        if win._keybindHovered == el then
+            win._keybindHovered = nil
+        end
+        paintChip()
+    end))
+    win._maid:Add(keyBtn.MouseButton1Click:Connect(function()
+        if el._destroyed then
+            return
+        end
+        if capturing then
+            stopCapturing()
+        else
+            startCapturing()
+        end
+    end))
+    win._maid:Add(keyBtn.MouseButton2Click:Connect(function()
+        if el._destroyed then
+            return
+        end
+        setValue("None", false)
+    end))
+
+    win._maid:Add(UserInputService.InputBegan:Connect(function(input, processed)
+        if el._destroyed then
+            return
+        end
+        if capturing then
+            if win._capturingKeybind ~= el then
+                capturing = false
+                return
+            end
+            -- A mouse press while the cursor sits on a keybind chip belongs to that
+            -- chip (toggle capture / clear); never record it as the captured key.
+            local ut = input.UserInputType
+            if ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.MouseButton2 or ut == Enum.UserInputType.MouseButton3 then
+                local hoveredChip = win._keybindHovered
+                if hoveredChip ~= nil and not hoveredChip._destroyed and hoveredChip._chip then
+                    local chip = hoveredChip._chip
+                    local abs = chip.AbsolutePosition
+                    local size = chip.AbsoluteSize
+                    local pt = input.Position
+                    if chip.Parent and pt.X >= abs.X and pt.X <= abs.X + size.X and pt.Y >= abs.Y and pt.Y <= abs.Y + size.Y then
+                        return
+                    end
+                end
+                win._keybindHovered = nil
+            end
+            local pressed = keyFromInput(input)
+            if input.KeyCode == Enum.KeyCode.Escape then
+                stopCapturing()
+                return
+            end
+            if pressed then
+                keyName = pressed
+                if flag then
+                    Library.Flags[flag] = keyName
+                end
+                win:_notifyChanged()
+                stopCapturing()
+                if type(opts.OnKeyChanged) == "function" then
+                    safeCall(opts.OnKeyChanged, keyName)
+                end
+            end
+            return
+        end
+        if win._capturingKeybind ~= nil then
+            return
+        end
+        if processed or buttonHovered then
+            return
+        end
+        if keyName == "None" or keyName == "" then
+            return
+        end
+        local pressed = keyFromInput(input)
+        if pressed ~= keyName then
+            return
+        end
+        if type(opts.Callback) == "function" then
+            safeCall(opts.Callback, true)
+        end
+    end))
+
+    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+        if el._destroyed or not hold or capturing or win._capturingKeybind ~= nil then
+            return
+        end
+        if keyName == "None" or keyName == "" then
+            return
+        end
+        local pressed = keyFromInput(input)
+        if pressed == keyName and type(opts.Callback) == "function" then
+            safeCall(opts.Callback, false)
+        end
+    end))
+
+    return el
+end
+
+--==================================================================================
+-- Dropdown
+--==================================================================================
+
+function Elements.Dropdown(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Dropdown")
+    local flag = opts.Flag
+    local multiple = opts.MultipleOptions == true
+
+    local optionsList: { string } = {}
+    if type(opts.Options) == "table" then
+        for _, item in ipairs(opts.Options) do
+            optionsList[#optionsList + 1] = tostring(item)
+        end
+    end
+
+    local headerH = 44
+    local rowH = 30
+    local listPad = SPACE_1
+    local listHeight = #optionsList > 0 and (#optionsList * rowH + listPad * 2) or 0
+
+    local singleValue: string? = nil
+    local selectedMap: { [string]: boolean } = {}
+
+    if multiple then
+        if type(opts.CurrentOption) == "table" then
+            for _, item in ipairs(opts.CurrentOption) do
+                local key = tostring(item)
+                for _, option in ipairs(optionsList) do
+                    if option == key then
+                        selectedMap[option] = true
+                    end
+                end
+            end
+        elseif type(opts.CurrentOption) == "string" then
+            for _, option in ipairs(optionsList) do
+                if option == opts.CurrentOption then
+                    selectedMap[option] = true
+                end
+            end
+        end
+    else
+        for _, option in ipairs(optionsList) do
+            if option == opts.CurrentOption then
+                singleValue = option
+                break
+            end
+        end
+        if singleValue == nil and #optionsList > 0 then
+            singleValue = optionsList[1]
+        end
+    end
+
+    local card, cardPlate = makeCard(win, tab, headerH)
+    makeNameLabel(win, card, title, 120, headerH)
+
+    local selectedLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -34, 0, headerH / 2),
+        Size = UDim2.fromOffset(116, 18),
+        BackgroundTransparency = 1,
+        Text = "None",
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+
+    local chevron, chevronIsText, chevronTintKey = createIcon(win, card, "chevron-down", 12, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -SPACE_3, 0, headerH / 2),
+        ZIndex = 7,
+    })
+    local chevronTintable = chevronIsText or chevronTintKey ~= nil
+    local function paintChevron(expandedNow: boolean, t: any)
+        local image = Library:_asset(expandedNow and "chevron-up" or "chevron-down")
+        if not chevronIsText and image then
+            chevron.Image = image
+        end
+        if not chevronTintable then
+            return
+        end
+        local tint = expandedNow and t.Accent or t.SubText
+        if chevronIsText then
+            chevron.TextColor3 = tint
+        else
+            chevron.ImageColor3 = tint
+        end
+    end
+
+    -- Floating list: one step lifted off the card, hairline edge.
+    local optionsFrame = win:_new("Frame", {
+        Position = UDim2.fromOffset(SPACE_2, headerH),
+        Size = UDim2.new(1, -16, 0, listHeight),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        Visible = false,
+        ClipsDescendants = true,
+        ZIndex = 8,
+    }, card)
+    win:_corner(optionsFrame, R_CARD)
+    win:_stroke(optionsFrame, 1)
+    win:_bind(optionsFrame, "BackgroundColor3", "Elevated")
+
+    local headerHit = win:_new("TextButton", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 0, headerH),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, card)
+
+    local expanded = false
+    local headerHovered = false
+    local hoveredRow: number? = nil
+    local rows = {}
+    local rowConns: { any } = {}
+    local onRowClick: ((any) -> ())? = nil
+    local el: any
+
+    local function getSelectedArray(): { string }
+        local out = {}
+        for _, option in ipairs(optionsList) do
+            if selectedMap[option] then
+                out[#out + 1] = option
+            end
+        end
+        return out
+    end
+
+    local function getFlagValue(): any
+        if multiple then
+            return getSelectedArray()
+        end
+        return singleValue or "None"
+    end
+
+    local function displayText(): string
+        if multiple then
+            local arr = getSelectedArray()
+            if #arr == 0 then
+                return "None"
+            end
+            return table.concat(arr, ", ")
+        end
+        return singleValue or "None"
+    end
+
+    local function paint()
+        if el and el._destroyed then
+            return
+        end
+        local t = Library._theme
+        local fill = (headerHovered or expanded) and t.Elevated or t.Surface
+        card.BackgroundColor3 = fill
+        if cardPlate then
+            cardPlate.ImageColor3 = fill
+        end
+        selectedLabel.Text = displayText()
+        local hasSelection = multiple and (#getSelectedArray() > 0) or (not multiple and singleValue ~= nil)
+        selectedLabel.TextColor3 = hasSelection and t.Text or t.SubText
+        paintChevron(expanded, t)
+        for index, row in ipairs(rows) do
+            local isSelected
+            if multiple then
+                isSelected = selectedMap[row.option] == true
+            else
+                isSelected = singleValue == row.option
+            end
+            row.button.BackgroundColor3 = t.Interactive
+            row.button.BackgroundTransparency = (hoveredRow == index) and 0.45 or 1
+            row.button.TextColor3 = isSelected and t.Accent or t.SubText
+            row.tick.Visible = isSelected == true
+        end
+    end
+
+    -- Rows are rebuilt whenever SetOptions swaps the list (config profiles,
+    -- theme presets), so their connections live locally and die with the button.
+    local function rebuildRows()
+        for i = #rowConns, 1, -1 do
+            rowConns[i]:Disconnect()
+            rowConns[i] = nil
+        end
+        for i = #rows, 1, -1 do
+            if rows[i].button and rows[i].button.Parent then
+                rows[i].button:Destroy()
+            end
+            rows[i] = nil
+        end
+        hoveredRow = nil
+        for index, option in ipairs(optionsList) do
+            local rowBtn = win:_new("TextButton", {
+                Position = UDim2.fromOffset(0, listPad + (index - 1) * rowH),
+                Size = UDim2.new(1, 0, 0, rowH),
+                BackgroundColor3 = theme.Interactive,
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Text = option,
+                Font = FONT_MED,
+                TextSize = 12,
+                TextColor3 = theme.SubText,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                AutoButtonColor = false,
+                ZIndex = 9,
+            }, optionsFrame)
+            win:_new("UIPadding", {
+                PaddingLeft = UDim.new(0, SPACE_4),
+                PaddingRight = UDim.new(0, 26),
+            }, rowBtn)
+            local tick = win:_new("Frame", {
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -13, 0.5, 0),
+                Size = UDim2.fromOffset(6, 6),
+                BackgroundColor3 = theme.Accent,
+                BorderSizePixel = 0,
+                Visible = false,
+                ZIndex = 10,
+            }, rowBtn)
+            win:_corner(tick, R_PANEL)
+            win:_bind(tick, "BackgroundColor3", "Accent")
+            local row = { button = rowBtn, tick = tick, option = option }
+            rows[index] = row
+            rowConns[#rowConns + 1] = rowBtn.MouseEnter:Connect(function()
+                hoveredRow = index
+                paint()
+            end)
+            rowConns[#rowConns + 1] = rowBtn.MouseLeave:Connect(function()
+                if hoveredRow == index then
+                    hoveredRow = nil
+                    paint()
+                end
+            end)
+            rowConns[#rowConns + 1] = rowBtn.MouseButton1Click:Connect(function()
+                if (el and el._destroyed) or not onRowClick then
+                    return
+                end
+                onRowClick(row, index)
+            end)
+        end
+    end
+
+    local function fireChange()
+        local value = getFlagValue()
+        if flag then
+            Library.Flags[flag] = value
+        end
+        win:_notifyChanged()
+        if type(opts.Callback) == "function" then
+            safeCall(opts.Callback, value)
+        end
+    end
+
+    local setExpanded: (boolean) -> ()
+
+    onRowClick = function(row)
+        if el._destroyed then
+            return
+        end
+        if multiple then
+            selectedMap[row.option] = (not selectedMap[row.option]) or nil
+            paint()
+            fireChange()
+        else
+            singleValue = row.option
+            setExpanded(false)
+            paint()
+            fireChange()
+        end
+    end
+
+    setExpanded = function(nextExpanded: boolean)
+        if el and el._destroyed then
+            return
+        end
+        if nextExpanded and #optionsList == 0 then
+            nextExpanded = false
+        end
+        if nextExpanded then
+            local prev = win._openDropdown
+            if prev and prev ~= el then
+                win._openDropdown = nil
+                if type(prev._collapse) == "function" then
+                    prev._collapse()
+                end
+            end
+        end
+        expanded = nextExpanded
+        optionsFrame.Visible = expanded
+        card.Size = UDim2.new(1, 0, 0, headerH + (expanded and listHeight or 0))
+        if expanded then
+            win._openDropdown = el
+        elseif win._openDropdown == el then
+            win._openDropdown = nil
+        end
+        paint()
+    end
+
+    rebuildRows()
+
+    win._maid:Add(headerHit.MouseEnter:Connect(function()
+        headerHovered = true
+        paint()
+    end))
+    win._maid:Add(headerHit.MouseLeave:Connect(function()
+        headerHovered = false
+        paint()
+    end))
+    win._maid:Add(headerHit.MouseButton1Click:Connect(function()
+        if el._destroyed then
+            return
+        end
+        setExpanded(not expanded)
+    end))
+
+    el = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+    }
+    initElement(el, win, tab, true)
+    el._collapse = function()
+        setExpanded(false)
+    end
+    el._expand = function()
+        setExpanded(true)
+    end
+
+    local baseDestroy = el.Destroy
+    el.Destroy = function(self)
+        if win._openDropdown == self then
+            win._openDropdown = nil
+        end
+        baseDestroy(self)
+    end
+
+    local function setValue(raw: any, silent: boolean)
+        if multiple then
+            local newMap: { [string]: boolean } = {}
+            if type(raw) == "table" then
+                for _, item in ipairs(raw) do
+                    newMap[tostring(item)] = true
+                end
+            elseif type(raw) == "string" then
+                newMap[raw] = true
+            end
+            local changed = false
+            for _, option in ipairs(optionsList) do
+                local before = selectedMap[option] == true
+                local after = newMap[option] == true
+                if before ~= after then
+                    changed = true
+                end
+                selectedMap[option] = after or nil
+            end
+            paint()
+            local arr = getSelectedArray()
+            if flag then
+                Library.Flags[flag] = arr
+            end
+            if not silent and changed then
+                win:_notifyChanged()
+                if type(opts.Callback) == "function" then
+                    safeCall(opts.Callback, arr)
+                end
+            end
+        else
+            local candidate: string? = nil
+            if type(raw) == "string" then
+                candidate = raw
+            elseif type(raw) == "number" then
+                candidate = tostring(raw)
+            end
+            local value: string? = nil
+            for _, option in ipairs(optionsList) do
+                if option == candidate then
+                    value = option
+                    break
+                end
+            end
+            if value == nil then
+                value = singleValue or optionsList[1]
+            end
+            local changed = value ~= singleValue
+            singleValue = value
+            paint()
+            if flag then
+                Library.Flags[flag] = singleValue or "None"
+            end
+            if not silent and changed then
+                win:_notifyChanged()
+                if type(opts.Callback) == "function" then
+                    safeCall(opts.Callback, singleValue)
+                end
+            end
+        end
+    end
+
+    el.Set = function(self, raw: any)
+        if self._destroyed then
+            return
+        end
+        setValue(raw, false)
+    end
+    el.Get = function()
+        return getFlagValue()
+    end
+    el._silentSet = function(raw: any)
+        setValue(raw, true)
+    end
+    -- Swap the option list in place without firing the callback. Used by the
+    -- settings tab when profile names or theme presets change under the header.
+    el.SetOptions = function(self, list: { any }, selected: any?)
+        if self._destroyed then
+            return
+        end
+        local rebuilt: { string } = {}
+        if type(list) == "table" then
+            for _, item in ipairs(list) do
+                rebuilt[#rebuilt + 1] = tostring(item)
+            end
+        end
+        optionsList = rebuilt
+        selectedMap = {}
+        singleValue = nil
+        listHeight = #optionsList > 0 and (#optionsList * rowH + listPad * 2) or 0
+        if multiple then
+            local picks: { any } = {}
+            if type(selected) == "table" then
+                picks = selected
+            elseif type(selected) == "string" then
+                picks = { selected }
+            end
+            for _, item in ipairs(picks) do
+                local key = tostring(item)
+                for _, option in ipairs(optionsList) do
+                    if option == key then
+                        selectedMap[option] = true
+                    end
+                end
+            end
+        else
+            for _, option in ipairs(optionsList) do
+                if option == tostring(selected) then
+                    singleValue = option
+                    break
+                end
+            end
+            if singleValue == nil and #optionsList > 0 then
+                singleValue = optionsList[1]
+            end
+        end
+        rebuildRows()
+        optionsFrame.Size = UDim2.new(1, -16, 0, listHeight)
+        card.Size = UDim2.new(1, 0, 0, headerH + (expanded and listHeight or 0))
+        if expanded and #optionsList == 0 then
+            setExpanded(false)
+        else
+            paint()
+        end
+        if flag then
+            Library.Flags[flag] = getFlagValue()
+        end
+    end
+
+    if flag then
+        Library.Flags[flag] = getFlagValue()
+    end
+    paint()
+    win:_listen(paint)
+    return el
+end
+
+--==================================================================================
+-- ColorPicker
+--==================================================================================
+
+local function hexToColor3(raw: string): Color3?
+    local text = tostring(raw or ""):gsub("#", "")
+    text = text:match("^%s*(.-)%s*$") or ""
+    if #text == 3 then
+        text = text:sub(1, 1):rep(2) .. text:sub(2, 2):rep(2) .. text:sub(3, 3):rep(2)
+    end
+    if #text ~= 6 or not text:match("^%x%x%x%x%x%x$") then
+        return nil
+    end
+    local r = tonumber(text:sub(1, 2), 16) or 0
+    local g = tonumber(text:sub(3, 4), 16) or 0
+    local b = tonumber(text:sub(5, 6), 16) or 0
+    return Color3.fromRGB(r, g, b)
+end
+
+local function colorsDiffer(a: Color3, b: Color3): boolean
+    local eps = 1 / 510
+    return math.abs(a.R - b.R) > eps or math.abs(a.G - b.G) > eps or math.abs(a.B - b.B) > eps
+end
+
+function Elements.ColorPicker(win, tab, opts: any)
+    local theme = Library._theme
+    opts = opts or {}
+    local title = tostring(opts.Name or "Color Picker")
+    local flag = opts.Flag
+
+    local initialColor: Color3 = typeof(opts.Color) == "Color3" and opts.Color or Color3.fromRGB(124, 140, 248)
+    local h, s, v = initialColor:ToHSV()
+    local currentColor = Color3.fromHSV(h, s, v)
+    local lastCommitted = currentColor
+
+    local headerH = 44
+    local pickerH = 214
+
+    local card, cardPlate = makeCard(win, tab, headerH)
+    -- 124 keeps the label 8 px clear of the 104 px swatch chip at the right edge.
+    makeNameLabel(win, card, title, 124, headerH)
+
+    -- Neutral readout chip: colour lives in a 12 px square, hex in mono text.
+    local SWATCH_W = 104
+    local swatchChip = win:_new("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -SPACE_3, 0, 22),
+        Size = UDim2.fromOffset(SWATCH_W, 24),
+        BackgroundColor3 = theme.Input,
+        BorderSizePixel = 0,
+        ZIndex = 8,
+    }, card)
+    win:_corner(swatchChip, R_CHIP)
+    win:_stroke(swatchChip, 1)
+    win:_bind(swatchChip, "BackgroundColor3", "Input")
+    local swatch = win:_new("Frame", {
+        Position = UDim2.fromOffset(8, 6),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundColor3 = currentColor,
+        BorderSizePixel = 0,
+        ZIndex = 9,
+    }, swatchChip)
+    win:_corner(swatch, R_MICRO)
+    win:_new("UIStroke", {
+        Thickness = 1,
+        Color = theme.Shadow,
+        Transparency = 0.45,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, swatch)
+    local swatchLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(26, 0),
+        Size = UDim2.fromOffset(56, 24),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT_CODE,
+        TextSize = 11,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 9,
+    }, swatchChip)
+    win:_bind(swatchLabel, "TextColor3", "Text")
+
+    local chevron, chevronIsText, chevronTintKey = createIcon(win, card, "chevron-down", 11, {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -(SPACE_3 + 10), 0, 22),
+        ZIndex = 9,
+    })
+    local chevronTintable = chevronIsText or chevronTintKey ~= nil
+    local function paintChevron(expandedNow: boolean, t: any)
+        local image = Library:_asset(expandedNow and "chevron-up" or "chevron-down")
+        if not chevronIsText and image then
+            chevron.Image = image
+        end
+        if not chevronTintable then
+            return
+        end
+        local tint = expandedNow and t.Accent or t.SubText
+        if chevronIsText then
+            chevron.TextColor3 = tint
+        else
+            chevron.ImageColor3 = tint
+        end
+    end
+
+    local headerHit = win:_new("TextButton", {
+        Size = UDim2.new(1, 0, 0, headerH),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, card)
+
+    local picker = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, headerH),
+        Size = UDim2.new(1, 0, 0, pickerH),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 7,
+    }, card)
+    win:_corner(picker, R_PANEL)
+    win:_stroke(picker, 1)
+    win:_bind(picker, "BackgroundColor3", "Elevated")
+
+    -- SV square (saturation X, value Y): hue base + white and black washes.
+    local sv = win:_new("Frame", {
+        Position = UDim2.fromOffset(12, 10),
+        Size = UDim2.new(1, -24, 0, 92),
+        BackgroundColor3 = Color3.fromHSV(h, 1, 1),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 8,
+    }, picker)
+    win:_corner(sv, R_CHIP)
+    win:_new("UIGradient", {
+        Color = ColorSequence.new(Color3.new(1, 1, 1)),
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, sv)
+    local svShade = win:_new("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BorderSizePixel = 0,
+        ZIndex = 9,
+    }, sv)
+    win:_new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(1, 0),
+        }),
+    }, svShade)
+
+    local svMarker = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(s, 1 - v),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundTransparency = 1,
+        ZIndex = 11,
+    }, sv)
+    win:_corner(svMarker, 6)
+    win:_new("UIStroke", {
+        Thickness = 2,
+        Color = Color3.new(1, 1, 1),
+        Transparency = 0.1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, svMarker)
+
+    -- Hue spectrum bar: fixed slices, no gradients.
+    local hueBar = win:_new("Frame", {
+        Position = UDim2.fromOffset(12, 108),
+        Size = UDim2.new(1, -24, 0, 12),
+        BackgroundColor3 = Color3.fromRGB(255, 0, 0),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 8,
+    }, picker)
+    win:_corner(hueBar, 6)
+    local HUE_SLICES = 24
+    for sliceIndex = 0, HUE_SLICES - 1 do
+        win:_new("Frame", {
+            Position = UDim2.fromScale(sliceIndex / HUE_SLICES, 0),
+            Size = UDim2.fromScale(1 / HUE_SLICES + 0.002, 1),
+            BackgroundColor3 = Color3.fromHSV((sliceIndex + 0.5) / HUE_SLICES, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 8,
+        }, hueBar)
+    end
+
+    local hueMarker = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 12, 0, 114),
+        Size = UDim2.fromOffset(8, 16),
+        BackgroundColor3 = theme.Knob,
+        BorderSizePixel = 0,
+        ZIndex = 12,
+    }, picker)
+    win:_corner(hueMarker, R_CHIP)
+    win:_bind(hueMarker, "BackgroundColor3", "Knob")
+    local hueStroke = win:_new("UIStroke", {
+        Thickness = 1,
+        Color = theme.Shadow,
+        Transparency = 0.45,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, hueMarker)
+    win:_bind(hueStroke, "Color", "Shadow")
+
+    -- RGB row: three equal columns that stretch with the card width, so the
+    -- picker fits a 2-column module card (~300 px) and a floating panel alike.
+    local function makePickerLabel(parent: Instance, text: string, x: UDim, y: number, height: number)
+        local label = win:_new("TextLabel", {
+            Position = UDim2.new(x.Scale, x.Offset, 0, y),
+            Size = UDim2.new(parent == picker and 1 or 1, 0, 0, height),
+            BackgroundTransparency = 1,
+            Text = text,
+            Font = FONT_MED,
+            TextSize = 11,
+            TextColor3 = theme.SubText,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            ZIndex = 8,
+        }, parent)
+        win:_bind(label, "TextColor3", "SubText")
+        return label
+    end
+
+    local function makePickerBox(x: UDim2, width: UDim2, y: number, height: number, codeFont: boolean?)
+        local box = win:_new("TextBox", {
+            Position = x,
+            Size = UDim2.new(width.Scale, width.Offset, 0, height),
+            BackgroundColor3 = theme.Input,
+            BorderSizePixel = 0,
+            Text = "",
+            Font = FONT,
+            TextSize = 12,
+            TextColor3 = theme.Text,
+            ClearTextOnFocus = false,
+            ZIndex = 8,
+        }, picker)
+        if codeFont then
+            box.Font = FONT_CODE
+        end
+        win:_corner(box, R_CHIP)
+        win:_stroke(box, 1)
+        win:_new("UIPadding", {
+            PaddingLeft = UDim.new(0, 7),
+            PaddingRight = UDim.new(0, 7),
+        }, box)
+        win:_bind(box, "BackgroundColor3", "Input")
+        win:_bind(box, "TextColor3", "Text")
+        return box
+    end
+
+    local function colX(index: number): UDim
+        -- Columns start at 12 px + index * (W - 16) / 3.
+        return UDim.new(index / 3, 12 - index * (16 / 3))
+    end
+
+    local rgbY = 130
+    local colW = UDim.new(1 / 3, -(40 / 3))
+    local rBox, gBox, bBox
+    do
+        local channels = { { "R", 0 }, { "G", 1 }, { "B", 2 } }
+        local boxes = {}
+        for _, ch in ipairs(channels) do
+            local label = makePickerLabel(picker, ch[1], colX(ch[2]), rgbY, 14)
+            label.Size = UDim2.new(1 / 3, -(40 / 3), 0, 14)
+            label.TextXAlignment = Enum.TextXAlignment.Left
+            boxes[ch[2]] = makePickerBox(UDim2.new(colX(ch[2]).Scale, colX(ch[2]).Offset, 0, rgbY + 16), colW, rgbY + 16, 26, false)
+            boxes[ch[2]].TextXAlignment = Enum.TextXAlignment.Center
+        end
+        rBox, gBox, bBox = boxes[0], boxes[1], boxes[2]
+    end
+
+    local hexRowY = 178
+    local hexLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(12, hexRowY),
+        Size = UDim2.fromOffset(26, 26),
+        BackgroundTransparency = 1,
+        Text = "Hex",
+        Font = FONT_MED,
+        TextSize = 11,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 8,
+    }, picker)
+    win:_bind(hexLabel, "TextColor3", "SubText")
+    local hexBox = makePickerBox(UDim2.new(0, 40, 0, hexRowY), UDim.new(0, 92), hexRowY, 26, true)
+    hexBox.TextXAlignment = Enum.TextXAlignment.Center
+
+    local hsvLabel = win:_new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -12, 0, hexRowY),
+        Size = UDim2.new(0, 160, 0, 26),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT,
+        TextSize = 11,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 8,
+    }, picker)
+    win:_bind(hsvLabel, "TextColor3", "SubText")
+
+    local svHit = win:_new("TextButton", {
+        Position = UDim2.fromOffset(12, 10),
+        Size = UDim2.new(1, -24, 0, 92),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 13,
+    }, picker)
+    local hueHit = win:_new("TextButton", {
+        Position = UDim2.fromOffset(12, 102),
+        Size = UDim2.new(1, -24, 0, 24),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 13,
+    }, picker)
+
+    local expanded = false
+    local headerHovered = false
+    local el: any
+
+    local function paintHeader()
+        if el and el._destroyed then
+            return
+        end
+        local t = Library._theme
+        local fill = (headerHovered or expanded) and t.Interactive or t.Elevated
+        card.BackgroundColor3 = fill
+        if cardPlate then
+            cardPlate.ImageColor3 = fill
+        end
+        paintChevron(expanded, t)
+    end
+
+    local function paint()
+        local t = Library._theme
+        local hueColor = Color3.fromHSV(h, 1, 1)
+        sv.BackgroundColor3 = hueColor
+        currentColor = Color3.fromHSV(h, s, v)
+        svMarker.Position = UDim2.fromScale(s, 1 - v)
+        local barWidth = hueBar.AbsoluteSize.X
+        if barWidth <= 0 then
+            barWidth = math.max(40, picker.AbsoluteSize.X - 24)
+        end
+        hueMarker.Position = UDim2.new(0, 12 + h * barWidth, 0, 114)
+        swatch.BackgroundColor3 = currentColor
+        local ri = math.clamp(math.floor(currentColor.R * 255 + 0.5), 0, 255)
+        local gi = math.clamp(math.floor(currentColor.G * 255 + 0.5), 0, 255)
+        local bi = math.clamp(math.floor(currentColor.B * 255 + 0.5), 0, 255)
+        rBox.Text = tostring(ri)
+        gBox.Text = tostring(gi)
+        bBox.Text = tostring(bi)
+        local hex = string.format("%02X%02X%02X", ri, gi, bi)
+        hexBox.Text = hex
+        swatchLabel.Text = hex
+        swatchLabel.TextColor3 = t.Text
+        hsvLabel.Text = string.format(
+            "H:%d° S:%d%% V:%d%%",
+            math.floor(h * 360 + 0.5) % 360,
+            math.floor(s * 100 + 0.5),
+            math.floor(v * 100 + 0.5)
+        )
+        hsvLabel.TextColor3 = t.SubText
+        paintHeader()
+    end
+
+    local function commit(notify: boolean)
+        local changed = colorsDiffer(lastCommitted, currentColor)
+        lastCommitted = currentColor
+        if flag then
+            Library.Flags[flag] = currentColor
+        end
+        if notify and changed then
+            win:_notifyChanged()
+            if type(opts.Callback) == "function" then
+                safeCall(opts.Callback, currentColor)
+            end
+        end
+    end
+
+    local function applyFromColor(color: Color3)
+        local nh, ns, nv = color:ToHSV()
+        if ns > 0 and nv > 0 then
+            h = nh
+        end
+        s = ns
+        v = nv
+    end
+
+    paint()
+    if flag then
+        Library.Flags[flag] = currentColor
+    end
+    lastCommitted = currentColor
+
+    local function setExpanded(nextExpanded: boolean)
+        if el and el._destroyed then
+            return
+        end
+        if nextExpanded then
+            local prev = win._openDropdown
+            if prev and prev ~= el then
+                win._openDropdown = nil
+                if type(prev._collapse) == "function" then
+                    prev._collapse()
+                end
+            end
+        end
+        expanded = nextExpanded
+        picker.Visible = expanded
+        card.Size = UDim2.new(1, 0, 0, headerH + (expanded and pickerH or 0))
+        if expanded then
+            win._openDropdown = el
+        elseif win._openDropdown == el then
+            win._openDropdown = nil
+        end
+        paintHeader()
+    end
+
+    el = {
+        Container = card,
+        Name = title,
+        Flag = flag,
+        Callback = opts.Callback,
+    }
+    initElement(el, win, tab, true)
+    el._collapse = function()
+        setExpanded(false)
+    end
+    el._expand = function()
+        setExpanded(true)
+    end
+    local baseDestroy = el.Destroy
+    el.Destroy = function(self)
+        if win._openDropdown == self then
+            win._openDropdown = nil
+        end
+        baseDestroy(self)
+    end
+
+    el.Set = function(self, color: any)
+        if self._destroyed or typeof(color) ~= "Color3" then
+            return
+        end
+        applyFromColor(color)
+        paint()
+        commit(true)
+    end
+    el.Get = function()
+        return currentColor
+    end
+    el._silentSet = function(color: any)
+        if typeof(color) ~= "Color3" then
+            return
+        end
+        applyFromColor(color)
+        paint()
+        commit(false)
+    end
+
+    win:_listen(function()
+        paint()
+    end)
+
+    win._maid:Add(headerHit.MouseEnter:Connect(function()
+        headerHovered = true
+        paintHeader()
+    end))
+    win._maid:Add(headerHit.MouseLeave:Connect(function()
+        headerHovered = false
+        paintHeader()
+    end))
+    win._maid:Add(headerHit.MouseButton1Click:Connect(function()
+        if el._destroyed then
+            return
+        end
+        setExpanded(not expanded)
+    end))
+
+    local dragSV = false
+    local dragHue = false
+
+    local function updateSV(input: InputObject)
+        local abs = sv.AbsolutePosition
+        local size = sv.AbsoluteSize
+        if size.X <= 0 or size.Y <= 0 then
+            return
+        end
+        s = math.clamp((input.Position.X - abs.X) / size.X, 0, 1)
+        v = 1 - math.clamp((input.Position.Y - abs.Y) / size.Y, 0, 1)
+        paint()
+        commit(true)
+    end
+
+    local function updateHue(input: InputObject)
+        local abs = hueBar.AbsolutePosition
+        local size = hueBar.AbsoluteSize
+        if size.X <= 0 then
+            return
+        end
+        h = math.clamp((input.Position.X - abs.X) / size.X, 0, 1)
+        paint()
+        commit(true)
+    end
+
+    win._maid:Add(svHit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragSV = true
+            updateSV(input)
+        end
+    end))
+    win._maid:Add(hueHit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragHue = true
+            updateHue(input)
+        end
+    end))
+    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+        if el._destroyed then
+            return
+        end
+        if dragSV and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateSV(input)
+        elseif dragHue and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateHue(input)
+        end
+    end))
+    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragSV = false
+            dragHue = false
+        end
+    end))
+
+    win._maid:Add(rBox.FocusLost:Connect(function()
+        if el._destroyed then
+            return
+        end
+        local r = tonumber(rBox.Text)
+        local g = tonumber(gBox.Text)
+        local b = tonumber(bBox.Text)
+        if not r or not g or not b then
+            paint()
+            return
+        end
+        r = math.clamp(math.floor(r + 0.5), 0, 255)
+        g = math.clamp(math.floor(g + 0.5), 0, 255)
+        b = math.clamp(math.floor(b + 0.5), 0, 255)
+        applyFromColor(Color3.fromRGB(r, g, b))
+        paint()
+        commit(true)
+    end))
+    win._maid:Add(gBox.FocusLost:Connect(function()
+        if el._destroyed then
+            return
+        end
+        local r = tonumber(rBox.Text)
+        local g = tonumber(gBox.Text)
+        local b = tonumber(bBox.Text)
+        if not r or not g or not b then
+            paint()
+            return
+        end
+        r = math.clamp(math.floor(r + 0.5), 0, 255)
+        g = math.clamp(math.floor(g + 0.5), 0, 255)
+        b = math.clamp(math.floor(b + 0.5), 0, 255)
+        applyFromColor(Color3.fromRGB(r, g, b))
+        paint()
+        commit(true)
+    end))
+    win._maid:Add(bBox.FocusLost:Connect(function()
+        if el._destroyed then
+            return
+        end
+        local r = tonumber(rBox.Text)
+        local g = tonumber(gBox.Text)
+        local b = tonumber(bBox.Text)
+        if not r or not g or not b then
+            paint()
+            return
+        end
+        r = math.clamp(math.floor(r + 0.5), 0, 255)
+        g = math.clamp(math.floor(g + 0.5), 0, 255)
+        b = math.clamp(math.floor(b + 0.5), 0, 255)
+        applyFromColor(Color3.fromRGB(r, g, b))
+        paint()
+        commit(true)
+    end))
+    win._maid:Add(hexBox.FocusLost:Connect(function()
+        if el._destroyed then
+            return
+        end
+        local parsed = hexToColor3(hexBox.Text)
+        if not parsed then
+            paint()
+            return
+        end
+        applyFromColor(parsed)
+        paint()
+        commit(true)
+    end))
+
+    return el
+end
+
+--==================================================================================
+-- Window creation — frame, topbar, sidebar, page stack, favorites/search grids,
+-- floating layer, mini bar, settings shell. Key gate + settings UI follow.
+--==================================================================================
+
+function Library:CreateWindow(options: WindowOptions?)
+    options = options or {}
+    local lib = self
+    lib._destroyed = false
+
+    local name = tostring(options.Name or "Rayfield")
+    local icon = options.Icon or "zap"
+    local loadingTitle = tostring(options.LoadingTitle or name)
+    local loadingSubtitle = tostring(options.LoadingSubtitle or "OllieUI")
+    local toggleKey = options.ToggleKeybind
+    if typeof(toggleKey) ~= "EnumItem" or toggleKey.EnumType ~= Enum.KeyCode then
+        toggleKey = Enum.KeyCode.RightShift
+    end
+    if options.SecureMode ~= nil then
+        lib.SecureMode = options.SecureMode == true
+    end
+    if options.Theme ~= nil then
+        lib:ChangeTheme(options.Theme)
+    end
+
+    local configOpts = options.ConfigurationSaving
+    if type(configOpts) == "table" then
+        lib._config.Enabled = configOpts.Enabled == true
+        lib._config.FolderName = type(configOpts.FolderName) == "string" and configOpts.FolderName ~= "" and configOpts.FolderName or DEFAULT_CONFIG_FOLDER
+        lib._config.FileName = type(configOpts.FileName) == "string" and configOpts.FileName ~= "" and configOpts.FileName or DEFAULT_CONFIG_FILE
+    end
+
+    local gui = lib:_ensureGui()
+    local root = nil
+    local win
+
+    local winMaid = Maid.new()
+    local winObj: any = {
+        Name = name,
+        Options = options,
+        Tabs = {},
+        Elements = {},
+        Flags = lib.Flags,
+        ToggleKey = toggleKey,
+        ActiveTab = nil,
+        State = "regular",
+        Destroyed = false,
+        _destroyed = false,
+        _gui = gui,
+        _root = nil,
+        _maid = winMaid,
+        _elements = {},
+        _orders = {},
+        _allTabs = {},
+        _tabs = {},
+        _settingsTab = nil,
+        _mode = "tab",
+        _searchQuery = "",
+        _searchRaw = "",
+        _searchToken = 0,
+        _suppressSearch = false,
+        _favorites = {},
+        _favoriteSet = {},
+        _floatingPos = {},
+        _panels = {},
+        _floatZ = 200,
+        _cards = {},
+        _cardsById = {},
+        _subsById = {},
+        _tabById = {},
+        _ids = {},
+        _pageIds = {},
+        _corners = {},
+        _highlightStrokes = {},
+        _sequence = "boot",
+        _prevState = "regular",
+        _config = lib._config,
+        _lastUserTab = nil,
+    }
+    win = setmetatable(winObj, Window)
+
+    function win:_new(className: string, props: { [string]: any }?, parent: Instance?)
+        return lib:_new(className, props, parent)
+    end
+
+    function win:_bind(obj: Instance, prop: string, key: string)
+        return lib:_bindTheme(obj, prop, key, winMaid)
+    end
+
+    function win:_listen(fn)
+        return lib:_listenTheme(winMaid, fn)
+    end
+
+    function win:_stroke(parent: Instance, thickness: number?)
+        local s = lib:_new("UIStroke", {
+            Thickness = thickness or 1,
+            Color = lib._theme.Stroke,
+            Transparency = lib._theme.StrokeTransparency,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, parent)
+        win:_bind(s, "Color", "Stroke")
+        win:_bind(s, "Transparency", "StrokeTransparency")
+        return s
+    end
+
+    -- Every corner registers here so the live radius slider can rescale the whole UI.
+    function win:_corner(parent: Instance, radius: number?)
+        local base = radius or R_CARD
+        local c = lib:_new("UICorner", { CornerRadius = UDim.new(0, base) }, parent)
+        local scale = (tonumber(lib._theme.Radius) or 8) / 8
+        c.CornerRadius = UDim.new(0, math.clamp(math.floor(base * scale + 0.5), 0, 28))
+        win._corners[c] = { base = base }
+        return c
+    end
+
+    function win:_order(parent: Instance): number
+        local n = (win._orders[parent] or 0) + 1
+        win._orders[parent] = n
+        return n
+    end
+
+    function win:_notifyChanged()
+        if not lib._loadingConfig then
+            lib:_scheduleSave()
+        end
+    end
+
+    table.insert(lib._windows, win)
+
+    local theme = lib._theme
+    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
+    local startX = math.max(0, math.floor((viewport.X - WINDOW_WIDTH) / 2))
+    local startY = math.max(0, math.floor((viewport.Y - WINDOW_HEIGHT) / 2))
+
+    local loading = win:_new("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = theme.Background,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        Visible = false,
+        Active = true,
+        ZIndex = 100,
+    }, gui)
+    win._loadingFrame = loading
+    win:_bind(loading, "BackgroundColor3", "Background")
+
+    local loadingGroup = win:_new("CanvasGroup", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        GroupTransparency = 0,
+        ZIndex = 101,
+    }, loading)
+
+    local loadCard = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(360, 240),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        ZIndex = 102,
+    }, loadingGroup)
+    win:_corner(loadCard, R_SHEET)
+    win:_stroke(loadCard, 1)
+    win:_bind(loadCard, "BackgroundColor3", "Elevated")
+    local loadShadow = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 5),
+        Size = UDim2.fromOffset(360, 240),
+        BackgroundColor3 = theme.Shadow,
+        BackgroundTransparency = 0.6,
+        BorderSizePixel = 0,
+        ZIndex = 101,
+    }, loadingGroup)
+    win:_corner(loadShadow, R_SHEET)
+    win:_bind(loadShadow, "BackgroundColor3", "Shadow")
+    local loadIconBox = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0, 24),
+        Size = UDim2.fromOffset(60, 60),
+        BackgroundColor3 = theme.Interactive,
+        BorderSizePixel = 0,
+        ZIndex = 103,
+    }, loadCard)
+    win:_corner(loadIconBox, R_SHEET)
+    win:_stroke(loadIconBox)
+    win:_bind(loadIconBox, "BackgroundColor3", "Interactive")
+    local loadLogo, loadLogoIsText, loadLogoTintKey = createIcon(lib, loadIconBox, icon or "zap", 28, {
+        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        ZIndex = 104,
+    })
+    if loadLogoIsText then
+        win:_bind(loadLogo, "TextColor3", "Accent")
+    elseif loadLogoTintKey ~= nil then
+        win:_bind(loadLogo, "ImageColor3", "Accent")
+    end
+
+    local loadTitle = win:_new("TextLabel", {
+        Position = UDim2.new(0, 0, 0, 86),
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundTransparency = 1,
+        Text = loadingTitle,
+        Font = FONT_BOLD,
+        TextSize = 21,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 103,
+    }, loadCard)
+    win:_bind(loadTitle, "TextColor3", "Text")
+
+    local loadSub = win:_new("TextLabel", {
+        Position = UDim2.new(0, 0, 0, 114),
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        Text = loadingSubtitle,
+        Font = FONT,
+        TextSize = 13,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 103,
+    }, loadCard)
+    win:_bind(loadSub, "TextColor3", "SubText")
+
+    local loadTrack = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 1, -18),
+        Size = UDim2.fromOffset(160, 4),
+        BackgroundColor3 = theme.Interactive,
+        BorderSizePixel = 0,
+        ZIndex = 103,
+    }, loadCard)
+    win:_corner(loadTrack, 2)
+    win:_bind(loadTrack, "BackgroundColor3", "Interactive")
+
+    local loadFill = win:_new("Frame", {
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
+        ZIndex = 104,
+    }, loadTrack)
+    win:_corner(loadFill, 2)
+    win:_bind(loadFill, "BackgroundColor3", "Accent")
+
+    --==================================================================
+    -- Main root + panel
+    --==================================================================
+    root = win:_new("Frame", {
+        Name = name,
+        Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Position = UDim2.fromOffset(startX, startY),
+        AnchorPoint = Vector2.new(0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 10,
+    }, gui)
+    win._root = root
+    win._rootScale = win:_new("UIScale", { Scale = 0.96 }, root)
+
+    local shadow = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, 8),
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = theme.Shadow,
+        BackgroundTransparency = 0.66,
+        BorderSizePixel = 0,
+        ZIndex = 1,
+    }, root)
+    win:_corner(shadow, R_PANEL)
+    win:_bind(shadow, "BackgroundColor3", "Shadow")
+    win:_listen(function()
+        local current = lib._theme
+        local light = (current.Background.R * 0.299 + current.Background.G * 0.587 + current.Background.B * 0.114) > 0.6
+        shadow.BackgroundTransparency = light and 0.84 or 0.66
+    end)
+
+    local panel = win:_new("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = theme.Background,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 2,
+    }, root)
+    win:_corner(panel, R_PANEL)
+    win:_stroke(panel, 1)
+    win:_bind(panel, "BackgroundColor3", "Background")
+    win:_bind(panel, "BackgroundTransparency", "WindowTransparency")
+    win._panel = panel
+
+    -- Faint top wash: BackgroundAlt fading to transparent, clipped to the panel radius.
+    local wash = win:_new("Frame", {
+        Size = UDim2.new(1, 0, 0, 170),
+        BackgroundColor3 = theme.BackgroundAlt or theme.Background,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        ZIndex = 2,
+    }, panel)
+    win:_corner(wash, R_PANEL)
+    win:_bind(wash, "BackgroundColor3", "BackgroundAlt")
+    win:_new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.74),
+            NumberSequenceKeypoint.new(0.5, 0.9),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, wash)
+
+    --==================================================================
+    -- Global topbar: brand, subtitle, search, window controls
+    --==================================================================
+    local topbar = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 0, TOPBAR_HEIGHT),
+        BackgroundTransparency = 1,
+        ZIndex = 4,
+    }, panel)
+
+    local logoIcon, logoIsText, logoTintKey = createIcon(lib, topbar, icon or "zap", 20, {
+        Position = UDim2.fromOffset(27, 26),
+        ZIndex = 6,
+    })
+    if logoIsText then
+        win:_bind(logoIcon, "TextColor3", "Accent")
+    elseif logoTintKey ~= nil then
+        win:_bind(logoIcon, "ImageColor3", "Accent")
+    end
+
+    local nameLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(48, 8),
+        Size = UDim2.new(1, -360, 0, 20),
+        BackgroundTransparency = 1,
+        Text = name,
+        Font = FONT_BOLD,
+        TextSize = 15,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 6,
+    }, topbar)
+    win:_bind(nameLabel, "TextColor3", "Text")
+
+    local subtitleLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(48, 27),
+        Size = UDim2.new(1, -360, 0, 14),
+        BackgroundTransparency = 1,
+        Text = tostring(options.Subtitle or "OllieUI"),
+        Font = FONT,
+        TextSize = 11,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 6,
+    }, topbar)
+    win:_bind(subtitleLabel, "TextColor3", "SubText")
+
+    local topbarLine = win:_new("Frame", {
+        Position = UDim2.fromOffset(12, TOPBAR_HEIGHT - 1),
+        Size = UDim2.new(1, -24, 0, 1),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = theme.StrokeTransparency + 0.08,
+        BorderSizePixel = 0,
+        ZIndex = 4,
+    }, topbar)
+    win:_bind(topbarLine, "BackgroundColor3", "Stroke")
+    win:_new("UIGradient", {
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.1, 0),
+            NumberSequenceKeypoint.new(0.9, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, topbarLine)
+
+    local searchBox = win:_new("TextBox", {
+        Position = UDim2.new(1, -284, 0, 12),
+        Size = UDim2.fromOffset(190, 28),
+        BackgroundColor3 = theme.Elevated,
+        BorderSizePixel = 0,
+        Text = "",
+        PlaceholderText = "Search features",
+        PlaceholderColor3 = theme.SubText,
+        TextColor3 = theme.Text,
+        Font = FONT,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ClearTextOnFocus = false,
+        ZIndex = 5,
+    }, topbar)
+    win:_corner(searchBox, R_CHIP)
+    local searchStroke = win:_stroke(searchBox, 1)
+    win:_new("UIPadding", {
+        PaddingLeft = UDim.new(0, 28),
+        PaddingRight = UDim.new(0, 26),
+    }, searchBox)
+    win:_bind(searchBox, "BackgroundColor3", "Elevated")
+    win:_bind(searchBox, "TextColor3", "Text")
+    win:_bind(searchBox, "PlaceholderColor3", "SubText")
+
+    local searchIcon, searchIconIsText, searchIconTintKey = createIcon(lib, topbar, "search", 13, {
+        Position = UDim2.new(1, -269, 0, 26),
+        ZIndex = 6,
+    })
+    local searchIconTintable = searchIconIsText or searchIconTintKey ~= nil
+    win._searchBox = searchBox
+
+    local clearSearch = win:_new("TextButton", {
+        Position = UDim2.new(1, -118, 0, 17),
+        Size = UDim2.fromOffset(18, 18),
+        BackgroundColor3 = theme.Interactive,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        Visible = false,
+        ZIndex = 6,
+    }, topbar)
+    win:_corner(clearSearch, R_MICRO)
+    win:_bind(clearSearch, "BackgroundColor3", "Interactive")
+    local clearIcon, clearIsText, clearTintKey = createIcon(lib, clearSearch, "close", 9, {
+        Position = UDim2.fromScale(0.5, 0.5),
+        ZIndex = 7,
+    })
+    local clearTintable = clearIsText or clearTintKey ~= nil
+    local function paintClearIcon(color: Color3)
+        if not clearTintable then
+            return
+        end
+        if clearIsText then
+            clearIcon.TextColor3 = color
+        else
+            clearIcon.ImageColor3 = color
+        end
+    end
+    paintClearIcon(theme.SubText)
+    winMaid:Add(clearSearch.MouseEnter:Connect(function()
+        clearSearch.BackgroundTransparency = 0.35
+        paintClearIcon(lib._theme.Text)
+    end))
+    winMaid:Add(clearSearch.MouseLeave:Connect(function()
+        clearSearch.BackgroundTransparency = 1
+        paintClearIcon(lib._theme.SubText)
+    end))
+    winMaid:Add(clearSearch.MouseButton1Click:Connect(function()
+        searchBox.Text = ""
+    end))
+
+    local searchFocused = false
+    local function paintSearchStroke()
+        local current = lib._theme
+        searchStroke.Color = searchFocused and current.Accent or current.Stroke
+        searchStroke.Transparency = searchFocused and 0.2 or current.StrokeTransparency
+        if searchIconTintable then
+            local tint = searchFocused and current.Accent or current.SubText
+            if searchIconIsText then
+                searchIcon.TextColor3 = tint
+            else
+                searchIcon.ImageColor3 = tint
+            end
+        end
+        paintClearIcon(current.SubText)
+    end
+    win:_listen(paintSearchStroke)
+    winMaid:Add(searchBox.Focused:Connect(function()
+        searchFocused = true
+        paintSearchStroke()
+    end))
+    winMaid:Add(searchBox.FocusLost:Connect(function()
+        searchFocused = false
+        paintSearchStroke()
+    end))
+    winMaid:Add(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        clearSearch.Visible = searchBox.Text ~= ""
+        if win._suppressSearch then
+            return
+        end
+        local text = searchBox.Text
+        if win._mode == "search" and text == win._searchRaw then
+            return
+        end
+        win:_queueSearch(text)
+    end))
+
+    -- Window controls: flat 28px tiles, wash on hover, red wash on close.
+    local function iconButton(iconKey: string, xOffset: number, dangerHover: boolean?)
+        local btn = win:_new("TextButton", {
+            Position = UDim2.new(1, xOffset, 0, 12),
+            Size = UDim2.fromOffset(28, 28),
+            BackgroundColor3 = theme.Interactive,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 6,
+        }, topbar)
+        win:_corner(btn, R_CHIP)
+        win:_bind(btn, "BackgroundColor3", "Interactive")
+        local iconObj, iconIsText, iconTintKey = createIcon(lib, btn, iconKey, 14, {
+            Position = UDim2.fromScale(0.5, 0.5),
+            ZIndex = 7,
+        })
+        local iconTintable = iconIsText or iconTintKey ~= nil
+        local hovered = false
+        local function paintIcon(color: Color3)
+            if not iconTintable then
+                return
+            end
+            if iconIsText then
+                iconObj.TextColor3 = color
+            else
+                iconObj.ImageColor3 = color
+            end
+        end
+        local function paint()
+            local current = lib._theme
+            if hovered and dangerHover then
+                btn.BackgroundColor3 = current.Danger
+                btn.BackgroundTransparency = 0.82
+                paintIcon(current.Danger)
+            else
+                btn.BackgroundColor3 = current.Interactive
+                btn.BackgroundTransparency = hovered and 0.3 or 1
+                paintIcon(hovered and current.Text or current.SubText)
+            end
+        end
+        paint()
+        win:_listen(paint)
+        winMaid:Add(btn.MouseEnter:Connect(function()
+            hovered = true
+            paint()
+        end))
+        winMaid:Add(btn.MouseLeave:Connect(function()
+            hovered = false
+            paint()
+        end))
+        return btn
+    end
+
+    local minBtn = iconButton("minimize", -74)
+    winMaid:Add(minBtn.MouseButton1Click:Connect(function()
+        win:Minimize()
+    end))
+
+    local closeBtn = iconButton("close", -42, true)
+    winMaid:Add(closeBtn.MouseButton1Click:Connect(function()
+        -- Close hides the main window; floating panels stay on screen.
+        win:Hide()
+    end))
+
+    --==================================================================
+    -- Sidebar: nav group label, tab list, profile footer
+    --==================================================================
+    local sidebar = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, TOPBAR_HEIGHT),
+        Size = UDim2.new(0, SIDEBAR_WIDTH, 1, -TOPBAR_HEIGHT),
+        BackgroundTransparency = 1,
+        ZIndex = 4,
+    }, panel)
+
+    local sidebarEdge = win:_new("Frame", {
+        Position = UDim2.new(0, SIDEBAR_WIDTH, 0, TOPBAR_HEIGHT + 12),
+        Size = UDim2.new(0, 1, 1, -(TOPBAR_HEIGHT + 24)),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = theme.StrokeTransparency + 0.1,
+        BorderSizePixel = 0,
+        ZIndex = 4,
+    }, panel)
+    win:_bind(sidebarEdge, "BackgroundColor3", "Stroke")
+    win:_new("UIGradient", {
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.12, 0),
+            NumberSequenceKeypoint.new(0.88, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, sidebarEdge)
+
+    local sbHeader = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, 6),
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 4,
+    }, sidebar)
+    local sbGroupLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(16, 0),
+        Size = UDim2.new(1, -24, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "NAVIGATION",
+        Font = FONT_BOLD,
+        TextSize = 10,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 5,
+    }, sbHeader)
+    win:_bind(sbGroupLabel, "TextColor3", "SubText")
+
+    local tabsScroll = win:_new("ScrollingFrame", {
+        Position = UDim2.fromOffset(8, 34),
+        Size = UDim2.new(1, -16, 1, -34 - 84),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = theme.Interactive,
+        ClipsDescendants = true,
+        ZIndex = 4,
+    }, sidebar)
+    win:_bind(tabsScroll, "ScrollBarImageColor3", "Interactive")
+    win._tabsScroll = tabsScroll
+    win:_new("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 3),
+        HorizontalAlignment = Enum.HorizontalAlignment.Left,
+    }, tabsScroll)
+
+    local footer = win:_new("Frame", {
+        Position = UDim2.new(0, 0, 1, -80),
+        Size = UDim2.new(1, 0, 0, 80),
+        BackgroundTransparency = 1,
+        ZIndex = 4,
+    }, sidebar)
+    local footerLine = win:_new("Frame", {
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -24, 0, 1),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = theme.StrokeTransparency + 0.08,
+        BorderSizePixel = 0,
+        ZIndex = 4,
+    }, footer)
+    win:_bind(footerLine, "BackgroundColor3", "Stroke")
+
+    local localPlayer = Players.LocalPlayer
+    local avatar = win:_new("Frame", {
+        Position = UDim2.fromOffset(12, 24),
+        Size = UDim2.fromOffset(32, 32),
+        BackgroundColor3 = theme.Interactive,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 5,
+    }, footer)
+    win:_corner(avatar, 99)
+    win:_stroke(avatar, 1)
+    win:_bind(avatar, "BackgroundColor3", "Interactive")
+    local avatarFallback, avatarFallbackIsText, avatarFallbackTintKey = createIcon(lib, avatar, "user", 14, {
+        Position = UDim2.fromScale(0.5, 0.5),
+        ZIndex = 6,
+    })
+    if avatarFallbackIsText then
+        win:_bind(avatarFallback, "TextColor3", "SubText")
+    elseif avatarFallbackTintKey ~= nil then
+        win:_bind(avatarFallback, "ImageColor3", "SubText")
+    end
+    if localPlayer then
+        task.spawn(function()
+            local ok, content = pcall(function()
+                return Players:GetUserThumbnailAsync(localPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+            end)
+            if ok and type(content) == "string" and content ~= "" and not win.Destroyed and avatar.Parent then
+                local picture = lib:_new("ImageLabel", {
+                    Size = UDim2.fromScale(1, 1),
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Image = content,
+                    ScaleType = Enum.ScaleType.Crop,
+                    ZIndex = 7,
+                }, avatar)
+                if avatarFallback.Parent then
+                    avatarFallback.Visible = false
+                end
+                winMaid:Add(picture)
+            end
+        end)
+    end
+
+    local profileName = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(50, 22),
+        Size = UDim2.new(1, -88, 0, 16),
+        BackgroundTransparency = 1,
+        Text = localPlayer and tostring(localPlayer.DisplayName or localPlayer.Name) or "Player",
+        Font = FONT_MED,
+        TextSize = 11,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, footer)
+    win:_bind(profileName, "TextColor3", "Text")
+    local profileHandle = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(50, 38),
+        Size = UDim2.new(1, -88, 0, 13),
+        BackgroundTransparency = 1,
+        Text = localPlayer and ("@" .. tostring(localPlayer.Name)) or "@player",
+        Font = FONT,
+        TextSize = 10,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, footer)
+    win:_bind(profileHandle, "TextColor3", "SubText")
+
+    --==================================================================
+    -- Content area: page header + scrolling pages
+    --==================================================================
+    local tabTitle = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(SIDEBAR_WIDTH + 20, TOPBAR_HEIGHT + 10),
+        Size = UDim2.new(0, 320, 0, 22),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT_BOLD,
+        TextSize = 16,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, panel)
+    win:_bind(tabTitle, "TextColor3", "Text")
+    win._tabTitleLabel = tabTitle
+
+    local tabCaption = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(SIDEBAR_WIDTH + 20, TOPBAR_HEIGHT + 31),
+        Size = UDim2.new(0, 320, 0, 14),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT,
+        TextSize = 11,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, panel)
+    win:_bind(tabCaption, "TextColor3", "SubText")
+    win._tabCaptionLabel = tabCaption
+
+    local pageLine = win:_new("Frame", {
+        Position = UDim2.fromOffset(SIDEBAR_WIDTH + 20, TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT - 1),
+        Size = UDim2.new(1, -(SIDEBAR_WIDTH + 40), 0, 1),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = theme.StrokeTransparency + 0.1,
+        BorderSizePixel = 0,
+        ZIndex = 4,
+    }, panel)
+    win:_bind(pageLine, "BackgroundColor3", "Stroke")
+
+    local pagesHolder = win:_new("Frame", {
+        Position = UDim2.fromOffset(SIDEBAR_WIDTH, TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT),
+        Size = UDim2.new(1, -SIDEBAR_WIDTH, 1, -(TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT)),
+        BackgroundTransparency = 1,
+        ClipsDescendants = true,
+        ZIndex = 4,
+    }, panel)
+    win._pagesHolder = pagesHolder
+
+    --==================================================================
+    -- Favorites sidebar entry + view
+    --==================================================================
+    local favBtn = win:_new("TextButton", {
+        Name = "Tab_favorites",
+        Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = theme.Interactive,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = 0,
+        ZIndex = 4,
+    }, tabsScroll)
+    win:_corner(favBtn, R_CHIP)
+    local favIcon, favIconIsText, favIconTintKey = createIcon(win, favBtn, "star", 15, {
+        Position = UDim2.fromOffset(20, 17),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        ZIndex = 5,
+    })
+    local favLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(34, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "Favorites",
+        Font = FONT_MED,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, favBtn)
+    win._favButton = favBtn
+    win._favHovered = false
+    win._paintFavoritesButton = function()
+        if win.Destroyed then
+            return
+        end
+        local t = lib._theme
+        local active = win._mode == "favorites"
+        local hover = win._favHovered
+        favBtn.BackgroundColor3 = t.Interactive
+        favBtn.BackgroundTransparency = active and 0.35 or (hover and 0.72 or 1)
+        local tint = active and t.Accent or (hover and t.Text or t.SubText)
+        if favIconIsText then
+            favIcon.TextColor3 = tint
+        elseif favIconTintKey ~= nil then
+            favIcon.ImageColor3 = tint
+        end
+        favLabel.TextColor3 = (active or hover) and t.Text or t.SubText
+        favLabel.Font = active and FONT_BOLD or FONT_MED
+    end
+    winMaid:Add(favBtn.MouseEnter:Connect(function()
+        win._favHovered = true
+        win:_paintFavoritesButton()
+    end))
+    winMaid:Add(favBtn.MouseLeave:Connect(function()
+        win._favHovered = false
+        win:_paintFavoritesButton()
+    end))
+    winMaid:Add(favBtn.MouseButton1Click:Connect(function()
+        if not win.Destroyed then
+            win:SelectFavorites()
+        end
+    end))
+
+    local favScroll = win:_new("ScrollingFrame", {
+        Name = "FavoritesView",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = theme.Interactive,
+        ScrollBarImageTransparency = 0.35,
+        ClipsDescendants = true,
+        Active = true,
+        Visible = false,
+        ZIndex = 6,
+    }, pagesHolder)
+    win:_bind(favScroll, "ScrollBarImageColor3", "Interactive")
+    win._favScroll = favScroll
+    win._favLayout = ColumnLayout.new(win, favScroll)
+
+    local favEmpty = win:_new("TextLabel", {
+        Name = "FavoritesEmpty",
+        Position = UDim2.fromOffset(20, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "No favorites yet. Tap the star on any module card to pin it here.",
+        Font = FONT,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextWrapped = true,
+        Visible = false,
+        ZIndex = 9,
+    }, pagesHolder)
+    win:_bind(favEmpty, "TextColor3", "SubText")
+    win._favEmpty = favEmpty
+
+    --==================================================================
+    -- Search results grid
+    --==================================================================
+    local searchScroll = win:_new("ScrollingFrame", {
+        Name = "SearchView",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = theme.Interactive,
+        ScrollBarImageTransparency = 0.35,
+        ClipsDescendants = true,
+        Active = true,
+        Visible = false,
+        ZIndex = 6,
+    }, pagesHolder)
+    win:_bind(searchScroll, "ScrollBarImageColor3", "Interactive")
+    win._searchScroll = searchScroll
+    win._searchLayout = ColumnLayout.new(win, searchScroll)
+
+    local searchEmpty = win:_new("TextLabel", {
+        Name = "SearchEmpty",
+        Position = UDim2.fromOffset(20, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+        Font = FONT,
+        TextSize = 12,
+        TextColor3 = theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextWrapped = true,
+        Visible = false,
+        ZIndex = 9,
+    }, pagesHolder)
+    win:_bind(searchEmpty, "TextColor3", "SubText")
+    win._searchEmpty = searchEmpty
+
+    --==================================================================
+    -- Floating layer: sibling of root so panels survive hide/minimize
+    --==================================================================
+    local floatLayer = win:_new("Frame", {
+        Name = "FloatLayer",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Active = false,
+        ZIndex = 200,
+    }, gui)
+    win._floatLayer = floatLayer
+
+    local miniBar = win:_new("Frame", {
+        Size = UDim2.fromOffset(250, 44),
+        Position = UDim2.fromOffset(startX, startY),
+        BackgroundColor3 = theme.Surface,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 10,
+    }, gui)
+    win:_corner(miniBar, R_PANEL)
+    win:_stroke(miniBar, 1)
+    win:_bind(miniBar, "BackgroundColor3", "Surface")
+    win._miniBar = miniBar
+
+    local miniIcon, miniIconIsText, miniIconTintKey = createIcon(lib, miniBar, icon, 18, {
+        Position = UDim2.new(0, 20, 0.5, 0),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        ZIndex = 11,
+    })
+    if miniIconIsText then
+        win:_bind(miniIcon, "TextColor3", "Accent")
+    elseif miniIconTintKey ~= nil then
+        win:_bind(miniIcon, "ImageColor3", "Accent")
+    end
+    local miniName = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(38, 0),
+        Size = UDim2.new(1, -128, 1, 0),
+        BackgroundTransparency = 1,
+        Text = name,
+        Font = FONT_BOLD,
+        TextSize = 13,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 11,
+    }, miniBar)
+    win:_bind(miniName, "TextColor3", "Text")
+
+    local function miniTile(iconKey: string, xOffset: number)
+        local btn = win:_new("TextButton", {
+            Position = UDim2.new(1, xOffset, 0, 8),
+            Size = UDim2.fromOffset(28, 28),
+            BackgroundColor3 = theme.Interactive,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 12,
+        }, miniBar)
+        win:_corner(btn, R_CHIP)
+        win:_bind(btn, "BackgroundColor3", "Interactive")
+        local glyph, glyphIsText, glyphTintKey = createIcon(lib, btn, iconKey, 14, {
+            Position = UDim2.fromScale(0.5, 0.5),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 13,
+        })
+        local tintable = glyphIsText or glyphTintKey ~= nil
+        local function paint(color: Color3)
+            if not tintable then
+                return
+            end
+            if glyphIsText then
+                glyph.TextColor3 = color
+            else
+                glyph.ImageColor3 = color
+            end
+        end
+        paint(themeColor("SubText"))
+        winMaid:Add(btn.MouseEnter:Connect(function()
+            btn.BackgroundTransparency = 0
+            paint(themeColor("Text"))
+        end))
+        winMaid:Add(btn.MouseLeave:Connect(function()
+            btn.BackgroundTransparency = 1
+            paint(themeColor("SubText"))
+        end))
+        return btn
+    end
+
+    local restoreBtn = miniTile("chevron-up", -72)
+    winMaid:Add(restoreBtn.MouseButton1Click:Connect(function()
+        win:Restore()
+    end))
+    local miniClose = miniTile("close", -38)
+    winMaid:Add(miniClose.MouseButton1Click:Connect(function()
+        win:Hide()
+    end))
+
+    --==================================================================
+    -- Dragging (topbar title area + sidebar header)
+    --==================================================================
+    local dragState = { active = false, start = Vector2.zero, origin = Vector2.zero }
+
+    local function beginDrag(input: InputObject)
+        if win.State ~= "regular" or not root.Visible then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        dragState.active = true
+        local abs = root.AbsolutePosition
+        dragState.start = Vector2.new(abs.X, abs.Y)
+        dragState.origin = Vector2.new(input.Position.X, input.Position.Y)
+        root.Position = UDim2.fromOffset(abs.X, abs.Y)
+    end
+
+    local function bindDrag(handle: Frame)
+        winMaid:Add(handle.InputBegan:Connect(beginDrag))
+    end
+
+    local tbDrag = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.fromOffset(300, TOPBAR_HEIGHT),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 7,
+    }, topbar)
+    bindDrag(tbDrag)
+
+    local sbDrag = win:_new("Frame", {
+        -- Header-height only; any taller and it swallows clicks on the first tab.
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 7,
+    }, sbHeader)
+    bindDrag(sbDrag)
+
+    winMaid:Add(UserInputService.InputChanged:Connect(function(input)
+        if not dragState.active then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        local scale = win._rootScale.Scale
+        if scale <= 0 then
+            scale = 1
+        end
+        local dx = (input.Position.X - dragState.origin.X) / scale
+        local dy = (input.Position.Y - dragState.origin.Y) / scale
+        local w = math.max(root.AbsoluteSize.X, WINDOW_MIN_WIDTH)
+        local h = math.max(root.AbsoluteSize.Y, WINDOW_MIN_HEIGHT)
+        local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
+        local newX = math.clamp(dragState.start.X + dx, -w + 80, vp.X - 80)
+        local newY = math.clamp(dragState.start.Y + dy, 0, math.max(0, vp.Y - 44))
+        root.Position = UDim2.fromOffset(newX, newY)
+    end))
+    winMaid:Add(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragState.active = false
+        end
+    end))
+
+    --==================================================================
+    -- Global UI toggle keybind
+    --==================================================================
+    winMaid:Add(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or win.Destroyed or win._sequence ~= "ready" or win._capturingKeybind ~= nil then
+            return
+        end
+        if input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode == win.ToggleKey then
+            win:Toggle()
+        end
+    end))
+
+    --==================================================================
+    -- Settings tab (gear + page) populated once all builders exist
+    --==================================================================
+    if options.SettingsTab ~= false then
+        local settingsTab = createTab(win, "Settings", "settings", { UserTab = false, SidebarEntry = true })
+        win._settingsTab = settingsTab
+
+        local gear = win:_new("TextButton", {
+            Position = UDim2.new(1, -8, 0, 40),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Size = UDim2.fromOffset(26, 26),
+            BackgroundColor3 = theme.Interactive,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 5,
+        }, footer)
+        win:_corner(gear, R_CHIP)
+        win:_bind(gear, "BackgroundColor3", "Interactive")
+        local gearIcon, gearIsText, gearTintKey = createIcon(lib, gear, "settings", 16, {
+            Position = UDim2.fromScale(0.5, 0.5),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 6,
+        })
+        win._settingsGear = {
+            button = gear,
+            icon = gearIcon,
+            isText = gearIsText,
+            tintable = gearIsText or gearTintKey ~= nil,
+            hovered = false,
+        }
+        win._paintSettingsGear = function()
+            local g = win._settingsGear
+            if not g or win.Destroyed then
+                return
+            end
+            local current = lib._theme
+            local active = win.ActiveTab == settingsTab
+            g.button.BackgroundTransparency = (active or g.hovered) and 0 or 1
+            if g.tintable then
+                local tint = active and current.Accent or (g.hovered and current.Text or current.SubText)
+                if g.isText then
+                    g.icon.TextColor3 = tint
+                else
+                    g.icon.ImageColor3 = tint
+                end
+            end
+        end
+        win:_listen(win._paintSettingsGear)
+        winMaid:Add(gear.MouseEnter:Connect(function()
+            win._settingsGear.hovered = true
+            win:_paintSettingsGear()
+        end))
+        winMaid:Add(gear.MouseLeave:Connect(function()
+            win._settingsGear.hovered = false
+            win:_paintSettingsGear()
+        end))
+        winMaid:Add(gear.MouseButton1Click:Connect(function()
+            win:_selectTab(settingsTab)
+        end))
+    end
+
+    local function startLoading()
+        if win.Destroyed then
+            return
+        end
+        win._sequence = "loading"
+        loading.Visible = true
+        loading.BackgroundTransparency = 0
+        loadingGroup.GroupTransparency = 0
+        loadFill.Size = UDim2.new(0, 0, 1, 0)
+
+        task.defer(function()
+            if win.Destroyed then
+                return
+            end
+            local barTween = TweenService:Create(
+                loadFill,
+                TweenInfo.new(1.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+                { Size = UDim2.new(1, 0, 1, 0) }
+            )
+            winMaid:Add(barTween)
+            barTween:Play()
+            task.delay(1.45, function()
+                if win.Destroyed then
+                    return
+                end
+                local fadeBg = TweenService:Create(
+                    loading,
+                    TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                    { BackgroundTransparency = 1 }
+                )
+                local fadeGroup = TweenService:Create(
+                    loadingGroup,
+                    TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                    { GroupTransparency = 1 }
+                )
+                winMaid:Add(fadeBg)
+                winMaid:Add(fadeGroup)
+                fadeBg:Play()
+                fadeGroup:Play()
+                task.delay(0.36, function()
+                    if win.Destroyed then
+                        return
+                    end
+                    loading.Visible = false
+                    win.State = "regular"
+                    root.Visible = true
+                    local popTween = TweenService:Create(
+                        win._rootScale,
+                        TweenInfo.new(MOTION.Show, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                        { Scale = 1 }
+                    )
+                    winMaid:Add(popTween)
+                    popTween:Play()
+                    win._sequence = "ready"
+                    win:_maybeShowDiscord()
+                end)
+            end)
+        end)
+    end
+
+    local keySettings: KeySettings = type(options.KeySettings) == "table" and options.KeySettings or {}
+
+    local function buildKeyOverlay(): Frame
+        local overlay = win:_new("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = theme.Background,
+            BackgroundTransparency = 0.72,
+            BorderSizePixel = 0,
+            Active = true,
+            ZIndex = 200,
+        }, gui)
+        win:_bind(overlay, "BackgroundColor3", "Background")
+        winMaid:Add(overlay)
+
+        local cardShadow = win:_new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, 5),
+            Size = UDim2.fromOffset(380, 304),
+            BackgroundColor3 = theme.Shadow,
+            BackgroundTransparency = 0.6,
+            BorderSizePixel = 0,
+            ZIndex = 200,
+        }, overlay)
+        win:_corner(cardShadow, R_SHEET)
+        win:_bind(cardShadow, "BackgroundColor3", "Shadow")
+
+        local card = win:_new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(380, 304),
+            BackgroundColor3 = theme.Elevated,
+            BorderSizePixel = 0,
+            ZIndex = 201,
+        }, overlay)
+        win:_corner(card, R_SHEET)
+        win:_stroke(card, 1)
+        win:_bind(card, "BackgroundColor3", "Elevated")
+
+        local iconBox = win:_new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0, 42),
+            Size = UDim2.fromOffset(48, 48),
+            BackgroundColor3 = theme.Elevated,
+            BorderSizePixel = 0,
+            ZIndex = 202,
+        }, card)
+        win:_corner(iconBox, R_SHEET)
+        win:_stroke(iconBox, 1)
+        win:_bind(iconBox, "BackgroundColor3", "Elevated")
+        local keyIcon, keyIconIsText, keyIconTintKey = createIcon(lib, iconBox, "key", 22, {
+            Position = UDim2.fromScale(0.5, 0.5),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 203,
+        })
+        if keyIconIsText then
+            win:_bind(keyIcon, "TextColor3", "Accent")
+        elseif keyIconTintKey ~= nil then
+            win:_bind(keyIcon, "ImageColor3", "Accent")
+        end
+
+        local kTitle = win:_new("TextLabel", {
+            Position = UDim2.fromOffset(0, 76),
+            Size = UDim2.new(1, 0, 0, 22),
+            BackgroundTransparency = 1,
+            Text = tostring(keySettings.Title or "Key System"),
+            Font = FONT_BOLD,
+            TextSize = 18,
+            TextColor3 = theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            ZIndex = 202,
+        }, card)
+        win:_bind(kTitle, "TextColor3", "Text")
+
+        local kSub = win:_new("TextLabel", {
+            Position = UDim2.fromOffset(0, 99),
+            Size = UDim2.new(1, 0, 0, 16),
+            BackgroundTransparency = 1,
+            Text = tostring(keySettings.Subtitle or "Enter your key to continue"),
+            Font = FONT,
+            TextSize = 13,
+            TextColor3 = theme.SubText,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 202,
+        }, card)
+        win:_bind(kSub, "TextColor3", "SubText")
+
+        local keyBox = win:_new("TextBox", {
+            Position = UDim2.new(0, 40, 0, 126),
+            Size = UDim2.new(1, -80, 0, 36),
+            BackgroundColor3 = theme.Input,
+            BorderSizePixel = 0,
+            Text = "",
+            PlaceholderText = "Paste key",
+            PlaceholderColor3 = theme.SubText,
+            TextColor3 = theme.Text,
+            Font = FONT_CODE,
+            TextSize = 13,
+            ClearTextOnFocus = false,
+            ZIndex = 202,
+        }, card)
+        win:_corner(keyBox, R_CHIP)
+        local keyStroke = win:_stroke(keyBox, 1)
+        win:_new("UIPadding", {
+            PaddingLeft = UDim.new(0, 10),
+            PaddingRight = UDim.new(0, 10),
+        }, keyBox)
+        win:_bind(keyBox, "BackgroundColor3", "Input")
+        win:_bind(keyBox, "TextColor3", "Text")
+        win:_bind(keyBox, "PlaceholderColor3", "SubText")
+
+        local keyFocused = false
+        local function paintKeyStroke()
+            local current = lib._theme
+            keyBox.BackgroundColor3 = keyFocused and current.Input:Lerp(current.Elevated, 0.5) or current.Input
+            keyStroke.Color = keyFocused and current.Accent or current.Stroke
+            keyStroke.Transparency = keyFocused and 0.15 or current.StrokeTransparency
+        end
+        win:_listen(paintKeyStroke)
+        winMaid:Add(keyBox.Focused:Connect(function()
+            keyFocused = true
+            paintKeyStroke()
+        end))
+        winMaid:Add(keyBox.FocusLost:Connect(function()
+            keyFocused = false
+            paintKeyStroke()
+        end))
+
+        local feedback = win:_new("TextLabel", {
+            Position = UDim2.fromOffset(40, 167),
+            Size = UDim2.new(1, -80, 0, 16),
+            BackgroundTransparency = 1,
+            Text = "",
+            Font = FONT,
+            TextSize = 11,
+            TextColor3 = theme.Danger,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 202,
+        }, card)
+
+        local noteLabel = win:_new("TextLabel", {
+            Position = UDim2.fromOffset(40, 187),
+            Size = UDim2.new(1, -80, 0, 40),
+            BackgroundTransparency = 1,
+            Text = tostring(keySettings.Note or "Enter a valid key above to unlock the interface."),
+            Font = FONT,
+            TextSize = 11,
+            TextColor3 = theme.SubText,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 202,
+        }, card)
+        win:_bind(noteLabel, "TextColor3", "SubText")
+
+        local btnRow = win:_new("Frame", {
+            Position = UDim2.fromOffset(0, 246),
+            Size = UDim2.new(1, 0, 0, 34),
+            BackgroundTransparency = 1,
+            ZIndex = 202,
+        }, card)
+        win:_new("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            Padding = UDim.new(0, 10),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }, btnRow)
+
+        local function makeKeyButton(text: string, primary: boolean, order: number)
+            local btn = win:_new("TextButton", {
+                Size = UDim2.new(0, 0, 0, 32),
+                AutomaticSize = Enum.AutomaticSize.X,
+                BackgroundColor3 = primary and theme.Accent or theme.Interactive,
+                BorderSizePixel = 0,
+                Text = text,
+                Font = FONT_MED,
+                TextSize = 13,
+                TextColor3 = primary and theme.OnAccent or theme.Text,
+                AutoButtonColor = false,
+                LayoutOrder = order,
+                ZIndex = 203,
+            }, btnRow)
+            win:_corner(btn, R_CARD)
+            win:_new("UIPadding", {
+                PaddingLeft = UDim.new(0, 14),
+                PaddingRight = UDim.new(0, 14),
+            }, btn)
+            if primary then
+                win:_bind(btn, "BackgroundColor3", "Accent")
+                win:_bind(btn, "TextColor3", "OnAccent")
+            else
+                win:_bind(btn, "BackgroundColor3", "Interactive")
+                win:_bind(btn, "TextColor3", "Text")
+            end
+            return btn
+        end
+
+        local setFeedback: (string, boolean) -> () = function(text: string, isError: boolean)
+            feedback.Text = text
+            feedback.TextColor3 = isError and themeColor("Danger") or themeColor("Accent")
+        end
+
+        local verifyBtn = makeKeyButton("Verify Key", true, 1)
+        winMaid:Add(verifyBtn.MouseButton1Click:Connect(function()
+            if type(win._keySubmit) == "function" then
+                win._keySubmit()
+            end
+        end))
+
+        local http = keySettings.HttpGet
+        local url = type(http) == "table" and type(http.Url) == "string" and http.Url or ""
+        if url ~= "" then
+            local linkBtn = makeKeyButton("Copy Link", false, 2)
+            winMaid:Add(linkBtn.MouseButton1Click:Connect(function()
+                if copyToClipboard(url) then
+                    setFeedback("Link copied to clipboard.", false)
+                else
+                    setFeedback("Clipboard unavailable — copy the link manually.", true)
+                end
+            end))
+            if feedback.Text == "" then
+                setFeedback("Need a key? Copy the link, then paste the key back here.", false)
+            end
+        end
+
+        -- win._keySubmit is wired by the caller right after the overlay exists
+        win._keyOverlay = overlay
+        win._keyBox = keyBox
+        win._keySetFeedback = setFeedback
+        task.defer(function()
+            if keyBox and keyBox.Parent then
+                pcall(function()
+                    keyBox:CaptureFocus()
+                end)
+            end
+        end)
+        return overlay
+    end
+
+    -- Valid keys + remote fetch
+    local validKeys: { [string]: boolean } = {}
+    local function addKey(raw: any)
+        if type(raw) == "string" or type(raw) == "number" then
+            local trimmed = tostring(raw):match("^%s*(.-)%s*$")
+            if trimmed and trimmed ~= "" then
+                validKeys[trimmed] = true
+            end
+        end
+    end
+    if type(keySettings.Key) == "table" then
+        for _, candidate in ipairs(keySettings.Key) do
+            addKey(candidate)
+        end
+    end
+    local httpSettings = keySettings.HttpGet
+    local remoteUrl = type(httpSettings) == "table" and type(httpSettings.Url) == "string" and httpSettings.Url or ""
+    local remoteConfigured = keySettings.GrabKeyFromSite == true and remoteUrl ~= ""
+    local fetchedRemote = false
+
+    local function fetchSiteKeys(): boolean
+        if fetchedRemote then
+            return true
+        end
+        if not remoteConfigured then
+            return false
+        end
+        local ok, body = httpGet(remoteUrl)
+        if not ok or type(body) ~= "string" then
+            return false
+        end
+        fetchedRemote = true
+        local trimmed = body:match("^%s*(.-)%s*$") or body
+        local decodeOk, decoded = pcall(function()
+            return HttpService:JSONDecode(trimmed)
+        end)
+        if type(httpSettings.Key) == "string" and httpSettings.Key ~= "" then
+            if decodeOk and type(decoded) == "table" and decoded[httpSettings.Key] ~= nil then
+                addKey(decoded[httpSettings.Key])
+            end
+        elseif decodeOk then
+            if type(decoded) == "string" or type(decoded) == "number" then
+                addKey(decoded)
+            elseif type(decoded) == "table" then
+                for _, value in pairs(decoded) do
+                    if type(value) == "string" or type(value) == "number" then
+                        addKey(value)
+                    end
+                end
+            end
+        elseif trimmed ~= "" then
+            addKey(trimmed)
+        end
+        return next(validKeys) ~= nil
+    end
+
+    local function finishKeyStage()
+        if win.Destroyed then
+            return
+        end
+        startLoading()
+    end
+
+    if options.KeySystem == true then
+        win._sequence = "key"
+        if remoteConfigured then
+            pcall(fetchSiteKeys)
+        end
+        local hasKeys = next(validKeys) ~= nil
+        if not hasKeys and not remoteConfigured then
+            warn("[OllieUI] KeySystem enabled without Key list or HttpGet URL — skipping key gate")
+            finishKeyStage()
+        else
+            local keyFileName = type(keySettings.FileName) == "string" and keySettings.FileName ~= "" and keySettings.FileName or DEFAULT_KEY_FILE
+            local savedValid = false
+            if keySettings.SaveKey == true and hasFileApi() then
+                local okRead, saved = readFileSafe(keyFileName)
+                if okRead and type(saved) == "string" then
+                    local trimmed = saved:match("^%s*(.-)%s*$") or saved
+                    if trimmed ~= "" and validKeys[trimmed] == true then
+                        savedValid = true
+                    end
+                end
+            end
+            if savedValid then
+                finishKeyStage()
+            else
+                local overlay = buildKeyOverlay()
+
+                local function submit()
+                    local entered = tostring(win._keyBox.Text or ""):match("^%s*(.-)%s*$") or ""
+                    if entered == "" then
+                        win._keySetFeedback("Enter a key first.", true)
+                        return
+                    end
+                    if not next(validKeys) and remoteConfigured and not fetchedRemote then
+                        pcall(fetchSiteKeys)
+                    end
+                    if validKeys[entered] == true then
+                        if keySettings.SaveKey == true and hasFileApi() then
+                            writeFileSafe(keyFileName, entered)
+                        end
+                        win._keySetFeedback("Key verified.", false)
+                        if overlay and overlay.Parent then
+                            local fade = TweenService:Create(
+                                overlay,
+                                TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                                { BackgroundTransparency = 1 }
+                            )
+                            fade:Play()
+                        end
+                        task.delay(0.22, function()
+                            if overlay and overlay.Parent then
+                                overlay:Destroy()
+                            end
+                            win._keyOverlay = nil
+                            finishKeyStage()
+                        end)
+                    else
+                        if remoteConfigured and not fetchedRemote then
+                            win._keySetFeedback("Could not fetch remote keys — check your connection.", true)
+                        else
+                            win._keySetFeedback("Invalid key — try again.", true)
+                        end
+                    end
+                end
+
+                -- Rebind the overlay's hook now that submit exists
+                win._keySubmit = submit
+                local keyBox = win._keyBox
+                winMaid:Add(keyBox.FocusLost:Connect(function(enterPressed)
+                    if enterPressed then
+                        submit()
+                    end
+                end))
+            end
+        end
+    else
+        finishKeyStage()
+    end
+
+    --==================================================================
+    -- Discord invite prompt (shown after loading finishes)
+    --==================================================================
+    function win:_maybeShowDiscord()
+        local discord = options.Discord
+        if type(discord) ~= "table" or discord.Enabled ~= true then
+            return
+        end
+        local invite = type(discord.Invite) == "string" and discord.Invite or ""
+        if invite == "" then
+            return
+        end
+        local remember = discord.RememberJoins == true
+        local folder = lib._config.FolderName or DEFAULT_CONFIG_FOLDER
+        local markerPath = folder .. "/" .. DISCORD_REMEMBER_FILE
+        if remember then
+            if lib._discordRemembered then
+                return
+            end
+            if hasFileApi() and fileExists(markerPath) then
+                lib._discordRemembered = true
+                return
+            end
+        end
+
+        local function markRemembered()
+            if not remember then
+                return
+            end
+            lib._discordRemembered = true
+            if hasFileApi() then
+                ensureFolder(folder)
+                writeFileSafe(markerPath, "1")
+            end
+        end
+
+        local promptMaid = Maid.new()
+        local dim = win:_new("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = 0.55,
+            BorderSizePixel = 0,
+            Active = true,
+            ZIndex = 300,
+        }, gui)
+        promptMaid:Add(dim)
+        -- The prompt dim lives on the shared ScreenGui, so the owning window must
+        -- tear it down too or it survives when that window closes first.
+        winMaid:Add(function()
+            promptMaid:Destroy()
+        end)
+
+        local card = win:_new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(400, 212),
+            BackgroundColor3 = theme.Elevated,
+            BorderSizePixel = 0,
+            ZIndex = 301,
+        }, dim)
+        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_SHEET) }, card)
+        local cardStroke = lib:_new("UIStroke", {
+            Thickness = 1,
+            Color = lib._theme.Stroke,
+            Transparency = lib._theme.StrokeTransparency,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, card)
+        lib:_bindTheme(card, "BackgroundColor3", "Elevated", promptMaid)
+        lib:_bindTheme(cardStroke, "Color", "Stroke", promptMaid)
+        lib:_bindTheme(cardStroke, "Transparency", "StrokeTransparency", promptMaid)
+
+        local dTitle = lib:_new("TextLabel", {
+            Position = UDim2.fromOffset(24, 24),
+            Size = UDim2.new(1, -48, 0, 22),
+            BackgroundTransparency = 1,
+            Text = "Join our Discord",
+            Font = FONT_BOLD,
+            TextSize = 16,
+            TextColor3 = lib._theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 302,
+        }, card)
+        lib:_bindTheme(dTitle, "TextColor3", "Text", promptMaid)
+
+        local dBody = lib:_new("TextLabel", {
+            Position = UDim2.fromOffset(24, 54),
+            Size = UDim2.new(1, -48, 0, 36),
+            BackgroundTransparency = 1,
+            Text = "Updates, support and early builds live in the server. Copy the invite below.",
+            Font = FONT,
+            TextSize = 12,
+            TextColor3 = lib._theme.SubText,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            ZIndex = 302,
+        }, card)
+        lib:_bindTheme(dBody, "TextColor3", "SubText", promptMaid)
+
+        local inviteBox = lib:_new("Frame", {
+            Position = UDim2.fromOffset(24, 100),
+            Size = UDim2.new(1, -48, 0, 34),
+            BackgroundColor3 = lib._theme.Input,
+            BorderSizePixel = 0,
+            ZIndex = 302,
+        }, card)
+        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CHIP) }, inviteBox)
+        lib:_bindTheme(inviteBox, "BackgroundColor3", "Input", promptMaid)
+        local inviteLabel = lib:_new("TextLabel", {
+            Position = UDim2.fromOffset(12, 0),
+            Size = UDim2.new(1, -24, 1, 0),
+            BackgroundTransparency = 1,
+            Text = invite,
+            Font = FONT_CODE,
+            TextSize = 12,
+            TextColor3 = lib._theme.SubText,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 303,
+        }, inviteBox)
+        lib:_bindTheme(inviteLabel, "TextColor3", "SubText", promptMaid)
+
+        local function closePrompt()
+            promptMaid:Destroy()
+        end
+
+        local copyBtn = lib:_new("TextButton", {
+            Position = UDim2.fromOffset(24, 152),
+            Size = UDim2.fromOffset(190, 34),
+            BackgroundColor3 = lib._theme.Accent,
+            BorderSizePixel = 0,
+            Text = "Copy Invite & Continue",
+            Font = FONT_MED,
+            TextSize = 13,
+            TextColor3 = lib._theme.OnAccent,
+            AutoButtonColor = false,
+            ZIndex = 303,
+        }, card)
+        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, copyBtn)
+        lib:_bindTheme(copyBtn, "BackgroundColor3", "Accent", promptMaid)
+        lib:_bindTheme(copyBtn, "TextColor3", "OnAccent", promptMaid)
+        promptMaid:Add(copyBtn.MouseButton1Click:Connect(function()
+            if copyToClipboard(invite) then
+                lib:Notify({ Title = "Discord", Content = "Invite copied to clipboard.", Duration = 3 })
+            else
+                lib:Notify({ Title = "Discord", Content = "Clipboard unavailable — invite: " .. invite, Duration = 5 })
+            end
+            markRemembered()
+            closePrompt()
+        end))
+
+        local continueBtn = lib:_new("TextButton", {
+            Position = UDim2.new(1, -24 - 130, 0, 152),
+            Size = UDim2.fromOffset(130, 34),
+            BackgroundColor3 = lib._theme.Interactive,
+            BorderSizePixel = 0,
+            Text = "Continue",
+            Font = FONT_MED,
+            TextSize = 13,
+            TextColor3 = lib._theme.Text,
+            AutoButtonColor = false,
+            ZIndex = 303,
+        }, card)
+        lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, continueBtn)
+        lib:_bindTheme(continueBtn, "BackgroundColor3", "Interactive", promptMaid)
+        lib:_bindTheme(continueBtn, "TextColor3", "Text", promptMaid)
+        promptMaid:Add(continueBtn.MouseButton1Click:Connect(function()
+            markRemembered()
+            closePrompt()
+        end))
+    end
+
+    --==================================================================
+    -- Settings tab content: Live Theme Editor, Configuration, Interface
+    -- Built through the regular element factory so every control gets
+    -- theme bindings, stroke hairlines and Maid cleanup for free.
+    --==================================================================
+    function win:_buildSettings()
+        local settingsTab = win._settingsTab
+        if not settingsTab then
+            return
+        end
+        win.Config = ConfigManager.new(win)
+        win._themeUI = {}
+        win._configNameInput = { Value = "" }
+        win._configSelected = nil
+        win._themeSelected = lib._themeIsCustom and "Custom" or lib._themeName
+
+        ------------------------------------------------------------------
+        -- Theme Editor
+        ------------------------------------------------------------------
+        local themeCard = settingsTab:CreateCard("Theme Editor", { Collapsible = false })
+        local ui = win._themeUI
+
+        local initialPresets = lib:ListThemePresets()
+        if lib._themeIsCustom and not table.find(initialPresets, "Custom") then
+            table.insert(initialPresets, "Custom")
+        end
+        ui.dropdown = themeCard:CreateDropdown({
+            Name = "Theme Preset",
+            Options = initialPresets,
+            CurrentOption = win._themeSelected,
+            Callback = function(choice: string)
+                win._themeSelected = choice
+                if choice == "Custom" then
+                    return
+                end
+                if lib:ApplyThemePreset(choice) then
+                    win:_syncThemeUI()
+                end
+            end,
+        })
+
+        ui.accent = themeCard:CreateColorPicker({
+            Name = "Accent",
+            Color = lib._theme.Accent,
+            Callback = function(color: Color3)
+                win:_setThemeChannel("Accent", color)
+            end,
+        })
+        ui.background = themeCard:CreateColorPicker({
+            Name = "Background",
+            Color = lib._theme.Background,
+            Callback = function(color: Color3)
+                win:_setThemeChannel("Background", color)
+            end,
+        })
+        ui.surface = themeCard:CreateColorPicker({
+            Name = "Surface",
+            Color = lib._theme.Surface,
+            Callback = function(color: Color3)
+                win:_setThemeChannel("Surface", color)
+            end,
+        })
+        ui.border = themeCard:CreateColorPicker({
+            Name = "Border",
+            Color = lib._theme.Stroke,
+            Callback = function(color: Color3)
+                win:_setThemeChannel("Border", color)
+            end,
+        })
+        ui.text = themeCard:CreateColorPicker({
+            Name = "Text",
+            Color = lib._theme.Text,
+            Callback = function(color: Color3)
+                win:_setThemeChannel("Text", color)
+            end,
+        })
+        ui.transparency = themeCard:CreateSlider({
+            Name = "Window Transparency",
+            Range = { 0, 0.6 },
+            Increment = 0.01,
+            CurrentValue = lib._theme.WindowTransparency,
+            Suffix = "",
+            Callback = function(value: number)
+                win:_setThemeChannel("Transparency", value)
+            end,
+        })
+        ui.radius = themeCard:CreateSlider({
+            Name = "Corner Radius",
+            Range = { 2, 18 },
+            Increment = 1,
+            CurrentValue = lib._theme.Radius,
+            Suffix = "px",
+            Callback = function(value: number)
+                win:_setThemeChannel("Radius", value)
+            end,
+        })
+        ui.presetInput = { Value = "" }
+        ui.presetInputEl = themeCard:CreateInput({
+            Name = "Preset Name",
+            PlaceholderText = "e.g. Midnight",
+            Callback = function(value: string)
+                ui.presetInput.Value = value
+            end,
+        })
+        themeCard:CreateButton({
+            Name = "Save Preset",
+            Style = "primary",
+            Callback = function()
+                local typed = ui.presetInput.Value
+                if type(ui.presetInputEl.Get) == "function" then
+                    local live = tostring(ui.presetInputEl:Get() or "")
+                    if live ~= "" then
+                        typed = live
+                    end
+                end
+                typed = tostring(typed or ""):match("^%s*(.-)%s*$") or ""
+                if typed == "" then
+                    lib:Notify({ Title = "Theme", Content = "Type a preset name first.", Duration = 3 })
+                    return
+                end
+                if lib:SaveThemePreset(typed) then
+                    win._themeSelected = typed
+                    lib:Notify({ Title = "Theme", Content = (`Saved preset "{typed}"`), Duration = 3 })
+                    win:_syncThemeUI()
+                end
+            end,
+        })
+        themeCard:CreateButton({
+            Name = "Delete Preset",
+            Style = "danger",
+            Callback = function()
+                local selected = tostring(win._themeSelected or "")
+                if selected == "" or lib._themePresets[selected] == nil then
+                    lib:Notify({ Title = "Theme", Content = "Only saved custom presets can be deleted.", Duration = 3 })
+                    return
+                end
+                if lib:DeleteThemePreset(selected) then
+                    win._themeSelected = lib._themeIsCustom and "Custom" or lib._themeName
+                    lib:Notify({ Title = "Theme", Content = (`Deleted preset "{selected}"`), Duration = 3 })
+                    win:_syncThemeUI()
+                end
+            end,
+        })
+        themeCard:CreateButton({
+            Name = "Reset Theme",
+            Callback = function()
+                lib:ResetTheme()
+                win._themeSelected = lib._themeName
+                win:_syncThemeUI()
+            end,
+        })
+        themeCard:CreateParagraph({
+            Content = "Changes apply live to every card, border and floating panel. Saved presets live beside your configs in Config.json.",
+        })
+
+        ------------------------------------------------------------------
+        -- Configuration
+        ------------------------------------------------------------------
+        local configCard = settingsTab:CreateCard("Configuration", { Collapsible = false })
+        win._configInputEl = configCard:CreateInput({
+            Name = "Config Name",
+            PlaceholderText = "e.g. pvp",
+            Callback = function(value: string)
+                win._configNameInput.Value = value
+            end,
+        })
+        win._configDropdown = configCard:CreateDropdown({
+            Name = "Saved Configs",
+            Options = lib:ListProfiles(),
+            CurrentOption = lib:GetActiveProfile(),
+            Callback = function(choice: string)
+                win._configSelected = choice
+                win:_setConfigNameText(choice)
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Save Config",
+            Style = "primary",
+            Callback = function()
+                win.Config:Save(win:_currentConfigName())
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Load Config",
+            Callback = function()
+                win.Config:Load(win._configSelected or win:_currentConfigName())
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Rename Config",
+            Callback = function()
+                win.Config:Rename(win._configSelected, win:_currentConfigName())
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Delete Config",
+            Style = "danger",
+            Callback = function()
+                win.Config:Delete(win._configSelected or win:_currentConfigName())
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Set Autoload",
+            Callback = function()
+                win.Config:SetAutoload(win._configSelected or win:_currentConfigName())
+            end,
+        })
+        configCard:CreateButton({
+            Name = "Reload From Disk",
+            Callback = function()
+                win.Config:Refresh(true)
+            end,
+        })
+        configCard:CreateToggle({
+            Name = "Auto-Save",
+            CurrentValue = lib._config.Enabled == true,
+            Callback = function(state: boolean)
+                lib._config.Enabled = state == true
+                if state then
+                    lib:_loadConfigStore()
+                    if lib._profileActive == nil then
+                        lib._profileActive = "default"
+                    end
+                    lib:_scheduleSave()
+                else
+                    lib._saveToken += 1
+                end
+                win:_syncConfigUI()
+            end,
+        })
+        win._configStatusLabel = configCard:CreateParagraph({
+            Content = "Active: none  ·  Autoload: off",
+        })
+        configCard:CreateParagraph({
+            Content = "Profiles store flags, favorites, column layout, floating positions, collapsed cards, active tab, toggle key and theme overrides in Config.json.",
+        })
+
+        ------------------------------------------------------------------
+        -- Interface
+        ------------------------------------------------------------------
+        local interfaceCard = settingsTab:CreateCard("Interface", { Collapsible = false })
+        win._settingsKeybindElement = interfaceCard:CreateKeybind({
+            Name = "Toggle UI Keybind",
+            CurrentKeybind = win.ToggleKey,
+            Callback = function(_down: boolean) end,
+            OnKeyChanged = function(keyName: string)
+                win:_applyToggleKeybindName(keyName)
+            end,
+        })
+        interfaceCard:CreateParagraph({
+            Title = "Shortcuts",
+            Content = "Drag any card header to reorder or move it between columns. Star a card to pin it to Favorites. Use the pop-out button on a card header to detach it as a floating panel.",
+        })
+        interfaceCard:CreateParagraph({
+            Content = "Search filters cards across every tab and sub-tab and outlines matching controls. Close hides the window and leaves floating panels on screen.",
+        })
+
+        win:_syncConfigUI()
+    end
+
+    --==================================================================
+    -- Settings UI, config autoload, first tab on screen
+    --==================================================================
+    if win.Config == nil then
+        win.Config = ConfigManager.new(win)
+    end
+    if win._settingsTab then
+        win:_buildSettings()
+    end
+    win:_initThemeEditor()
+
+    -- Theme presets and named profiles live in Config.json; read the store on
+    -- every window so the editor lists them even when auto-save is off.
+    lib:_loadConfigStore()
+    if lib._config.Enabled and lib._profileAutoload ~= nil then
+        lib:LoadConfiguration(true)
+    end
+    win:_syncThemeUI()
+    win:_syncConfigUI()
+
+    if win.ActiveTab == nil then
+        win:_showTab(win._firstTab or win._settingsTab)
+    end
+
+    return win
+end
+
+--==================================================================================
+-- Window API: view switching, favorites, search, theme/config glue, lifecycle
+--==================================================================================
+
+--==================================================================================
+-- Theme editor glue
+--==================================================================================
+
+function Window:_applyRadius()
+    if self.Destroyed then
+        return
+    end
+    local scale = (tonumber(Library._theme.Radius) or DEFAULT_STYLE.Radius) / DEFAULT_STYLE.Radius
+    for corner, info in pairs(self._corners) do
+        if corner and corner.Parent then
+            corner.CornerRadius = UDim.new(0, math.clamp(math.floor(info.base * scale + 0.5), 0, 30))
+        end
+    end
+end
+
+function Window:_setThemeChannel(channel: string, value: any)
+    local lib = Library
+    if channel == "Accent" then
+        if typeof(value) == "Color3" then
+            lib:SetThemeOverrides({ Accent = value, AccentAlt = value })
+        end
+    elseif channel == "Background" then
+        if typeof(value) == "Color3" then
+            lib:SetThemeOverrides({ Background = value, BackgroundAlt = value })
+        end
+    elseif channel == "Surface" then
+        if typeof(value) == "Color3" then
+            lib:SetThemeOverrides({
+                Surface = value,
+                Elevated = value:Lerp(Color3.new(1, 1, 1), 0.06),
+                Interactive = value:Lerp(Color3.new(1, 1, 1), 0.11),
+                Input = value:Lerp(Color3.new(0, 0, 0), 0.14),
+            })
+        end
+    elseif channel == "Border" then
+        if typeof(value) == "Color3" then
+            lib:SetThemeOverrides({ Stroke = value })
+        end
+    elseif channel == "Text" then
+        if typeof(value) == "Color3" then
+            lib:SetThemeOverrides({
+                Text = value,
+                SubText = value:Lerp(lib._theme.Background, 0.42),
+            })
+        end
+    elseif channel == "Transparency" then
+        local n = tonumber(value)
+        if n then
+            lib:SetThemeOverrides({ WindowTransparency = math.clamp(n, 0, 0.6) })
+        end
+    elseif channel == "Radius" then
+        local n = tonumber(value)
+        if n then
+            lib:SetThemeOverrides({ Radius = math.clamp(math.floor(n + 0.5), 2, 18) })
+        end
+    end
+end
+
+function Window:_initThemeEditor()
+    local win = self
+    local lib = Library
+    win.ThemeEditor = {
+        Get = function()
+            return lib:GetThemeState()
+        end,
+        ListPresets = function()
+            return lib:ListThemePresets()
+        end,
+        SetColor = function(_, channel: string, color: Color3)
+            win:_setThemeChannel(tostring(channel or ""), color)
+        end,
+        SetTransparency = function(_, value: number)
+            win:_setThemeChannel("Transparency", value)
+        end,
+        SetRadius = function(_, value: number)
+            win:_setThemeChannel("Radius", value)
+        end,
+        ApplyPreset = function(_, name: string)
+            local ok = lib:ApplyThemePreset(tostring(name or ""))
+            if ok then
+                win:_syncThemeUI()
+            end
+            return ok
+        end,
+        SavePreset = function(_, name: string)
+            return lib:SaveThemePreset(name)
+        end,
+        DeletePreset = function(_, name: string)
+            local ok = lib:DeleteThemePreset(name)
+            if ok then
+                win:_syncThemeUI()
+            end
+            return ok
+        end,
+        Reset = function()
+            lib:ResetTheme()
+            win:_syncThemeUI()
+        end,
+    }
+end
+
+function Window:_syncThemeUI()
+    if self.Destroyed then
+        return
+    end
+    local lib = Library
+    local ui = self._themeUI
+    if not ui then
+        return
+    end
+    local selected = lib._themeIsCustom and "Custom" or lib._themeName
+    self._themeSelected = selected
+
+    local dropdown = ui.dropdown
+    if dropdown and not dropdown._destroyed and type(dropdown.SetOptions) == "function" then
+        local options = lib:ListThemePresets()
+        if lib._themeIsCustom and not table.find(options, "Custom") then
+            table.insert(options, "Custom")
+        end
+        dropdown:SetOptions(options, selected)
+    end
+
+    -- Element _silentSet hooks are dot-call (raw value, no self) so config
+    -- apply and UI sync pass exactly one argument.
+    local function silent(el: any, value: any)
+        if el and not el._destroyed and type(el._silentSet) == "function" then
+            el._silentSet(value)
+        end
+    end
+    local t = lib._theme
+    silent(ui.accent, t.Accent)
+    silent(ui.background, t.Background)
+    silent(ui.surface, t.Surface)
+    silent(ui.border, t.Stroke)
+    silent(ui.text, t.Text)
+    silent(ui.transparency, t.WindowTransparency)
+    silent(ui.radius, t.Radius)
+
+    if self._mode == "search" and self._searchQuery ~= "" then
+        self:_refreshSearchHighlights()
+    end
+end
+
+--==================================================================================
+-- Configuration panel glue
+--==================================================================================
+
+function Window:_currentConfigName(): string
+    local live = ""
+    local el = self._configInputEl
+    if el and not el._destroyed and type(el.Get) == "function" then
+        live = tostring(el:Get() or "")
+    end
+    if live == "" and self._configNameInput then
+        live = tostring(self._configNameInput.Value or "")
+    end
+    return live:match("^%s*(.-)%s*$") or ""
+end
+
+function Window:_setConfigNameText(text: any)
+    local clean = tostring(text or "")
+    if self._configNameInput then
+        self._configNameInput.Value = clean
+    end
+    local el = self._configInputEl
+    if el and not el._destroyed and type(el._silentSet) == "function" then
+        el._silentSet(clean)
+    end
+end
+
+function Window:_refreshConfigList()
+    local lib = Library
+    local dropdown = self._configDropdown
+    if dropdown and not dropdown._destroyed and type(dropdown.SetOptions) == "function" then
+        dropdown:SetOptions(lib:ListProfiles(), lib:GetActiveProfile() or self._configSelected)
+    end
+end
+
+function Window:_syncConfigUI()
+    if self.Destroyed then
+        return
+    end
+    local lib = Library
+    self:_refreshConfigList()
+    local label = self._configStatusLabel
+    if label and not label._destroyed and type(label.Set) == "function" then
+        local active = lib:GetActiveProfile() or "none"
+        local autoload = lib:GetAutoloadProfile() or "off"
+        local autosave = lib._config.Enabled and "on" or "off"
+        label:Set(`Active: {active}  ·  Autoload: {autoload}  ·  Auto-save: {autosave}`)
+    end
+end
+
+function Window:_applyToggleKeybindName(name: string)
+    if self.Destroyed then
+        return
+    end
+    local key: any = nil
+    pcall(function()
+        key = Enum.KeyCode[name]
+    end)
+    local el = self._settingsKeybindElement
+    if key == nil or key == Enum.KeyCode.Unknown then
+        if el and not el._destroyed and type(el._silentSet) == "function" then
+            el._silentSet(self.ToggleKey.Name)
+        end
+        return
+    end
+    self.ToggleKey = key
+    if el and not el._destroyed and type(el._silentSet) == "function" then
+        el._silentSet(key.Name)
+    end
+    self:_notifyChanged()
+end
+
+--==================================================================================
+-- Favorites + search layout adoption
+--==================================================================================
+
+function Window:_adoptInto(card: any, layout: any)
+    if not card or card._destroyed or card._floating or not layout then
+        return
+    end
+    if card._adoptedBy == layout then
+        return
+    end
+    local prev = card._adoptedBy
+    if prev then
+        for ci = 1, 3 do
+            local list = prev.cols[ci]
+            for i = #list, 1, -1 do
+                if list[i] == card then
+                    table.remove(list, i)
+                end
+            end
+        end
+    end
+    card._adoptedBy = layout
+    card._viewLayout = layout
+    card.frame.Parent = layout.layer
+    if card._placeholder then
+        card._placeholder.Parent = layout.layer
+    end
+    local ci = layout:_shortestColumn()
+    table.insert(layout.cols[ci], card)
+end
+
+function Window:_releaseAdoption()
+    local touched = {}
+    local layouts = { self._favLayout, self._searchLayout }
+    for _, layout in ipairs(layouts) do
+        if layout then
+            for ci = 1, 3 do
+                local list = layout.cols[ci]
+                for i = #list, 1, -1 do
+                    local card = table.remove(list, i)
+                    if card then
+                        card._adoptedBy = nil
+                        local home = card._layout
+                        card._viewLayout = home
+                        if home and home.layer and not card._destroyed then
+                            card.frame.Parent = home.layer
+                            if card._placeholder then
+                                card._placeholder.Parent = home.layer
+                            end
+                            touched[home] = true
+                        end
+                    end
+                end
+            end
+            layout:Relayout(false)
+        end
+    end
+    for home in pairs(touched) do
+        if home.scroll and home.scroll.Parent then
+            home:Relayout(not self.Destroyed)
+        end
+    end
+end
+
+function Window:_rebuildFavorites()
+    if self.Destroyed then
+        return
+    end
+    local layout = self._favLayout
+    if not layout then
+        return
+    end
+    self:_releaseAdoption()
+    if self._mode == "favorites" then
+        local count = 0
+        for _, card in ipairs(self._cards) do
+            if not card._destroyed and card._favorite and not card._floating then
+                self:_adoptInto(card, layout)
+                count += 1
+            end
+        end
+        layout:Relayout(true)
+        if self._favEmpty then
+            self._favEmpty.Visible = count == 0
+        end
+    end
+    self:_updateHeader()
+end
+
+function Window:_onFavoriteChanged(card: any, on: boolean)
+    if not card or self.Destroyed then
+        return
+    end
+    local id = card.ID
+    if on then
+        if not self._favoriteSet[id] then
+            self._favoriteSet[id] = true
+            self._favorites[#self._favorites + 1] = id
+        end
+    else
+        if self._favoriteSet[id] then
+            self._favoriteSet[id] = nil
+            for i = #self._favorites, 1, -1 do
+                if self._favorites[i] == id then
+                    table.remove(self._favorites, i)
+                end
+            end
+        end
+    end
+    if self._mode == "favorites" then
+        self:_rebuildFavorites()
+    else
+        self:_updateHeader()
+    end
+    self:_notifyChanged()
+end
+
+function Window:_removeFavoriteId(id: string)
+    if not id or self.Destroyed then
+        return
+    end
+    local had = self._favoriteSet[id] == true
+    if had then
+        self._favoriteSet[id] = nil
+        for i = #self._favorites, 1, -1 do
+            if self._favorites[i] == id then
+                table.remove(self._favorites, i)
+            end
+        end
+    end
+    if self._mode == "favorites" then
+        self:_rebuildFavorites()
+    elseif self._mode == "search" then
+        self:_queueSearchRefresh()
+    elseif had then
+        self:_updateHeader()
+    end
+end
+
+--==================================================================================
+-- Search
+--==================================================================================
+
+function Window:_setElementHighlight(el: any, on: boolean)
+    if not el or el._destroyed or not el.Container or not el.Container.Parent then
+        return
+    end
+    local entry = self._highlightStrokes[el]
+    if on then
+        if not entry then
+            local existing = el.Container:FindFirstChildOfClass("UIStroke")
+            if existing then
+                entry = {
+                    stroke = existing,
+                    created = false,
+                    thickness = existing.Thickness,
+                }
+            else
+                local stroke = self:_new("UIStroke", {
+                    Thickness = 1.5,
+                    Color = Library._theme.Accent,
+                    Transparency = 0.05,
+                    ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                }, el.Container)
+                entry = { stroke = stroke, created = true }
+            end
+            self._highlightStrokes[el] = entry
+        end
+        local stroke = entry.stroke
+        if stroke and stroke.Parent then
+            stroke.Color = Library._theme.Accent
+            stroke.Transparency = 0.05
+            stroke.Thickness = 1.5
+        end
+    elseif entry then
+        local stroke = entry.stroke
+        if entry.created then
+            if stroke then
+                stroke:Destroy()
+            end
+        elseif stroke and stroke.Parent then
+            -- Restore the shared card hairline; element painters re-assert any
+            -- state-specific stroke (focused input, toggled row) on their own.
+            stroke.Color = Library._theme.Stroke
+            stroke.Transparency = Library._theme.StrokeTransparency
+            stroke.Thickness = entry.thickness or 1
+        end
+        self._highlightStrokes[el] = nil
+    end
+end
+
+function Window:_clearHighlights()
+    for el in pairs(self._highlightStrokes) do
+        self:_setElementHighlight(el, false)
+    end
+    table.clear(self._highlightStrokes)
+end
+
+function Window:_refreshSearchHighlights()
+    if self.Destroyed or self._mode ~= "search" or self._searchQuery == "" then
+        return
+    end
+    local q = self._searchQuery
+    self:_clearHighlights()
+    for _, card in ipairs(self._cards) do
+        if not card._destroyed and card._adoptedBy == self._searchLayout then
+            for _, el in ipairs(card._elements) do
+                if not el._destroyed and el.Container then
+                    local name = tostring(el.Name or ""):lower()
+                    if name ~= "" and name:find(q, 1, true) ~= nil then
+                        self:_setElementHighlight(el, true)
+                    end
+                end
+            end
+        end
+    end
+end
+
+function Window:_clearSearchBox()
+    local box = self._searchBox
+    if not box then
+        return
+    end
+    -- Cancels any debounced search still in flight for the old text.
+    self._searchToken += 1
+    if box.Text ~= "" then
+        self._suppressSearch = true
+        box.Text = ""
+        self._suppressSearch = false
+    end
+end
+
+function Window:_queueSearch(text: string?)
+    self._searchToken += 1
+    local token = self._searchToken
+    local pending = tostring(text or "")
+    task.delay(SEARCH_DEBOUNCE, function()
+        if self.Destroyed or token ~= self._searchToken then
+            return
+        end
+        self:_applySearch(pending)
+    end)
+end
+
+function Window:_queueSearchRefresh()
+    self._searchToken += 1
+    local token = self._searchToken
+    task.delay(SEARCH_DEBOUNCE, function()
+        if self.Destroyed or token ~= self._searchToken then
+            return
+        end
+        if self._mode == "search" then
+            self:_applySearch(self._searchRaw)
+        end
+    end)
+end
+
+function Window:_applySearch(query: string?)
+    if self.Destroyed then
+        return
+    end
+    local raw = tostring(query or ""):match("^%s*(.-)%s*$") or ""
+    local q = raw:lower()
+    local wasSearch = self._mode == "search"
+
+    if q == "" then
+        -- Empty queries only mean "close search" while search is actually open.
+        -- Deferred Text-changed signals from clearing the box must not tear
+        -- down Favorites or tab views.
+        if not wasSearch then
+            return
+        end
+        self:_releaseAdoption()
+        self:_clearHighlights()
+        self._searchQuery = ""
+        self._searchRaw = ""
+        self._searchResultsCount = 0
+        if wasSearch then
+            self._mode = "tab"
+            if self._searchScroll then
+                self._searchScroll.Visible = false
+            end
+            if self._searchEmpty then
+                self._searchEmpty.Visible = false
+            end
+            for _, tab in ipairs(self._tabs) do
+                if tab._page then
+                    tab._page.Visible = tab == self.ActiveTab
+                end
+                if tab._paintSidebar then
+                    tab._paintSidebar(false)
+                end
+            end
+            self:_paintFavoritesButton()
+            self:_paintSettingsGear()
+        end
+        self:_updateHeader()
+        return
+    end
+
+    if not wasSearch then
+        if self._favScroll then
+            self._favScroll.Visible = false
+        end
+        if self._favEmpty then
+            self._favEmpty.Visible = false
+        end
+    end
+    self._mode = "search"
+    self._searchRaw = raw
+    self._searchQuery = q
+
+    for _, tab in ipairs(self._tabs) do
+        if tab._page then
+            tab._page.Visible = false
+        end
+        if tab._paintSidebar then
+            tab._paintSidebar(false)
+        end
+    end
+    if self._favScroll then
+        self._favScroll.Visible = false
+    end
+    if self._favEmpty then
+        self._favEmpty.Visible = false
+    end
+    if self._searchScroll then
+        self._searchScroll.Visible = true
+    end
+    self:_paintFavoritesButton()
+    self:_paintSettingsGear()
+
+    self:_releaseAdoption()
+    self:_clearHighlights()
+    local layout = self._searchLayout
+    local matched = 0
+    if layout then
+        for _, card in ipairs(self._cards) do
+            if not card._destroyed and not card._floating and card._viewLayout == card._layout then
+                local cardMatch = tostring(card.Title or ""):lower():find(q, 1, true) ~= nil
+                local hits = {}
+                for _, el in ipairs(card._elements) do
+                    if not el._destroyed and el.Container then
+                        local name = tostring(el.Name or ""):lower()
+                        if name ~= "" and name:find(q, 1, true) ~= nil then
+                            hits[#hits + 1] = el
+                        end
+                    end
+                end
+                if cardMatch or #hits > 0 then
+                    matched += 1
+                    self:_adoptInto(card, layout)
+                    for _, el in ipairs(hits) do
+                        self:_setElementHighlight(el, true)
+                    end
+                end
+            end
+        end
+        layout:Relayout(true)
+    end
+    self._searchResultsCount = matched
+    if self._searchScroll then
+        self._searchScroll.CanvasPosition = Vector2.new(0, 0)
+    end
+    if self._searchEmpty then
+        self._searchEmpty.Text = `No modules match "{raw}".`
+        self._searchEmpty.Visible = matched == 0
+    end
+    self:_updateHeader()
+end
+
+--==================================================================================
+-- Tab / view switching
+--==================================================================================
+
+function Window:_paintAllSidebars()
+    for _, tab in ipairs(self._tabs) do
+        if tab._paintSidebar then
+            tab._paintSidebar(false)
+        end
+    end
+end
+
+function Window:_showTab(tab: any)
+    if self.Destroyed or not tab or tab._destroyed then
+        return
+    end
+    self:_clearSearchBox()
+    if self._mode ~= "tab" then
+        self:_releaseAdoption()
+        self:_clearHighlights()
+    end
+    self._mode = "tab"
+    self._searchQuery = ""
+    self._searchRaw = ""
+    self._searchResultsCount = 0
+    if self._searchScroll then
+        self._searchScroll.Visible = false
+    end
+    if self._searchEmpty then
+        self._searchEmpty.Visible = false
+    end
+    if self._favScroll then
+        self._favScroll.Visible = false
+    end
+    if self._favEmpty then
+        self._favEmpty.Visible = false
+    end
+
+    self.ActiveTab = tab
+    for _, candidate in ipairs(self._tabs) do
+        local isActive = candidate == tab
+        candidate._active = isActive
+        if candidate._page then
+            candidate._page.Visible = isActive
+        end
+        if isActive then
+            local sub = candidate._activeSub
+            if sub and sub._page then
+                sub._page.Visible = true
+                sub._layout:Relayout(false)
+            end
+        end
+        if candidate._paintSidebar then
+            candidate._paintSidebar(false)
+        end
+    end
+    self:_paintFavoritesButton()
+    self:_paintSettingsGear()
+    self:_updateHeader()
+    self:_notifyChanged()
+end
+
+function Window:_selectTab(tab: any)
+    self:_showTab(tab)
+end
+
+function Window:_tabCaptionText(tab: any): string
+    if not tab then
+        return ""
+    end
+    if tab == self._settingsTab then
+        return "Appearance, interface and configuration"
+    end
+    local sub = tab._activeSub or tab._subs[1]
+    local count = 0
+    if sub then
+        for _, card in ipairs(sub._cards) do
+            if not card._destroyed then
+                count += 1
+            end
+        end
+    end
+    local subName = sub and sub.Name or ""
+    if count == 0 then
+        return subName ~= "" and `{subName} · No modules yet` or "No modules yet"
+    elseif count == 1 then
+        return `{subName} · 1 module`
+    end
+    return `{subName} · {count} modules`
+end
+
+function Window:_updateHeader()
+    if self.Destroyed then
+        return
+    end
+    local title = ""
+    local caption = ""
+    if self._mode == "favorites" then
+        title = "Favorites"
+        local count = 0
+        for _, card in ipairs(self._cards) do
+            if not card._destroyed and card._favorite then
+                count += 1
+            end
+        end
+        if count == 0 then
+            caption = "Star any module card to pin it here"
+        elseif count == 1 then
+            caption = "1 starred module"
+        else
+            caption = `{count} starred modules`
+        end
+    elseif self._mode == "search" then
+        title = "Search"
+        local count = self._searchResultsCount or 0
+        local raw = self._searchRaw
+        if count == 0 then
+            caption = `No results for "{raw}"`
+        elseif count == 1 then
+            caption = `1 result for "{raw}"`
+        else
+            caption = `{count} results for "{raw}"`
+        end
+    else
+        local tab = self.ActiveTab
+        title = tab and tab.Name or ""
+        caption = self:_tabCaptionText(tab)
+    end
+    if self._tabTitleLabel then
+        self._tabTitleLabel.Text = title
+    end
+    if self._tabCaptionLabel then
+        self._tabCaptionLabel.Text = caption
+    end
+end
+
+function Window:_updateTabCaption()
+    if self.Destroyed or self._mode ~= "tab" then
+        return
+    end
+    if self._tabCaptionLabel and self.ActiveTab then
+        self._tabCaptionLabel.Text = self:_tabCaptionText(self.ActiveTab)
+    end
+end
+
+function Window:_relayoutHome()
+    if self.Destroyed then
+        return
+    end
+    for _, sub in pairs(self._subsById) do
+        if sub._layout and sub._layout.scroll and sub._layout.scroll.Parent then
+            sub._layout:Relayout(true)
+        end
+    end
+    if self._favLayout and self._favScroll and self._favScroll.Visible then
+        self._favLayout:Relayout(true)
+    end
+    if self._searchLayout and self._searchScroll and self._searchScroll.Visible then
+        self._searchLayout:Relayout(true)
+    end
+end
+
+--==================================================================================
+-- Layout / state snapshots (read by ConfigManager via Library:_takeSnapshot)
+--==================================================================================
+
+function Window:_snapshotLayout(): { [string]: any }
+    local out = {}
+    for subId, sub in pairs(self._subsById) do
+        if sub._isUserTab and sub._layout then
+            out[subId] = sub._layout:Snapshot()
+        end
+    end
+    return out
+end
+
+function Window:_snapshotFavorites(): { string }
+    local out = {}
+    local seen = {}
+    for _, card in ipairs(self._cards) do
+        if not card._destroyed and card._favorite and not seen[card.ID] then
+            seen[card.ID] = true
+            out[#out + 1] = card.ID
+        end
+    end
+    return out
+end
+
+function Window:_snapshotFloating(): { [string]: any }
+    local out = {}
+    for _, card in ipairs(self._cards) do
+        if not card._destroyed and card._panel and not card._panel._destroyed then
+            local pos = self._floatingPos[card.ID]
+            if type(pos) ~= "table" then
+                local panelObj = card._panel._panel
+                if panelObj then
+                    pos = { X = panelObj.Position.X.Offset, Y = panelObj.Position.Y.Offset }
+                end
+            end
+            if type(pos) == "table" then
+                out[card.ID] = { X = tonumber(pos.X) or 0, Y = tonumber(pos.Y) or 0 }
+            end
+        end
+    end
+    return out
+end
+
+function Window:_snapshotCollapsed(): { [string]: boolean }
+    local out = {}
+    for _, card in ipairs(self._cards) do
+        if not card._destroyed and card._collapsed then
+            out[card.ID] = true
+        end
+    end
+    return out
+end
+
+function Window:_snapshotSubtabs(): { [string]: string }
+    local out = {}
+    for _, tab in ipairs(self._tabs) do
+        if tab._activeSub and tab._activeSub.ID then
+            out[tab.ID] = tab._activeSub.ID
+        end
+    end
+    return out
+end
+
+function Window:_snapshotActiveTab(): string?
+    if self.ActiveTab and not self.ActiveTab._destroyed then
+        return self.ActiveTab.ID
+    end
+    return nil
+end
+
+function Window:_applySnapshotLayout(snapshot: any)
+    if self.Destroyed or type(snapshot) ~= "table" then
+        return
+    end
+
+    -- Column assignment + card order per page
+    if type(snapshot.Layout) == "table" then
+        for subId, cols in pairs(snapshot.Layout) do
+            local sub = self._subsById[subId]
+            if sub and sub._layout and type(cols) == "table" then
+                sub._layout:ApplyLayout(cols)
+            end
+        end
+    end
+
+    -- Favorites
+    if type(snapshot.Favorites) == "table" then
+        local want = {}
+        for _, id in ipairs(snapshot.Favorites) do
+            if type(id) == "string" then
+                want[id] = true
+            end
+        end
+        self._favoriteSet = {}
+        self._favorites = {}
+        for _, card in ipairs(self._cards) do
+            if not card._destroyed then
+                local isFav = want[card.ID] == true
+                if card._favorite ~= isFav then
+                    card._favorite = isFav
+                    if card._paintStar then
+                        card._paintStar(false)
+                    end
+                end
+                if isFav then
+                    self._favoriteSet[card.ID] = true
+                    self._favorites[#self._favorites + 1] = card.ID
+                end
+            end
+        end
+    end
+
+    -- Collapsed cards
+    if type(snapshot.Collapsed) == "table" then
+        for cardId, state in pairs(snapshot.Collapsed) do
+            local card = self._cardsById[cardId]
+            if card and not card._destroyed then
+                card:SetCollapsed(state == true, true)
+            end
+        end
+    end
+
+    -- Floating panels (spawn, move, dock)
+    if type(snapshot.Floating) == "table" then
+        for _, card in ipairs(self._cards) do
+            if not card._destroyed then
+                local pos = snapshot.Floating[card.ID]
+                if type(pos) == "table" then
+                    local x = tonumber(pos.X) or 0
+                    local y = tonumber(pos.Y) or 0
+                    if card._floating and card._panel and not card._panel._destroyed then
+                        local panelObj = card._panel._panel
+                        if panelObj then
+                            panelObj.Position = UDim2.fromOffset(x, y)
+                        end
+                        self._floatingPos[card.ID] = { X = x, Y = y }
+                    else
+                        card:SetFloating(true, { X = x, Y = y })
+                    end
+                elseif card._floating then
+                    card:SetFloating(false)
+                end
+            end
+        end
+    end
+
+    -- Active sub-tabs
+    if type(snapshot.Subtabs) == "table" then
+        for tabId, subId in pairs(snapshot.Subtabs) do
+            local tab = self._tabById[tabId]
+            local sub = self._subsById[subId]
+            if tab and sub and tab._subs and table.find(tab._subs, sub) then
+                tab:_selectSub(sub, true)
+            end
+        end
+    end
+
+    -- Active top-level tab
+    if type(snapshot.ActiveTab) == "string" then
+        local tab = self._tabById[snapshot.ActiveTab]
+        if tab and not tab._destroyed and (self._mode == "tab" or self._mode == "search") then
+            self:_showTab(tab)
+        elseif tab and not tab._destroyed then
+            for _, candidate in ipairs(self._tabs) do
+                candidate._page.Visible = candidate == tab
+            end
+            self.ActiveTab = tab
+            self:_updateHeader()
+        end
+    end
+end
+
+--==================================================================================
+-- Public Window methods
+--==================================================================================
+
+function Window:CreateTab(name: string, icon: any?): any
+    if self.Destroyed then
+        return nil
+    end
+    local tab = createTab(self, tostring(name or "Tab"), icon, { UserTab = true })
+    local adoptFirst = self.ActiveTab == nil
+        or (self._settingsTab ~= nil and self.ActiveTab == self._settingsTab and #self.Tabs == 1)
+    if adoptFirst and self._mode == "tab" then
+        self:_showTab(tab)
+    end
+    self:_updateTabCaption()
+    return tab
+end
+
+function Window:SelectTab(tab: any)
+    if self.Destroyed then
+        return
+    end
+    if type(tab) == "string" then
+        local wanted = tab:lower()
+        local found: any = nil
+        for _, candidate in ipairs(self._tabs) do
+            if candidate.ID == tab or candidate.Name:lower() == wanted then
+                found = candidate
+                break
+            end
+        end
+        tab = found
+    end
+    if tab then
+        self:_showTab(tab)
+    end
+end
+
+function Window:SelectFavorites()
+    if self.Destroyed or self._mode == "favorites" then
+        return
+    end
+    self:_clearSearchBox()
+    self:_releaseAdoption()
+    self:_clearHighlights()
+    self._searchQuery = ""
+    self._searchRaw = ""
+    self._searchResultsCount = 0
+    self._mode = "favorites"
+    for _, tab in ipairs(self._tabs) do
+        if tab._page then
+            tab._page.Visible = false
+        end
+        if tab._paintSidebar then
+            tab._paintSidebar(false)
+        end
+    end
+    if self._searchScroll then
+        self._searchScroll.Visible = false
+    end
+    if self._searchEmpty then
+        self._searchEmpty.Visible = false
+    end
+    if self._favScroll then
+        self._favScroll.Visible = true
+        self._favScroll.CanvasPosition = Vector2.new(0, 0)
+    end
+    self:_paintFavoritesButton()
+    self:_paintSettingsGear()
+    self:_rebuildFavorites()
+    self:_notifyChanged()
+end
+
+function Window:SelectSettings()
+    if self.Destroyed or self._settingsTab == nil then
+        return
+    end
+    self:_showTab(self._settingsTab)
+end
+
+function Window:SetSearch(query: string?)
+    if self.Destroyed then
+        return
+    end
+    local text = tostring(query or "")
+    self._searchToken += 1
+    if self._searchBox and self._searchBox.Text ~= text then
+        self._suppressSearch = true
+        self._searchBox.Text = text
+        self._suppressSearch = false
+    end
+    self:_applySearch(text)
+end
+
+function Window:Resize(width: number?, height: number?)
+    if self.Destroyed then
+        return
+    end
+    local w = math.clamp(tonumber(width) or WINDOW_WIDTH, WINDOW_MIN_WIDTH, 2400)
+    local h = math.clamp(tonumber(height) or WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, 1600)
+    if self._root then
+        self._root.Size = UDim2.fromOffset(w, h)
+    end
+    self:_relayoutHome()
+end
+
+function Window:Show()
+    self:Restore()
+end
+
+function Window:Hide()
+    if self.Destroyed or self.State == "hidden" then
+        return
+    end
+    self._prevState = self.State == "minimized" and "minimized" or "regular"
+    self.State = "hidden"
+    if self._root then
+        self._root.Visible = false
+    end
+    if self._miniBar then
+        self._miniBar.Visible = false
+    end
+end
+
+function Window:Minimize()
+    if self.Destroyed or self._sequence == "destroyed" then
+        return
+    end
+    if self.State == "minimized" then
+        return
+    end
+    if self.State == "hidden" then
+        self._prevState = "minimized"
+        return
+    end
+    local root = self._root
+    if self._miniBar then
+        local abs = root and root.AbsolutePosition or Vector2.zero
+        self._miniBar.Position = UDim2.fromOffset(abs.X, abs.Y)
+        self._miniBar.Visible = true
+    end
+    if root then
+        root.Visible = false
+    end
+    self.State = "minimized"
+end
+
+function Window:Restore()
+    if self.Destroyed then
+        return
+    end
+    if self.State == "hidden" then
+        self._prevState = "regular"
+    end
+    if self._miniBar then
+        self._miniBar.Visible = false
+    end
+    if self._root then
+        self._root.Visible = true
+    end
+    self.State = "regular"
+    if self._miniBar then
+        -- hidden-state helper stays minimizable again from the regular layout
+        self._miniBar.Visible = false
+    end
+end
+
+function Window:Toggle()
+    if self.Destroyed or self._sequence ~= "ready" then
+        return
+    end
+    if self.State == "hidden" then
+        local prev = self._prevState or "regular"
+        self.State = prev
+        if self._root then
+            self._root.Visible = prev == "regular"
+        end
+        if self._miniBar then
+            self._miniBar.Visible = prev == "minimized"
+        end
+    else
+        self:Hide()
+    end
+end
+
+function Window:ChangeTheme(themeNameOrTable: any): boolean
+    return Library:ChangeTheme(themeNameOrTable)
+end
+
+function Window:Notify(options: any?)
+    return Library:Notify(options)
+end
+
+function Window:Destroy()
+    if self.Destroyed then
+        return
+    end
+    if #Library._windows <= 1 then
+        Library:Destroy()
+    else
+        Library:_destroyWindow(self)
+    end
+end
+
+--==================================================================================
+-- Library destruction
+--==================================================================================
+
+function Library:_destroyWindow(win: any)
+    if not win or win.Destroyed then
+        return
+    end
+    win.Destroyed = true
+    win._destroyed = true
+    win._sequence = "destroyed"
+    win._openDropdown = nil
+    win._capturingKeybind = nil
+    win._keybindHovered = nil
+    win._searchToken = (tonumber(win._searchToken) or 0) + 1
+
+    for _, tab in ipairs(win._tabs) do
+        tab._destroyed = true
+    end
+    for _, tab in ipairs(win._allTabs) do
+        tab._destroyed = true
+    end
+    for _, card in ipairs(win._cards) do
+        card._destroyed = true
+    end
+    for _, el in ipairs(win._elements) do
+        el._destroyed = true
+        if el.Flag and self._elementsByFlag[el.Flag] == el then
+            self._elementsByFlag[el.Flag] = nil
+        end
+    end
+
+    if win._maid then
+        win._maid:Destroy()
+    end
+
+    local function destroySafe(obj: any)
+        if obj and typeof(obj) == "Instance" and obj.Parent then
+            pcall(function()
+                obj:Destroy()
+            end)
+        end
+    end
+    destroySafe(win._keyOverlay)
+    destroySafe(win._loadingFrame)
+    destroySafe(win._miniBar)
+    destroySafe(win._floatLayer)
+    destroySafe(win._root)
+
+    local index = table.find(self._windows, win)
+    if index then
+        table.remove(self._windows, index)
+    end
+end
+
+function Library:Destroy()
+    for i = #self._windows, 1, -1 do
+        self:_destroyWindow(self._windows[i])
+    end
+    table.clear(self._windows)
+
+    if self._guiMaid then
+        self._guiMaid:Destroy()
+        self._guiMaid = nil
+    end
+    if self._gui then
+        if self._gui.Parent then
+            pcall(function()
+                self._gui:Destroy()
+            end)
+        end
+        self._gui = nil
+    end
+
+    if self._notifMaid then
+        self._notifMaid:Destroy()
+        self._notifMaid = nil
+    end
+    self._notifStack = nil
+    self._notifLayer = nil
+
+    table.clear(self._elementsByFlag)
+    table.clear(self._themeBindings)
+    table.clear(self._themeListeners)
+    table.clear(self.Flags)
+    self._saveToken = (tonumber(self._saveToken) or 0) + 1
+    self._discordRemembered = false
+    self._destroyed = true
+end
+
+return Library

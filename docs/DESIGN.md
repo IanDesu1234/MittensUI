@@ -1,0 +1,363 @@
+# OllieUI — Sapphire Edition Design Spec
+
+Status: normative for the Sapphire Edition skin of `MittensUI.luau`.
+Scope: `MittensUI.luau` (single-file Roblox Luau library), `Example.luau` (API tour), `docs/` (spec), `Assets/` (optional icon/plate pack).
+Reference: OasisUI (surface hierarchy, flat cards, topbar search, sidebar navigation, compact controls), reworked around this library's existing Rayfield-compatible API.
+
+---
+
+## 1. Direction
+
+**Sapphire Edition is a quiet, dense, desktop-class panel.** Deep navy-black surfaces, one royal-blue signal colour, hairline borders, flat 8 px cards, a full-width topbar, and a compact 168 px sidebar. The interface should read as a finished developer tool: high information density without clutter, every control on the same grid, accent used only for state.
+
+Design principles, in priority order:
+
+1. **API is frozen.** Every public method, option, flag, theme name, and element handle from the original library keeps working. The redesign changes skin, layout, and layout constants only.
+2. **Tokens first.** Colours come from the active theme; spacing, radii, type sizes, notifications, and motion use named constants at the top of the file.
+3. **Flat by default.** Surfaces are distinguished by value steps (`Background` → `Surface` → `Elevated` → `Interactive`) and hairline strokes, not gradients, bevels, or glass. Gradients exist only as faded rules and the two colour-picker washes.
+4. **One signal colour.** `Accent` marks the active tab, selections, ON state, focus, primary actions, progress, and the logo mark.
+5. **Legible first.** Body text stays at 11 px or larger; core text pairs are checked for contrast (§4.3).
+6. **Calm motion.** Motion confirms state changes only. No bounce, elastic, looping, or ambient animation.
+
+---
+
+## 2. Public surface
+
+Unchanged contracts:
+
+| Surface | Contract |
+|---|---|
+| `Library:CreateWindow(options)` | `Name, Icon, LoadingTitle, LoadingSubtitle, ToggleKeybind, Theme, SettingsTab, SecureMode, KeySystem, KeySettings, Discord, ConfigurationSaving` honoured; `Subtitle` added as an optional string |
+| `Library:Notify(options)` | `Title, Content, Duration, Image, Actions`; returns handle with `Dismiss`, `Close`, `Card`, `Holder` |
+| `Library:ChangeTheme(name\|table)` | built-in names `Default`, `Slate`, `Light`; custom tables merge onto `Themes.Default`; returns `boolean` |
+| `Library:GetTheme()` | active theme name |
+| `Library:SaveConfiguration(silent?)`, `Library:LoadConfiguration(silent?)` | schema version `3`; named profiles with flags, theme, layout, favorites, floating panels (see `docs/ARCHITECTURE.md`) |
+| `Library:Destroy()` | full teardown of windows, elements, notifications, listeners, tweens, and the ScreenGui |
+| `Library.Flags` | live map of flagged element values |
+| `Library.Themes.Default / .Slate / .Light` | 15 required `Theme` fields + `Name`; plus optional `AccentAlt` and `BackgroundAlt` |
+| `Window` | `CreateTab`, `ChangeTheme`, `Minimize`, `Restore`, `Toggle`, `Notify`, `Destroy`; fields `Destroyed`, `ActiveTab`, `Tabs`, `Elements`, `Flags`, `State` |
+| `Tab` | `CreateSection`, `CreateDivider`, `CreateLabel`, `CreateParagraph`, `CreateStat`, `CreateProgressBar`, `CreateConsole`, `CreateButton`, `CreateToggle`, `CreateSlider`, `CreateDropdown`, `CreateInput`, `CreateKeybind`, `CreateColorPicker` |
+| Elements | return `Container`, `Name`, `Flag`, `Callback` where applicable; `Get` / `Set` on Toggle, Slider, Dropdown, Input, Keybind, ColorPicker, ProgressBar, Stat, Console |
+
+Additive, optional surface (all default off / degrade silently):
+
+- `WindowOptions.Subtitle: string?` — topbar subtitle; default `"OllieUI"`.
+- `ButtonOptions.Style: "Default" | "Primary" | "Danger"` and `ButtonOptions.Disabled: boolean?`.
+- `Theme.AccentAlt`, `Theme.BackgroundAlt` — optional accents; custom themes may omit them.
+- `Library.Assets`, `Library.AssetOverrides`, `Library.AssetFolder`, `Library:SetAssetFolder(path)` — optional asset resolution (§8).
+- Search empty state text (`No elements match "<query>".`) and result count caption (`N results for "<query>"`).
+
+Single-file rule: all library logic stays in `MittensUI.luau`; no sibling `require` and no network calls except the optional key-system HttpGet.
+
+---
+
+## 3. Copy and labels
+
+Short, technical, sentence case for controls, uppercase for group captions. No emoji, no exclamation marks, no marketing adjectives.
+
+| Where | Text |
+|---|---|
+| Sidebar group caption | `NAVIGATION` |
+| Section captions | user text rendered uppercase |
+| Search placeholder | `Search features` |
+| Empty search | `No elements match "<query>".` |
+| Search caption | `1 result for "<query>"` / `N results for "<query>"` |
+| Keybind capture | `Press a key` |
+| Empty dropdown | `None` |
+| Notification fallback title | `Notification` |
+| Window default name | `OllieUI` (window options override) |
+
+---
+
+## 4. Colour
+
+### 4.1 Built-in palettes
+
+Hex values are exact; RGB triplets in parentheses.
+
+**Default — "Sapphire" (deep navy-black + royal blue)**
+
+| Token | RGB / Hex | Role |
+|---|---|---|
+| Background | `#060609` (6,6,9) | window panel, loading screen |
+| BackgroundAlt | `#24262E` (36,38,46) | faint top wash (fades to transparent) |
+| Surface | `#0C0C10` (12,12,16) | cards, mini bar |
+| Elevated | `#181920` (24,25,32) | card hover, buttons, inputs, toasts |
+| Interactive | `#21222B` (33,34,43) | hover, tracks, chips, scrollbars, search |
+| Input | `#14151C` (20,21,28) | text fields, console body |
+| Text | `#E8E9F0` (232,233,240) | primary type |
+| SubText | `#989AA8` (152,154,168) | secondary type, placeholders, icons |
+| Accent | `#4E84FF` (78,132,255) | signal blue |
+| AccentAlt | `#8CCDFF` (140,205,255) | secondary accent (reserved) |
+| OnAccent | `#FFFFFF` (255,255,255) | type/icons on Accent |
+| Knob | `#FFFFFF` (255,255,255) | toggle knob, slider handle |
+| Stroke | `#585C6E` (88,92,110) | hairline border colour |
+| StrokeTransparency | `0.82` | hairline transparency at rest |
+| Danger | `#EC5858` (236,88,88) | destructive/error accents, negative trends |
+| Shadow | `#000000` (0,0,0) | window/loading shadow |
+
+**Slate — "Obsidian" (greyscale graphite + silver)**
+
+| Token | RGB / Hex | Token | RGB / Hex |
+|---|---|---|---|
+| Background | `#050506` (5,5,6) | SubText | `#989AA8` (152,154,168) |
+| BackgroundAlt | `#303034` (48,48,52) | Accent | `#DEDEE4` (222,222,228) |
+| Surface | `#0B0B0C` (11,11,12) | AccentAlt | `#787882` (120,120,130) |
+| Elevated | `#18181B` (24,24,27) | OnAccent | `#0C0C0E` (12,12,14) |
+| Interactive | `#222226` (34,34,38) | Knob | `#FFFFFF` |
+| Input | `#141416` (20,20,22) | Stroke / Transp. | `#5C5C64` (92,92,100) / `0.82` |
+| Text | `#E8E9F0` (232,233,240) | Danger | `#EC5858` (236,88,88) |
+
+**Light — "Paper" (cool white + cobalt)**
+
+| Token | RGB / Hex | Token | RGB / Hex |
+|---|---|---|---|
+| Background | `#EEF0F5` (238,240,245) | SubText | `#5C6274` (92,98,116) |
+| BackgroundAlt | `#FFFFFF` | Accent | `#2A58DC` (42,88,220) |
+| Surface | `#FFFFFF` | AccentAlt | `#74A8FF` (116,168,255) |
+| Elevated | `#ECEEF4` (236,238,244) | OnAccent | `#FFFFFF` |
+| Interactive | `#E2E5EE` (226,229,238) | Knob | `#FFFFFF` |
+| Input | `#F4F6FA` (244,246,250) | Stroke / Transp. | `#B0B6C6` (176,182,198) / `0.55` |
+| Text | `#181A22` (24,26,34) | Danger | `#BD3434` (189,52,52) |
+
+### 4.2 Usage rules
+
+- `Accent` is used for: logo glyph, active tab icon + left indicator, toggle ON track, slider fill, progress fill, input focus stroke, section marker dot, keybind listening chip, selected dropdown row tick/text, key-gate primary button, danger close hover, link-style notifications.
+- Card rest fill is `Elevated`; card hover is the card shifting to `Elevated`/lighter step (`Surface` → `Elevated`, or `Interactive` where the builder reads better). Track/chip rest is `Elevated`; hover is `Interactive`.
+- A thin top wash (`BackgroundAlt`, 170 px tall, 74% → 100% transparent) sits over the panel background. Do not stack washes or gradients elsewhere.
+- `Danger` only on negative `Stat` trend, close-button hover, danger-styled buttons, and error/danger notification accents.
+- Light themes get lighter shadow transparency (0.84) than dark themes (0.66).
+
+### 4.3 Measured contrast (WCAG 2.1 relative luminance)
+
+| Pair | Default | Slate | Light | Floor |
+|---|---|---|---|---|
+| Text on Background | 16.71 | 16.83 | 15.23 | ≥ 7 |
+| Text on Surface | 16.12 | 16.25 | 17.36 | ≥ 7 |
+| Text on Elevated | 14.47 | 14.63 | 14.96 | ≥ 7 |
+| Text on Interactive | 13.06 | 13.09 | 13.79 | ≥ 7 |
+| SubText on Background | 7.25 | 7.30 | 5.33 | ≥ 4.5 |
+| SubText on Surface | 6.99 | 7.05 | 6.08 | ≥ 4.5 |
+| SubText on Elevated | 6.28 | 6.35 | 5.24 | ≥ 4.5 |
+| SubText on Interactive | 5.66 | 5.68 | 4.83 | ≥ 4.5 |
+| Accent on Background | 5.85 | 15.21 | 5.41 | ≥ 4.5 |
+| Accent on Surface | 5.64 | 14.68 | 6.17 | ≥ 4.5 |
+| Accent on Elevated | 5.06 | 13.22 | 5.32 | ≥ 4.5 |
+| Accent on Interactive | 4.57 | 11.83 | 4.90 | ≥ 4.5 |
+| OnAccent on Accent | 3.46 | 14.59 | 6.17 | UI label; Accent and OnAccent are the reference colours |
+| Danger on Elevated | 5.09 | 5.15 | 4.89 | ≥ 4.5 |
+
+Default's white-on-royal-blue pair is intentionally kept from the OasisUI reference; use `OnAccent` only for 12–13 px medium/bold labels and icons, never for long body copy. Any palette edit re-runs the table.
+
+---
+
+## 5. Typography
+
+| Constant | Font | Use |
+|---|---|---|
+| `FONT` | `Enum.Font.Gotham` | body, labels, paragraphs, inputs, notification content, captions |
+| `FONT_MED` | `Enum.Font.GothamMedium` | card labels, buttons, tab labels, chips, dropdown options, profile name |
+| `FONT_BOLD` | `Enum.Font.GothamBold` | window name, page title, section captions, card titles, toast title, loading title, stat values |
+| `FONT_CODE` | `Enum.Font.Code` | numeric readouts, slider values, stat values, progress values, console lines, keybind names/capture, hex boxes |
+
+Type scale: `LoadingTitle 21`, `PageTitle 16`, `Title 14`, `Control/Body 13`, `Section/Tab 12` (section captions render at 11 px uppercase, window title 15), `Caption 11`, `Footer 10`. Nothing below 10 px; minimum body text 11 px.
+
+- Numeric readouts use `FONT_CODE` so digits do not jitter.
+- Single-line labels truncate `AtEnd`; wrapped copy belongs in `Paragraph` or notification content.
+- No fake letter-spacing.
+
+---
+
+## 6. Space, shape, depth
+
+### 6.1 Geometry
+
+| Constant | Value | Notes |
+|---|---|---|
+| `WINDOW_WIDTH` | 780 | panel width |
+| `WINDOW_HEIGHT` | 520 | panel height |
+| `SIDEBAR_WIDTH` | 168 | tab rail + profile footer |
+| `TOPBAR_HEIGHT` | 52 | brand, search, window controls |
+| `PAGE_HEADER_HEIGHT` | 54 | page title + caption + hairline |
+| `ELEMENT_GAP` | 8 | page list spacing |
+| `SPACE_1..5` | 4, 8, 12, 16, 20 | 4-pt grid |
+| `NOTIFY_WIDTH` / `GAP` / `EDGE` | 320 / 8 / 16 | toast stack |
+| page padding | top 8, bottom 20, left 20, right 16 | scrolling pages |
+
+### 6.2 Radii
+
+| Token | Value | Applied to |
+|---|---|---|
+| `R_MICRO` | 3 | colour swatch, search clear chip |
+| `R_CHIP` | 6 | search box, icon buttons, chips, inputs, keycaps, dropdown panel, picker |
+| `R_CARD` | 8 | cards, buttons, dropdown options frame, console |
+| `R_PANEL` | 12 | window panel, shadow, mini bar, toggle/hue track pills, picker, loading shadow overlap |
+| `R_SHEET` | 14 | loading card, key-gate card, Discord card |
+| dot | 2 | 5×5 section marker dot |
+
+Toggle knobs and slider handles use round radii (`R_PANEL` on small circles). No other radius literals.
+
+### 6.3 Surfaces and borders
+
+- **Panel**: `Background`, `R_PANEL`, 1 px `Stroke` at `StrokeTransparency`; shadow offset 8 px down, `Shadow` at transparency 0.66 dark / 0.84 light.
+- **Cards**: flat `Surface` fill at rest, `Elevated` on hover, 1 px hairline stroke; radius `R_CARD`; no per-card shadow.
+- **Top wash**: `BackgroundAlt` over the top 170 px, clipped to panel corners, gradient transparency 0.74 → 0.9 → 1.
+- **Rules**: topbar underline, sidebar vertical edge, page underline, and section trailing rules use 1 px `Stroke` lines with transparent gradient ends. Full-width dividers use a flat 1 px `Stroke` line.
+- **Focus**: search box, inputs, and key-gate field swap stroke to `Accent` at ~0.2 transparency; no glow.
+- **No blur, no glass, no inner shadows, no multi-layer shadows.**
+
+### 6.4 Interaction states
+
+Every interactive control has a hover state, a press state where it is a button/tile (buttons scale to `PRESS_SCALE = 0.985` on `MouseButton1Down`, releasing back to 1), and disabled state (0.45 transparency, `SubText` label) where supported. Hit targets: full-row cards (44 px tall), icon tiles 28×28, slider full-width drag bar, dropdown header full-width, notification actions 24 px tall.
+
+---
+
+## 7. Component anatomy
+
+### 7.1 Window chrome
+
+- **Root**: 780×520 centered in the viewport, hidden until loading/key flow completes; appears with `UIScale` 0.96 → 1.0 (`Show` motion).
+- **Topbar** (0..52): left logo glyph 20 px (`Icon` option or `"zap"`) at x=27, window `Name` 15 px `FONT_BOLD`, `Subtitle` 11 px `SubText`; right: search field 190×28 (`Elevated`, `R_CHIP`, search icon left, clear button when non-empty, placeholder `Search features`), minimize tile 28×28 at −74, close tile 28×28 at −42 (close hovers to `Danger` wash). Topbar bottom hairline fades at both ends.
+- **Sidebar** (x=0..168 below topbar): group caption `NAVIGATION` 10 px bold `SubText`; scrolling tab list x=8 width −16, gap 3; tab row 34 px, `R_CARD`, icon 16 px + label 12 px `FONT_MED`; active tab gets `Interactive` fill (or elevated wash), `Text` label, `Accent` icon, and a 3×16 `Accent` bar with `R_MICRO` on the left; hover on inactive tab shows a subtle `Interactive` wash. Settings tab sorts last (LayoutOrder 1000).
+- **Profile footer** (bottom 80 px of sidebar): hairline top rule, 32×32 round avatar (local player headshot via `GetUserThumbnailAsync`, falling back to a `user` icon), display name 12 px `FONT_MED`, `@username` 10 px `SubText`.
+- **Page header**: title 16 px bold at x=`SIDEBAR_WIDTH+20`, caption 11 px `SubText` (`N elements` or search count), hairline at bottom.
+- **Pages**: scrolling area fills the rest of the window; scrollbar 4 px `Interactive`.
+- **Search view**: replaces pages while a query is active; re-parents matching element cards into a dedicated scrolling list, shows `Search` as the title, count as caption, and an inline empty-state label with no illustration when nothing matches. Clearing search restores every element to its origin page and restores the active page title/caption.
+- **Mini bar**: 250×44 `Surface` plate, `R_PANEL`, hairline; 18 px accent logo, bold 13 px name, restore and close tiles 28×28.
+- **Loading screen**: full-bleed `Background`; centered 360×240 `Elevated` card `R_SHEET`, hairline + shadow; 60×60 `Interactive` icon plate `R_SHEET`; 21 px bold title, 11 px subtitle, progress track and `Accent` fill. Sequence timing unchanged.
+- **Key gate overlay**: dim backdrop, centered ~380 px `Elevated` card `R_SHEET` with hairline + shadow, 18 px bold title, 12 px subtitle/note, `Input`-style key field with `Accent` focus hairline, primary accent button, optional Discord secondary.
+- **Discord modal**: same card language as key gate; invite box, primary accent copy/continue button, neutral continue button.
+- **Settings tab**: built from the standard elements (`Dropdown` for theme, toggles/sliders for interface and configuration, persistence section); no bespoke chrome. Includes the local-player profile footer.
+
+### 7.2 Notifications (toasts)
+
+- Card width 320 (`NOTIFY_WIDTH`), `Elevated`, `R_PANEL`, hairline, shadow offset; stack gap 8 px, right/top edge 16 px.
+- Top-right of screen, above the UI; stacking order newest on top; slide-in from right `Quart Out 0.35 s`, slide-out `Quart In 0.22 s`.
+- Left icon: 30 px resolved icon or glyph, tinted per notification style/icon; title 13 px bold `Text`, content 12 px `SubText` wrapped, clamped height; toasts without content drop the content block and shrink to title + actions + padding; close tile 22×22 top-right with hover wash.
+- `Actions`: row of 24 px chips, `R_CHIP`, rest `Interactive`, hover tuned by surface lightness (light themes darken, dark themes lift to `Elevated`), 11 px `FONT_MED` label, padding 10; click runs callback and dismisses.
+- `Duration > 0` auto-dismisses; `Duration = 0` persists until closed/action.
+
+### 7.3 Buttons
+
+- 34 px tall, full width, `R_CARD`, centered 12 px `FONT_MED` label, 1 px hairline.
+- `Default`: rest `Elevated`; hover `Interactive`; pressed darkens toward `Shadow`; hairline brightens on hover.
+- `Primary`: fill `Accent`, text `OnAccent`, no stroke; hover blends 10% toward `Text`; pressed blends 18% toward `Shadow`.
+- `Danger`: fill `Elevated`, `Danger` label and stroke; hover blends fill 16% toward `Danger`.
+- `Disabled`: 0.45 transparency on fill and label, `SubText` label, no interaction.
+- Press scales the whole button to 0.985 over 0.08 s `Quart Out`, release returns over 0.10 s.
+- Console `Clear` chip: 46×24, `R_CHIP`, same neutral states.
+
+### 7.4 Inputs and controls
+
+All single-line controls sit on a 44 px flat card (`Surface`, `R_CARD`, hairline, `Elevated` on hover, label at x=12 in 13 px `FONT_MED` or regular per builder, right control cluster inset 12 px).
+
+| Element | Anatomy |
+|---|---|
+| **Toggle** | 34×18 pill track (`R_PANEL`), 12 px knob inset 3, travel x=3 → 19. Off: track `Elevated` + hairline, knob `Knob` (on light themes the off track deepens 55% toward `SubText` so the white knob stays legible); on: track `Accent`, no visible stroke; 0.16 s `Quart Out` tween. Full card is the hit target. |
+| **Slider** | 44–56 px card; label left, value readout right in 12 px `FONT_CODE` `SubText` with suffix; track 4 px tall `Interactive` inside a full-width drag area, fill `Accent`, handle 14 px circle `Knob` with hairline; drag moves the handle on the same frame with no tween; `Set` tweens 0.12 s `Quart Out`; hover/drag ring uses `Accent`. |
+| **Dropdown** | 44 px card; selected value right-aligned 12 px `FONT_MED` `Text` or `SubText` when `None`, chevron 11 px rotates/updates on expand; expanded panel `Elevated`, `R_CARD`, hairline, inner padding 4, rows 30 px with hover `Interactive`; the card grows in place to fit the list and the page scrolls any overflow; selected row uses `Accent` text plus a 6×6 `Accent` dot at the right edge (no checkmark glyph); `MultipleOptions` toggles the dot per row and shows a comma-joined selection; `Set` accepts only listed options (unknown values keep the current selection); opening one closes the previous. |
+| **Input** | 44 px card; TextBox 190×28 right-aligned, `Input` fill, `R_CHIP`, hairline, 12 px text left-aligned with 10 px left padding, placeholder `SubText`; focus swaps stroke to `Accent`; `NumbersOnly` filters input, `RemoveTextAfterFocusLost` clears on blur. |
+| **Keybind** | 44 px card; keycap chip right, 24 px tall, min width 44 px and auto-sized to text, `R_CHIP`, `FONT_MED` 12 px (Code's Q/0 ambiguity avoided); rest `Elevated`, hover `Interactive` + stronger hairline; capturing state `Accent` fill, `OnAccent` text, label `Press a key`; left click captures next key/mouse button, right click clears (`None`); a mouse press while the cursor is over a keybind chip is never recorded as a key (it belongs to that chip: toggle capture or clear), so mouse buttons are bound by clicking anywhere off a chip; `Set`/`CurrentKeybind` accept `Enum.KeyCode` items, enum key names, and `MouseButton1..3`; unknown input collapses to `None`. Capture is owned by `win._capturingKeybind`: starting a capture cancels any other, and other keybinds ignore input while a capture is active; destroying a capturing keybind clears ownership and hover state. |
+| **ColorPicker** | 44 px card; right swatch chip 104×24 `R_CHIP` (`Input` fill, hairline) containing a 12×12 rounded swatch (`R_MICRO`), 10 px uppercase hex label, and 11 px chevron; label width leaves 8 px clear of the chip; expanded panel `Elevated` fills the card at 184 px tall: 236×140 SV square (`R_CHIP`) at (12,10) built from base hue + white and black `UIGradient` washes, 236×12 hue bar at (12,158) clipped to its radius with a rainbow gradient, markers white-ringed; right column at x=264 holds R/G/B fields in one row, Hex field row, and the `H:%d° S:%d%% V:%d%%` readout; a 292×92 rounded preview tile at (264,82) fills the right column below the fields; `Set` accepts `Color3`. |
+| **Stat** | 44 px card; name left; delta and value flush right: trend sits at the right edge -12 in `FONT_CODE` 11 px (`+`-prefixed positive trends in `Accent`, `-`-prefixed negative in `Danger`), value sits immediately left of the trend with an 8 px gap in `FONT_CODE` 13 px `Text`; widths are measured with `TextService:GetTextSize` so long values never overlap the trend. |
+| **ProgressBar** | 44 px card; name left, value readout `FONT_CODE` 11 px `SubText` right; track 4 px `Interactive`, fill `Accent`, clamped 0..1; `Set` tweens 0.15 s `Quart Out`. |
+| **Console** | Card with header row (name + `Clear` chip) and recessed `Input`-toned log body, `R_CARD`, `FONT_CODE` 11 px; line kinds: `Text` (default), `Accent`, `SubText`, `Danger`; `MaxLines` bounded; auto-scrolls to newest; `Log(text, kind)`, `Clear()`. |
+| **Section** | 26 px row; 5×5 `Accent` dot (`R_MICRO`-adjacent 2 px radius) at left, uppercase label 11 px `FONT_BOLD` `SubText` at x=15, trailing 1 px hairline starting 12 px after measured text and fading to transparent. |
+| **Divider** | 9 px row, 1 px `Stroke` line inset 4 px each side at `StrokeTransparency + 0.03`. |
+| **Label** | 26 px row, 13 px `FONT` `Text`; optional 16 px icon at x=10 with text shifted to x=24; `info` is a plain label (no special chip art). |
+| **Paragraph** | Auto-height card (`Surface`, `R_CARD`, hairline), 13 px bold title, 12 px `SubText` wrapped body, 12/14 padding. Height is measured against the live content width `WINDOW_WIDTH - SIDEBAR_WIDTH - 36 - 24` (552 px at the 780 px window) so wrapped text never over- or under-sizes the card. |
+
+### 7.5 Layout rules
+
+- One page = a `UIListLayout` vertical stack with `ELEMENT_GAP = 8` and page padding (8, 16, 16, 20). `Section` and `Divider` participate in the same list via LayoutOrder.
+- Every card in a page shares the same width (`UDim2.new(1, 0, ...)`) and 12 px side inset is handled by page padding, never per-card margins.
+- Minimum card height is 44 px; controls never overflow the card vertically.
+- Tab switching swaps the visible page instantly and updates page title/caption; optional 0.10 s fade only.
+- Settings tab is appended last regardless of creation order.
+
+---
+
+## 8. Assets, icons, and fallback
+
+- `Assets/` is an optional pack: `Assets/assets.json` plus PNG plates/icons. Resolution order for a slot: `Library.AssetOverrides[slot]` → `Library.Assets[slot]` → `assets.json` entry → `getcustomasset((Library.AssetFolder or "Assets") .. "/" .. file)` → `nil`.
+- Sapphire Edition draws its surfaces procedurally (flat fills, radii, strokes, gradients only as allowed in §6.3). The 9-slice plate helpers (`attachPlate`, `createAssetImage`) remain available but are not attached to cards/buttons in this skin.
+- Icons use `createIcon`: resolved image when a pack icon exists, otherwise a monochrome `ICON_GLYPHS` fallback from a non-emoji geometric set (BMP arrows, geometric shapes, technical symbols; no codepoints ≥ U+1F000, no variation selectors, no ZWJ). Default fallback glyph is `◆`.
+- `Assets/build_assets.py`, `Assets/assets.json`, and `Assets/icons/*.png` remain in the tree as the optional pack.
+- No code path may error when `Assets/` is absent.
+
+---
+
+## 9. Motion
+
+| Interaction | Duration | Easing |
+|---|---|---|
+| Window show scale 0.96 → 1 | 0.18 s | Quart Out |
+| Page switch fade (optional) | 0.10 s | Linear |
+| Press scale 0.985 | 0.08 s down / 0.10 s release | Quart Out |
+| Toggle knob + track | 0.16 s | Quart Out |
+| Slider fill/handle (`Set`) | 0.12 s | Quart Out |
+| Progress `Set` | 0.20 s | Quart Out |
+| Toast in | 0.35 s | Quart Out |
+| Toast out | 0.22 s | Quart In |
+
+Banned: `Back`, `Elastic`, `Bounce` easing; loops, pulses, shimmer, floating, animated gradients; card lift/translate on hover; ripples. Tweens go through the window maid and are cancelled on destroy.
+
+---
+
+## 10. Accessibility and input
+
+- Contrast floors per §4.3 (with the documented Default accent-fill note).
+- Every control is reachable by mouse/touch; sliders also support drag beyond the track; TextBoxes show a visible focus stroke.
+- State is never colour-only: active tab has indicator + fill + icon tint; selected dropdown row has dot + text colour; toggles change knob position; stats carry sign prefix.
+- Keyboard capture listens on `UserInputService.InputBegan` with a bounded capture state and always clears the capturing flag on release, window close, or destroy.
+- Window drag handles: topbar title region (300×52) and sidebar header row (26 px, never covering the tab list); drag clamps to keep at least 80 px visible horizontally and the topbar on-screen vertically.
+- `ToggleKeybind` (default `RightShift`) minimizes/restores; when minimized only the 250×44 mini bar remains.
+- ScreenGui uses `IgnoreGuiInset = true`, high `DisplayOrder`, `ResetOnSpawn = false`, and cleans up on `Destroy`.
+
+---
+
+## 11. Configuration and lifecycle
+
+- `CONFIG_SCHEMA_VERSION = 3`; saved payload: `{ SchemaVersion, Active, Autoload, Profiles, Presets }`. Each profile holds `Flags`, `Theme` (`Base` + `Overrides`), `Layout` (ordered card IDs per column, per sub-tab), `Favorites`, `Floating` (card ID → panel position), `Collapsed`, `Subtabs`, `ActiveTab`, and `ToggleKeybind`. v1/v2 flat files migrate to a `default` profile on first read.
+- `Color3` values serialize as `{ __type = "Color3", R, G, B }`; enum values serialize by name; nested tables preserved.
+- Auto-save debounces 1.2 s after the last flagged change; manual `SaveProfile(name)` / `SaveConfiguration()` writes immediately; `silent = true` suppresses the notification.
+- Writes are atomic where the executor supports it (temp file then rename); missing file loads false cleanly; corrupt file is backed up to `<file>.corrupt` and defaults stay in place with a notification.
+- Loading a profile applies theme, toggle keybind, layout, favorites, floating panels, collapsed cards, and flagged element values through silent setters so callbacks do not fire; `Library.Flags` and the UI are restored together. `Window.Config` (`ConfigManager`) exposes `Save`, `Load`, `Delete`, `Rename`, `List`, `GetActive`, `GetAutoload`, `SetAutoload`, `Refresh`, `Export`, `Import`.
+- `Library:Destroy()` closes every window, runs window maids (disconnecting inputs, theme listeners, cancelling tweens), clears `_windows`, `_elementsByFlag`, and flags, destroys the ScreenGui, and leaves no stray connections.
+- `ChangeTheme` rebinds every theme-bound property immediately; custom tables merge onto `Themes.Default` so omitted optional fields (`AccentAlt`, `BackgroundAlt`) fall back cleanly; theme changes are not tweened.
+- `Window:Minimize()` / `Restore()` swap between the main panel and mini bar; `Window:Toggle()` toggles state; `ToggleKeybind` invokes the same path.
+
+---
+
+## 12. Files and verification
+
+| File | Role |
+|---|---|
+| `MittensUI.luau` | single-file library (Sapphire Edition) |
+| `Example.luau` | full API tour; three tabs, every element, theme cycle, notifications, config, destroy |
+| `docs/DESIGN.md` | this spec |
+| `docs/ARCHITECTURE.md` | module-card architecture: ModuleCard, ColumnLayout, SubTab, Favorites, FloatingPanel, ThemeEditor, ConfigManager |
+| `src/` + `tools/build_lib.py` | source fragments and single-file builder (`python tools/build_lib.py` → `MittensUI.luau`) |
+| `tools/compile_check.luau` | Lune syntax gate |
+| `tools/verify_ui.py` | legacy Bench Edition harness (kept for reference; paths/expectations predate Sapphire Edition) |
+| `Assets/` | optional plate/icon pack and build script |
+
+Gate for any change:
+
+```bash
+lune run tools/compile_check.luau -- MittensUI.luau Example.luau
+```
+
+Live checks: load `Example.luau`, walk every tab and element, expand dropdown and colour picker, search with matches and empty query, minimize/restore, switch Default/Slate/Light and a custom theme missing `AccentAlt`/`BackgroundAlt`, save/load config, fire a notification with actions, and destroy cleanly.
+
+---
+
+## 13. Definition of done
+
+1. `MittensUI.luau` and `Example.luau` compile clean via the Lune command above.
+2. Public API from §2 intact; `Example.luau` runs without code changes to its API usage.
+3. Built-in themes expose the 15 required keys + `Name` and optional accents; custom theme merge works with missing optionals.
+4. No emoji codepoints, no TODO/stub/placeholder comments, no runtime errors when `Assets/` is absent.
+5. Radii, fonts, spacing, and motion come from named constants; no inline font/magic colour assignments outside the theme tables.
+6. Every component in §7 renders on the shared 44 px card grid with consistent hover/press/focus states.
+7. Search, minimize/restore, notifications, config round-trip, theme switching, and destroy all verified live.

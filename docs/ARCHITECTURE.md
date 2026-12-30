@@ -1,0 +1,444 @@
+# MittensUI v3 — Oasis-Inspired Modular Architecture
+
+Status: normative for the module-card architecture of `MittensUI.luau`.
+Companion: `docs/DESIGN.md` covers colour, type, spacing, and component anatomy.
+This document covers how the new surfaces are built and how they fit together.
+
+Source layout: `src/*.luau` fragments are the source of truth. `tools/build_lib.py`
+concatenates them in sorted order into the single-file `MittensUI.luau`.
+`tools/compile_check.luau` (Lune) is the compile gate.
+
+---
+
+## 0. Overview
+
+```
+Library
+ ├─ Window (per CreateWindow)
+ │   ├─ _root            main panel: topbar, sidebar, page header, page host
+ │   ├─ _floatLayer      sibling layer under the same ScreenGui (z 200+)
+ │   ├─ _maid            every listener, tween, and instance owned by the window
+ │   ├─ Tab (per CreateTab)
+ │   │   ├─ _strip       sub-tab pill row (only when >1 sub-tab exists)
+ │   │   └─ SubTab      named page with its own ColumnLayout
+ │   │       └─ ColumnLayout
+ │   │           └─ ModuleCard (title, collapse, star, pop-out, element body)
+ │   ├─ _favLayout       Favorites view; adopts starred cards live
+ │   ├─ _searchLayout    Search results; adopts matching cards live
+ │   ├─ ConfigManager    Window.Config — named schema-3 profiles
+ │   └─ ThemeEditor      Window.ThemeEditor — live channel setters + presets
+ └─ Library:Destroy()    closes windows, panels, tweens, listeners, GUI
+```
+
+Three views share one page host: a tab (with sub-tabs), Favorites, and Search.
+Only one is visible at a time; `Window._mode` is `"tab"`, `"favorites"`, or
+`"search"`. The Settings "tab" is a reserved entry in the same page host.
+
+---
+
+## 1. `ColumnLayout`
+
+File: `src/03_layout.luau`
+
+A masonry grid over one `ScrollingFrame`. Each page (every `SubTab`,
+`_favLayout`, `_searchLayout`) owns one instance.
+
+State:
+- `cols[1..3]` — ordered `ModuleCard` lists per column.
+- `colCount` — live 2 or 3.
+- `layer` — positioned parent for cards and placeholders.
+- `indicator` — 2 px accent hairline shown while dragging.
+- `_tweens[target]` — per-target tween bookkeeping; a new placement cancels
+  the previous tween before starting the next.
+
+Geometry (`ColumnLayout:_metrics`):
+- Scroll width minus 36 px of gutters, split into 2 columns; 3 columns when
+  the inner width reaches `COLUMN_3_MIN_WIDTH = 820`.
+- `CARD_GAP = 12`, `CARD_HEADER_HEIGHT = 38`, `CARD_PAD_X = 8`,
+  `CARD_PAD_BOTTOM = 8`, `CARD_PLACEHOLDER_HEIGHT = 44`.
+- Column switch (`_rebalance`) flattens column-major and redeals round-robin
+  so reading order survives a 2↔3 transition.
+- Card height is measured live from the card body (`card:_layoutHeight()`),
+  so collapse, element add/remove, and wrapped labels relayout correctly.
+
+Key methods:
+- `Relayout(animate, dragged?)` — walks each column top-down, positions
+  floating placeholders and visible cards, updates `CanvasSize`.
+- `ScheduleRelayout()` — deferred, coalesced relayout (used by content
+  changes such as text wrap or element add).
+- `AddCard` / `RemoveCard` / `InsertCard` / `MoveCard` — structural edits;
+  `MoveCard` is the same path drag-and-drop ends on.
+- `DropTarget(px, py)` — nearest column centre + insertion index + hairline Y.
+- `ShowIndicator` / `HideIndicator` — drag feedback.
+- `ApplyLayout(cols)` — restores ordered card IDs per column; cards not in
+  the snapshot are appended to the shortest column; unknown IDs are ignored.
+- `Snapshot()` — ordered card IDs per column, the persisted layout format.
+
+Drag flow (header drag on `ModuleCard`): the card is lifted out of its column,
+placed under the pointer with a raised ZIndex, the drop hairline follows the
+nearest insertion gap, and on release `MoveCard` inserts it and tweens every
+affected card to its new slot with `EASE_MOTION` (Quint Out, 0.20 s). A
+cancelled drag returns the card to its origin slot. Drag is enabled only when
+the card is in a home tab/sub-tab layout; cards adopted by Favorites or
+Search are not draggable there.
+
+`Relayout` skips cards whose `_viewLayout ~= self`, so a card adopted by
+Favorites is invisible to its home layout until released. Every home layout
+keeps its own `cols` array untouched while the card is away.
+
+---
+
+## 2. `ModuleCard`
+
+File: `src/03_layout.luau` (class), element factories in `src/04_elements.luau`
+
+A self-contained card: header bar + auto-height body of element rows.
+
+Header (38 px):
+- Title label (`SetTitle`).
+- Optional collapse arrow (`SetCollapsed`, `ToggleCollapsed`, `IsCollapsed`).
+  Collapse tweens the frame height to `CARD_HEADER_HEIGHT` with
+  `EASE_COLLAPSE` (Quart Out, 0.20 s), hides the body, and relayouts the
+  owning column. Expand reverses it, then schedules a relayout once the body
+  height is measurable.
+- Favorite star (`SetFavorite`, `IsFavorite`) — paints accent when active and
+  emits `Window:_onFavoriteChanged(card)`.
+- Pop-out button (`PopOut`, `Dock`, `IsFloating`) — detaches the card into a
+  `FloatingPanel` (see §5).
+
+Body and sizing:
+- Element builders are attached to the card by the shared `ELEMENT_KINDS`
+  loop (`CreateSection`, `CreateDivider`, `CreateLabel`, `CreateParagraph`,
+  `CreateStat`, `CreateProgressBar`, `CreateConsole`, `CreateButton`,
+  `CreateToggle`, `CreateSlider`, `CreateDropdown`, `CreateInput`,
+  `CreateKeybind`, `CreateColorPicker`). Every element created on a card
+  calls `card:_onElementAdded`, which schedules a relayout.
+- `_bodyHeight` is tracked from body `AbsoluteSize.Y`; `_layoutHeight()`
+  returns header + body (or header only when collapsed).
+
+Identity:
+- `card.ID` is `<tabId>/<subId>:<slug>` (e.g. `main/alpha:core-controls`),
+  stable across sessions and unique within the window. Config layout,
+  favorites, floating positions, and collapsed state are all keyed by `ID`.
+
+Lifecycle:
+- `Destroy()` disconnects listeners via the window maid, removes the card
+  from its layout, destroys its placeholder, frame, and any floating panel.
+
+---
+
+## 3. `SubTab` and `Tab`
+
+File: `src/03_layout.luau`
+
+`Tab` is the sidebar navigation entry; it owns:
+- `_subs` — ordered `SubTab` list.
+- `_defaultSub` — implicit "General" sub-tab created lazily when a legacy
+  `Tab:Create<Element>` or `Tab:CreateCard` call needs a page.
+- `_strip` — horizontal pill row shown under the page header once a tab has
+  more than one sub-tab (`SUBTAB_HEIGHT = 44`).
+- `_activeSub`, `_pageHost` — currently visible sub-tab.
+
+`SubTab` is a named page with its own `ColumnLayout`:
+- `SubTab.new(win, tab, name, icon)` builds the scroll frame, layer, and
+  layout, hidden by default.
+- `SubTab:CreateCard(title, opts)` creates a `ModuleCard` in its layout.
+- `SubTab:Create<Element>` places the element on the sub-tab's default card
+  so the legacy positional API keeps working inside nested pages.
+
+Tab methods:
+- `CreateSubTab(name, icon)` — appends a sub-tab, builds its pill, refreshes
+  the strip, and keeps the current page visible when a sub-tab is already
+  active. The first sub-tab becomes active immediately.
+- `CreateCard(title, opts)` — creates a card on the current/default sub-tab.
+- `SetDefaultSubTabTitle(title)` — renames the implicit default sub-tab.
+- `_selectSub(sub, instant?)` — swaps the visible page with a short fade
+  (`MOTION.SubTabFade = 0.15 s`), repaints pill states, updates the header.
+- Pill states: active = accent fill + `OnAccent` bold text; idle = transparent
+  with hover wash (`MOTION.Hover = 0.08 s`).
+
+Legacy compatibility: every `Tab:Create<Element>` call lands on the default
+card of the default sub-tab, so existing scripts render identically without
+calling any new API.
+
+---
+
+## 4. Favorites and Search adoption
+
+File: `src/06_api.luau`
+
+Both views reuse real cards instead of cloning controls, so live state stays
+in sync everywhere.
+
+Adoption:
+- `_adoptInto(card, layout)` — refuses destroyed/floating cards, removes the
+  card from any previous adopted layout, sets `card._adoptedBy = layout` and
+  `card._viewLayout = layout`, reparents the frame and placeholder to the
+  target layout's layer, and inserts the card into the layout's shortest
+  column.
+- `_releaseAdoption()` — walks `_favLayout` and `_searchLayout`, clears the
+  card's `_adoptedBy`, restores `_viewLayout` to its home layout, reparents
+  frame and placeholder home, and clears the adopted layout's columns.
+- Home layouts skip adopted cards during relayout (`card._viewLayout ~= self`),
+  so the home `cols` arrays remain intact and the card returns to its saved
+  slot when released.
+
+Favorites:
+- The sidebar Favorites button calls `Window:SelectFavorites()`.
+- `_rebuildFavorites()` adopts every starred card across all tabs and
+  sub-tabs into `_favLayout`, hides home pages, shows the favorites scroll,
+  and relayouts.
+- `_onFavoriteChanged(card)` fires on `SetFavorite`: while in Favorites view
+  the card is adopted or released immediately; outside it, only the sidebar
+  badge/list is refreshed.
+- Unstarring from Favorites releases the card home and removes it from
+  `_favLayout`. Re-starring in the same view re-adopts it.
+- Favorites cards keep live controls, pop-out, collapse, and star state.
+
+Search:
+- The topbar search box and `Window:SetSearch(query)` funnel into
+  `_queueSearch` (debounced `SEARCH_DEBOUNCE = 0.05 s`).
+- `_applySearch(query)` scores cards by title, sub-tab, tab, and element
+  names/flags; matching cards are adopted into `_searchLayout`, and matching
+  elements get an accent highlight stroke via `_setElementHighlight`.
+- Empty query while not in search mode is ignored — this prevents deferred
+  `TextChanged` signals from clearing the box from tearing down Favorites or
+  tab views. `_clearSearchBox()` bumps `_searchToken` before clearing.
+- Clearing search releases adopted cards home, clears highlights, and
+  restores the active tab/sub-tab view. The tab caption shows the result
+  count while searching.
+
+---
+
+## 5. `FloatingPanel`
+
+File: `src/03_layout.luau`
+
+A draggable HUD panel that hosts a detached `ModuleCard`:
+- Lives in `win._floatLayer`, a sibling of `win._root` under the same
+  ScreenGui, not inside the main window. `Window:Hide()`, `Minimize()`, and
+  `Restore()` only touch `_root`/minibar, so floating panels remain visible
+  while the main window is closed or minimized.
+- Dimensions: `FLOAT_WIDTH = 288`, `FLOAT_HEADER_HEIGHT = 32`,
+  `FLOAT_PAD = 6`. Height follows the card body:
+  `32 + 6 + bodyHeight + 6`, clamped to the viewport bottom; animated with
+  `EASE_COLLAPSE`.
+- Header: card title + dock button. Drag on the header moves the panel;
+  pointer delta is applied to the offset position and clamped to the
+  viewport. `Focus()` raises the panel's ZIndex above other panels
+  (`win._floatZ` starts at 200 and increments).
+- The detached card hides its own header (`_header.Visible = false`), pins
+  its body to the top of the card frame, makes the card frame transparent
+  with its stroke disabled, and sizes the frame to the body only. The home
+  layout shows a 44 px placeholder in the card's slot.
+
+`ModuleCard:SetFloating(state, storedPos?)`:
+- `true` — creates `FloatingPanel.new(win, card, storedPos)`, hides the card
+  header, shows the placeholder, relayouts home.
+- `false` — destroys the panel, restores card header/body/frame stroke and
+  opacity, reparents the card home, hides the placeholder, relayouts.
+- The panel stores its position in `win._floatingPos[card.ID]` so config
+  snapshots can persist it.
+
+Teardown ordering: `FloatingPanel:Destroy` reparents the card frame to
+`win._floatLayer` before destroying the panel frame. Destroying a Roblox
+container locks the `Parent` of every descendant; reparenting first keeps the
+card movable so Dock and `Library:Destroy` work cleanly.
+
+---
+
+## 6. `ThemeEditor`
+
+Files: `src/06_api.luau` (window glue), `src/01b_library_core.luau`
+(theme state), `src/05f_settings.luau` (Settings UI)
+
+State lives on the Library (`Theme` machinery), not on individual windows:
+- `Library._theme` is the resolved theme table; `_themeIsCustom` flags
+  customization; `_themeName` tracks the base.
+- `Library:SetThemeOverrides(patch)` merges overrides, recomputes derived
+  tokens, and calls `_refreshTheme()` → `_syncThemeWindows()` → every window's
+  `_syncThemeUI()`. All bound UI properties update live, including cards,
+  borders, and floating panels.
+- `Library:GetThemeState()` returns `{ Base, Overrides }`;
+  `Library:ResetTheme()` clears overrides.
+- `Library:SaveThemePreset(name)`, `ApplyThemePreset(name)`,
+  `DeleteThemePreset(name)`, `ListThemePresets()` — named presets stored in
+  `Config.json` under `Presets`.
+
+Channels (`Window:_setThemeChannel(channel, value)`):
+- `Accent` → `Accent` and `AccentAlt`.
+- `Background` → `Background` and `BackgroundAlt`.
+- `Surface` → `Surface`, plus derived `Elevated`, `Interactive`, `Input`.
+- `Border` → `Stroke`.
+- `Text` → `Text` and derived `SubText`.
+- `Transparency` → `WindowTransparency` clamped 0–0.6.
+- `Radius` → `Radius` clamped 2–18; `Window:_applyRadius()` rescales every
+  registered corner (`self._corners`) from its base radius.
+
+`Window.ThemeEditor` programmatic surface:
+- `Get() -> { Base, Overrides }`
+- `SetColor(channel, Color3)` — channel names above (`Accent`, `Background`,
+  `Surface`, `Border`, `Text`).
+- `SetTransparency(number)`, `SetRadius(number)`
+- `SavePreset(name) -> boolean`, `ApplyPreset(name) -> boolean`,
+  `DeletePreset(name) -> boolean`, `ListPresets() -> { string }`
+- `Reset()`
+
+Settings UI wiring (`src/05f_settings.luau`):
+- Theme dropdown (built-ins + saved presets + `Custom` when overridden).
+- Five colour pickers (accent, background, surface, border, text) call
+  `win:_setThemeChannel`.
+- Transparency and corner radius sliders call `win:_setThemeChannel`.
+- Preset name input with Save / Apply / Delete / Reset actions.
+- `_syncThemeUI()` writes current values back into the controls through
+  element `_silentSet(rawValue)` hooks. Those hooks are dot-call (one raw
+  value, no `self`); config apply and UI sync both pass exactly one argument,
+  so callbacks never fire during a sync.
+
+---
+
+## 7. `ConfigManager`
+
+Files: `src/02_config.luau` (store/profiles), `src/06_api.luau` (snapshots)
+
+One atomic `Config.json` holds every profile and every theme preset:
+
+```json
+{
+  "SchemaVersion": 3,
+  "Active": "pvp",
+  "Autoload": "pvp",
+  "Profiles": {
+    "pvp": {
+      "Flags": { "aim_enabled": true },
+      "Theme": { "Base": "Default", "Overrides": { "Accent": { "__type": "Color3", "R": 1, "G": 0.5, "B": 0.2 } } },
+      "Layout": {
+        "main/alpha": [
+          ["main/alpha:core-controls", "main/alpha:cosmetic"],
+          ["main/alpha:telemetry", "main/alpha:compact"],
+          []
+        ]
+      },
+      "Favorites": ["main/alpha:core-controls", "main/alpha:telemetry"],
+      "Floating": { "main/alpha:core-controls": { "X": 320, "Y": 140 } },
+      "Collapsed": { "main/alpha:core-controls": false },
+      "Subtabs": { "main": "alpha" },
+      "ActiveTab": "main",
+      "ToggleKeybind": "RightShift"
+    }
+  },
+  "Presets": {
+    "Sunset": { "Base": "Default", "Overrides": { } }
+  }
+}
+```
+
+Notes on the shape:
+- `Layout` keys are sub-tab IDs (e.g. `main/alpha`); each value is the
+  `Snapshot()` array of ordered card IDs per column.
+- `Favorites` is an array of card IDs. `Floating` maps card ID to panel offset
+  position. `Collapsed` maps card ID to `true` for collapsed cards only.
+- `Color3` values encode as `{ __type = "Color3", R, G, B }`; enums encode by
+  name; nested tables/strings/numbers/booleans pass through.
+
+Store behavior:
+- `CONFIG_SCHEMA_VERSION = 3`. Missing/unreadable files yield an empty store.
+- Corrupt JSON is moved aside to `<file>.corrupt` (rename, or copy + delete
+  where rename is unavailable) and defaults are restored with a warning.
+- Schema v1/v2 flat files (`Flags` + `Theme` string) migrate into a `default`
+  profile on first read. Newer schema versions load known fields with a
+  warning.
+- Writes go through `writeFileAtomic` (unique temp file + rename). Without a
+  file API the JSON string is kept in `_memoryConfig`.
+- Profile names are trimmed, control characters stripped, capped at 32 chars.
+- Default path: `<FolderName>/<FileName>` from the window's
+  `ConfigurationSaving` options, `.json` appended if missing.
+
+Snapshot capture (`Library:_takeSnapshot(win)`):
+`Flags` (serialized), `Theme` (`GetThemeState()`), `Layout`
+(`win:_snapshotLayout()`), `Favorites` (`win:_snapshotFavorites()`),
+`Floating` (`win:_snapshotFloating()`), `Collapsed`
+(`win:_snapshotCollapsed()`), `Subtabs`, `ActiveTab`, `ToggleKeybind`.
+
+Apply (`Library:_applySnapshot(snapshot, win)`):
+- Applies theme state, flags via element `_silentSet` (no callbacks), layout
+  via `ColumnLayout:ApplyLayout`, favorites via `SetFavorite` + rebuild,
+  floating panels via `ModuleCard:SetFloating(true, pos)` / `Dock()` for
+  cards not floating in the snapshot, collapsed state via `SetCollapsed`,
+  active sub-tab and tab, and toggle keybind name.
+- Suspends debounced saves while applying (`_loadingConfig`).
+
+Auto-save: `Library:_scheduleSave()` bumps `_saveToken` and schedules a
+1.2 s delayed write; any newer change invalidates the older token. Disabled,
+loading, or destroyed states skip scheduling. The active profile (or
+`"default"`) is written and the Settings config UI syncs on completion.
+
+`Window.Config` (`ConfigManager`) surface:
+- `Save(name?) -> boolean, string` — snapshot the first live window and write
+  the named profile; sets it active. Without a name, uses the field text.
+- `Load(name) -> boolean, string` — apply a stored profile to the window.
+- `Delete(name) -> boolean, string` — removes a profile; clears active /
+  autoload if they pointed to it.
+- `Rename(old, new) -> boolean, string` — rejects missing sources and
+  duplicate targets; updates active / autoload pointers.
+- `List() -> { string }`, `GetActive()`, `GetAutoload()`,
+  `SetAutoload(name) -> boolean, string`
+- `Export(name) -> string?` / `Import(name, json) -> boolean, string`
+- `Refresh()` — re-reads the store from disk.
+
+`Library` compatibility wrappers: `SaveConfiguration(silent?)`,
+`LoadConfiguration(silent?)`, `SaveProfile(name)`, `LoadProfile(name)`,
+`DeleteProfile(name)`, `RenameProfile(old, new)`, `ListProfiles()`,
+`SetAutoloadProfile(name)`, `GetAutoloadProfile()`, `GetActiveProfile()`,
+`ExportProfile(name)`, `ImportProfile(name, json)`.
+
+Settings Configuration card (`src/05f_settings.luau`): profile dropdown,
+profile name input, Save / Load / Delete / Rename buttons, autoload toggle,
+autosave toggle (disables auto-save and persists immediately), and a status
+label (`Active: … · Autoload: … · Auto-save: …`) refreshed by
+`_syncConfigUI()`.
+
+---
+
+## 8. Lifecycle and cleanup
+
+- Every window owns `win._maid`. Signal connections, tweens, and created
+  instances that must be torn down are attached to it.
+- Window-level teardown (`Window:Destroy`) docks/destroys floating panels,
+  destroys every card, layout, tab, and sub-tab, then destroys the window's
+  GUI containers.
+- `Library:Destroy()` sets `Destroyed`, bumps `_saveToken` to cancel pending
+  autosaves, destroys every window through `_destroyWindow`, clears
+  `_windows`, `_elementsByFlag`, and `Flags`, and tears down the shared
+  ScreenGui.
+- Floating panel teardown reparents the card out before destroying the panel
+  container so Roblox's Parent lock never strands the card.
+
+Motion constants are centralised in `src/01a_services_themes.luau` (`MOTION`,
+`EASE_MOTION`, `EASE_SNAP`, `EASE_COLLAPSE`); all layout and float motion
+uses Quint/Quart Out between 0.14 s and 0.22 s.
+
+---
+
+## 9. Verification log
+
+Gate: `lune run tools/compile_check.luau -- MittensUI.luau Example.luau` →
+`all 2 file(s) compiled clean`.
+
+Live client checks (executor, place 126884695634066, TestHarness script):
+
+| Area | Result |
+|---|---|
+| Sub-tabs | Created `Alpha` / `Beta` under `Main`; pill strip switches pages; new sub-tab does not steal focus |
+| Multi-column grid | 2 columns default, 3 columns at wide width; masonry heights from live card sizes |
+| Card header | Collapse tween 369 → 38 px, expand restores; title/star/pop-out present |
+| Drag & reorder | `MoveCard` moves between columns; `Snapshot` reflects order; `ApplyLayout` restores by ID; `DropTarget` + indicator geometry verified |
+| Favorites | Starred cards adopted (2 cards → cols 1,1,0); unstar releases home; re-star re-adopts; returning to tab releases all home |
+| Floating panel | `PopOut` creates 288 px panel, header hidden on card, card reparented to panel body; stays visible with main window hidden; `Dock` restores header/body/stroke/placeholder |
+| Theme editor | `SetColor` / `SetRadius` / `SetTransparency` update both overrides and `_themeUI` controls; `SavePreset` / `ApplyPreset` / `Reset` round-trip |
+| Config manager | Save/Load round-trips flags, favorites, theme, layout, collapsed state; Rename, bad-rename rejection, Autoload, Delete verified; float position restored after load |
+| Auto-save | Debounced write 1.2 s after a toggle change; file contains the new flag value |
+| Destroy | `Library:Destroy()` removes ScreenGui, floating panel, and window references; `Destroyed = true` |
+
+Not yet re-verified after the final rebuild: full drag gesture with real mouse
+input (drop target geometry and move path are verified programmatically).

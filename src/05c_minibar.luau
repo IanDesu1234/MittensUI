@@ -1,0 +1,228 @@
+    local miniBar = win:_new("Frame", {
+        Size = UDim2.fromOffset(250, 44),
+        Position = UDim2.fromOffset(startX, startY),
+        BackgroundColor3 = theme.Surface,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 10,
+    }, gui)
+    win:_corner(miniBar, R_PANEL)
+    win:_stroke(miniBar, 1)
+    win:_bind(miniBar, "BackgroundColor3", "Surface")
+    win._miniBar = miniBar
+
+    local miniIcon, miniIconIsText, miniIconTintKey = createIcon(lib, miniBar, icon, 18, {
+        Position = UDim2.new(0, 20, 0.5, 0),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        ZIndex = 11,
+    })
+    if miniIconIsText then
+        win:_bind(miniIcon, "TextColor3", "Accent")
+    elseif miniIconTintKey ~= nil then
+        win:_bind(miniIcon, "ImageColor3", "Accent")
+    end
+    local miniName = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(38, 0),
+        Size = UDim2.new(1, -128, 1, 0),
+        BackgroundTransparency = 1,
+        Text = name,
+        Font = FONT_BOLD,
+        TextSize = 13,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 11,
+    }, miniBar)
+    win:_bind(miniName, "TextColor3", "Text")
+
+    local function miniTile(iconKey: string, xOffset: number)
+        local btn = win:_new("TextButton", {
+            Position = UDim2.new(1, xOffset, 0, 8),
+            Size = UDim2.fromOffset(28, 28),
+            BackgroundColor3 = theme.Interactive,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 12,
+        }, miniBar)
+        win:_corner(btn, R_CHIP)
+        win:_bind(btn, "BackgroundColor3", "Interactive")
+        local glyph, glyphIsText, glyphTintKey = createIcon(lib, btn, iconKey, 14, {
+            Position = UDim2.fromScale(0.5, 0.5),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 13,
+        })
+        local tintable = glyphIsText or glyphTintKey ~= nil
+        local function paint(color: Color3)
+            if not tintable then
+                return
+            end
+            if glyphIsText then
+                glyph.TextColor3 = color
+            else
+                glyph.ImageColor3 = color
+            end
+        end
+        paint(themeColor("SubText"))
+        winMaid:Add(btn.MouseEnter:Connect(function()
+            btn.BackgroundTransparency = 0
+            paint(themeColor("Text"))
+        end))
+        winMaid:Add(btn.MouseLeave:Connect(function()
+            btn.BackgroundTransparency = 1
+            paint(themeColor("SubText"))
+        end))
+        return btn
+    end
+
+    local restoreBtn = miniTile("chevron-up", -72)
+    winMaid:Add(restoreBtn.MouseButton1Click:Connect(function()
+        win:Restore()
+    end))
+    local miniClose = miniTile("close", -38)
+    winMaid:Add(miniClose.MouseButton1Click:Connect(function()
+        win:Hide()
+    end))
+
+    --==================================================================
+    -- Dragging (topbar title area + sidebar header)
+    --==================================================================
+    local dragState = { active = false, start = Vector2.zero, origin = Vector2.zero }
+
+    local function beginDrag(input: InputObject)
+        if win.State ~= "regular" or not root.Visible then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        dragState.active = true
+        local abs = root.AbsolutePosition
+        dragState.start = Vector2.new(abs.X, abs.Y)
+        dragState.origin = Vector2.new(input.Position.X, input.Position.Y)
+        root.Position = UDim2.fromOffset(abs.X, abs.Y)
+    end
+
+    local function bindDrag(handle: Frame)
+        winMaid:Add(handle.InputBegan:Connect(beginDrag))
+    end
+
+    local tbDrag = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.fromOffset(300, TOPBAR_HEIGHT),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 7,
+    }, topbar)
+    bindDrag(tbDrag)
+
+    local sbDrag = win:_new("Frame", {
+        -- Header-height only; any taller and it swallows clicks on the first tab.
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 7,
+    }, sbHeader)
+    bindDrag(sbDrag)
+
+    winMaid:Add(UserInputService.InputChanged:Connect(function(input)
+        if not dragState.active then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        local scale = win._rootScale.Scale
+        if scale <= 0 then
+            scale = 1
+        end
+        local dx = (input.Position.X - dragState.origin.X) / scale
+        local dy = (input.Position.Y - dragState.origin.Y) / scale
+        local w = math.max(root.AbsoluteSize.X, WINDOW_MIN_WIDTH)
+        local h = math.max(root.AbsoluteSize.Y, WINDOW_MIN_HEIGHT)
+        local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
+        local newX = math.clamp(dragState.start.X + dx, -w + 80, vp.X - 80)
+        local newY = math.clamp(dragState.start.Y + dy, 0, math.max(0, vp.Y - 44))
+        root.Position = UDim2.fromOffset(newX, newY)
+    end))
+    winMaid:Add(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragState.active = false
+        end
+    end))
+
+    --==================================================================
+    -- Global UI toggle keybind
+    --==================================================================
+    winMaid:Add(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or win.Destroyed or win._sequence ~= "ready" or win._capturingKeybind ~= nil then
+            return
+        end
+        if input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode == win.ToggleKey then
+            win:Toggle()
+        end
+    end))
+
+    --==================================================================
+    -- Settings tab (gear + page) populated once all builders exist
+    --==================================================================
+    if options.SettingsTab ~= false then
+        local settingsTab = createTab(win, "Settings", "settings", { UserTab = false, SidebarEntry = true })
+        win._settingsTab = settingsTab
+
+        local gear = win:_new("TextButton", {
+            Position = UDim2.new(1, -8, 0, 40),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Size = UDim2.fromOffset(26, 26),
+            BackgroundColor3 = theme.Interactive,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 5,
+        }, footer)
+        win:_corner(gear, R_CHIP)
+        win:_bind(gear, "BackgroundColor3", "Interactive")
+        local gearIcon, gearIsText, gearTintKey = createIcon(lib, gear, "settings", 16, {
+            Position = UDim2.fromScale(0.5, 0.5),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            ZIndex = 6,
+        })
+        win._settingsGear = {
+            button = gear,
+            icon = gearIcon,
+            isText = gearIsText,
+            tintable = gearIsText or gearTintKey ~= nil,
+            hovered = false,
+        }
+        win._paintSettingsGear = function()
+            local g = win._settingsGear
+            if not g or win.Destroyed then
+                return
+            end
+            local current = lib._theme
+            local active = win.ActiveTab == settingsTab
+            g.button.BackgroundTransparency = (active or g.hovered) and 0 or 1
+            if g.tintable then
+                local tint = active and current.Accent or (g.hovered and current.Text or current.SubText)
+                if g.isText then
+                    g.icon.TextColor3 = tint
+                else
+                    g.icon.ImageColor3 = tint
+                end
+            end
+        end
+        win:_listen(win._paintSettingsGear)
+        winMaid:Add(gear.MouseEnter:Connect(function()
+            win._settingsGear.hovered = true
+            win:_paintSettingsGear()
+        end))
+        winMaid:Add(gear.MouseLeave:Connect(function()
+            win._settingsGear.hovered = false
+            win:_paintSettingsGear()
+        end))
+        winMaid:Add(gear.MouseButton1Click:Connect(function()
+            win:_selectTab(settingsTab)
+        end))
+    end
