@@ -108,6 +108,3 @@ Assets/          optional icon/plate pack
 
 The single-file `MittensUI.luau` is generated from the ordered `src/` fragments; edit those and re-bundle rather than hand-editing the generated file.
 
-## Credits
-
-Architecture inspired by [OasisUI](https://github.com/Mold53/OasisUI), built on the original MittensUI / OllieUI Rayfield-compatible codebase.
