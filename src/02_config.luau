@@ -508,7 +508,16 @@ function Library:_setFlag(win: any, flag: string?, value: any)
         win._flags[flag] = value
     end
     if win == nil or self:_isPrimaryWindow(win) then
-        self.Flags[flag] = value
+        -- Rayfield compatibility: the primary Library.Flags mirror holds the
+        -- element itself, so `Library.Flags[flag].CurrentValue` reads live.
+        local el = self._elementsByFlag[flag]
+        if el ~= nil and not el._destroyed then
+            el._flagMirror = true
+            el.CurrentValue = value
+            self.Flags[flag] = el
+        else
+            self.Flags[flag] = value
+        end
     end
 end
 
@@ -517,6 +526,7 @@ function Library:_registerFlag(win: any, el: any)
     if flag == nil then
         return
     end
+    el._flagMirror = true
     if win then
         if type(win._elementsByFlag) ~= "table" then
             win._elementsByFlag = {}
@@ -525,6 +535,14 @@ function Library:_registerFlag(win: any, el: any)
     end
     if win == nil or self:_isPrimaryWindow(win) then
         self._elementsByFlag[flag] = el
+        local current = nil
+        if win and type(win._flags) == "table" then
+            current = win._flags[flag]
+        end
+        if current ~= nil then
+            el.CurrentValue = current
+        end
+        self.Flags[flag] = el
     end
 end
 
@@ -537,6 +555,9 @@ function Library:_unregisterFlag(win: any, flag: any, el: any)
     end
     if self._elementsByFlag[flag] == el then
         self._elementsByFlag[flag] = nil
+    end
+    if self.Flags[flag] == el then
+        self.Flags[flag] = nil
     end
 end
 
@@ -557,7 +578,13 @@ function Library:_reprimaryWindow()
     if type(win._elementsByFlag) == "table" then
         for flag, el in pairs(win._elementsByFlag) do
             if not el._destroyed then
+                el._flagMirror = true
+                local current = type(win._flags) == "table" and win._flags[flag] or nil
+                if current ~= nil then
+                    el.CurrentValue = current
+                end
                 self._elementsByFlag[flag] = el
+                self.Flags[flag] = el
             end
         end
     end
@@ -585,10 +612,13 @@ function Library:_takeSnapshot(win: any): any
         Subtabs = {},
     }
     local flagSource = self.Flags
-    if win and not self:_isPrimaryWindow(win) and type(win._flags) == "table" then
+    if win and type(win._flags) == "table" then
         flagSource = win._flags
     end
     for flag, value in pairs(flagSource) do
+        if type(value) == "table" and value._flagMirror then
+            value = value.CurrentValue
+        end
         local encoded = serializeValue(value)
         if encoded ~= nil then
             snapshot.Flags[flag] = encoded

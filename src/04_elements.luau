@@ -735,22 +735,24 @@ function Elements.Paragraph(win, tab, opts: any)
     end
     local contentH = measureWrapped(content, 11, liveContentWidth())
     local y = padTop
-    local titleLabel = nil
+    -- Title label is always built (hidden while empty) so Rayfield-style
+    -- Paragraph:Set({ Title = ..., Content = ... }) can add a title later.
+    local titleLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(padLeft, padTop),
+        Size = UDim2.new(1, -(padLeft + padRight), 0, titleH),
+        BackgroundTransparency = 1,
+        Text = title,
+        Visible = title ~= "",
+        FontFace = FONT_BOLD,
+        TextSize = 12,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+    win:_bind(titleLabel, "TextColor3", "Text")
     if title ~= "" then
-        titleLabel = win:_new("TextLabel", {
-            Position = UDim2.fromOffset(padLeft, y),
-            Size = UDim2.new(1, -(padLeft + padRight), 0, titleH),
-            BackgroundTransparency = 1,
-            Text = title,
-            FontFace = FONT_BOLD,
-            TextSize = 12,
-            TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextYAlignment = Enum.TextYAlignment.Center,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 7,
-        }, card)
-        win:_bind(titleLabel, "TextColor3", "Text")
         y += titleH + gap
     end
     local contentLabel = win:_new("TextLabel", {
@@ -789,7 +791,12 @@ function Elements.Paragraph(win, tab, opts: any)
     local el: any
     local function layoutParagraph()
         local hasDesc = descriptionText ~= ""
-        local bodyH = padTop + titleH + ((titleH > 0 and contentH > 0) and gap or 0) + contentH + padBottom
+        local hasTitle = titleH > 0
+        titleLabel.Visible = hasTitle
+        titleLabel.Text = title
+        titleLabel.Size = UDim2.new(1, -(padLeft + padRight), 0, titleH)
+        contentLabel.Position = UDim2.fromOffset(padLeft, padTop + (hasTitle and (titleH + gap) or 0))
+        local bodyH = padTop + titleH + ((hasTitle and contentH > 0) and gap or 0) + contentH + padBottom
         contentLabel.Size = UDim2.new(1, -(padLeft + padRight), 0, contentH)
         descLabel.Visible = hasDesc
         if hasDesc then
@@ -808,14 +815,32 @@ function Elements.Paragraph(win, tab, opts: any)
             descriptionText = hasDesc and text or ""
             layoutParagraph()
         end,
-        Set = function(self, value: string)
+        Set = function(self, value: any)
             if self._destroyed then
                 return
             end
-            local nextContent = tostring(value or "")
-            local changed = nextContent ~= content
+            local nextTitle = title
+            local nextContent = content
+            if type(value) == "table" then
+                -- Rayfield compatibility: Paragraph:Set({ Title = ..., Content = ... }).
+                if value.Title ~= nil or value.Name ~= nil then
+                    nextTitle = tostring(value.Title or value.Name or "")
+                end
+                if value.Content ~= nil then
+                    nextContent = tostring(value.Content or "")
+                elseif value.Desc ~= nil then
+                    nextContent = tostring(value.Desc or "")
+                end
+            else
+                nextContent = tostring(value or "")
+            end
+            local changed = nextContent ~= content or nextTitle ~= title
+            title = nextTitle
             content = nextContent
-            if title == "" then
+            titleH = title ~= "" and 17 or 0
+            if title ~= "" then
+                self.Name = title
+            else
                 self.Name = content ~= "" and content:sub(1, 24) or "Paragraph"
             end
             contentH = measureWrapped(content, 11, liveContentWidth())
@@ -3707,6 +3732,22 @@ function Elements.Dropdown(win, tab, opts: any)
         if flag then
             Library:_setFlag(win, flag, getFlagValue())
         end
+    end
+    -- Rayfield compatibility: Dropdown:Refresh(list) swaps the option list in
+    -- place and keeps the current selection where it still exists in the list.
+    el.Refresh = function(self, list: { any }, selected: any?)
+        if self._destroyed then
+            return
+        end
+        local keep = selected
+        if keep == nil then
+            if multiple then
+                keep = getSelectedArray()
+            else
+                keep = singleValue
+            end
+        end
+        self:SetOptions(list, keep)
     end
 
     if flag then

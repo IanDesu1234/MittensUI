@@ -2124,9 +2124,55 @@ local function normalizeAsset(icon: any): string
     return text
 end
 
+-- Common Rayfield / Lucide icon names that are not MittensUI keys, mapped to
+-- the closest built-in glyph so legacy tabs and buttons never fall back to ◆.
+local ICON_ALIASES: { [string]: string } = {
+    house = "home",
+    bot = "cpu",
+    ["shopping-cart"] = "package",
+    ["shopping-bag"] = "package",
+    handshake = "link",
+    leaf = "sparkles",
+    sprout = "sparkles",
+    tree = "sparkles",
+    egg = "circle",
+    ["circle-dollar-sign"] = "circle",
+    ["dollar-sign"] = "crown",
+    ["badge-dollar-sign"] = "crown",
+    coins = "crown",
+    layers = "box",
+    shirt = "box",
+    pawprint = "heart",
+    cat = "heart",
+    flame = "fire",
+    pickaxe = "sword",
+    keyround = "key",
+    ["log-out"] = "link",
+    ["arrow-right"] = "link",
+    ["panel-top"] = "menu",
+    ["circle-help"] = "info",
+    ["message-circle"] = "globe",
+    settings2 = "settings",
+    user2 = "user",
+    users2 = "users",
+    ["file-text"] = "file",
+    ["folder-open"] = "folder",
+    ["refresh-cw"] = "refresh",
+    ["rotate-cw"] = "refresh",
+    ["trash-2"] = "trash",
+    ["edit-3"] = "edit",
+    ["slash"] = "close",
+    ["x-circle"] = "close",
+    ["check-circle"] = "check",
+    ["map-pin"] = "globe",
+    ["badge"] = "star",
+}
+
 local function glyphFor(icon: any): string
     if type(icon) == "string" and icon ~= "" then
-        local found = ICON_GLYPHS[icon] or ICON_GLYPHS[icon:lower()]
+        local lower = icon:lower()
+        local mapped = ICON_ALIASES[icon] or ICON_ALIASES[lower] or lower
+        local found = ICON_GLYPHS[mapped] or ICON_GLYPHS[lower]
         if found then
             return found
         end
@@ -3657,7 +3703,16 @@ function Library:_setFlag(win: any, flag: string?, value: any)
         win._flags[flag] = value
     end
     if win == nil or self:_isPrimaryWindow(win) then
-        self.Flags[flag] = value
+        -- Rayfield compatibility: the primary Library.Flags mirror holds the
+        -- element itself, so `Library.Flags[flag].CurrentValue` reads live.
+        local el = self._elementsByFlag[flag]
+        if el ~= nil and not el._destroyed then
+            el._flagMirror = true
+            el.CurrentValue = value
+            self.Flags[flag] = el
+        else
+            self.Flags[flag] = value
+        end
     end
 end
 
@@ -3666,6 +3721,7 @@ function Library:_registerFlag(win: any, el: any)
     if flag == nil then
         return
     end
+    el._flagMirror = true
     if win then
         if type(win._elementsByFlag) ~= "table" then
             win._elementsByFlag = {}
@@ -3674,6 +3730,14 @@ function Library:_registerFlag(win: any, el: any)
     end
     if win == nil or self:_isPrimaryWindow(win) then
         self._elementsByFlag[flag] = el
+        local current = nil
+        if win and type(win._flags) == "table" then
+            current = win._flags[flag]
+        end
+        if current ~= nil then
+            el.CurrentValue = current
+        end
+        self.Flags[flag] = el
     end
 end
 
@@ -3686,6 +3750,9 @@ function Library:_unregisterFlag(win: any, flag: any, el: any)
     end
     if self._elementsByFlag[flag] == el then
         self._elementsByFlag[flag] = nil
+    end
+    if self.Flags[flag] == el then
+        self.Flags[flag] = nil
     end
 end
 
@@ -3706,7 +3773,13 @@ function Library:_reprimaryWindow()
     if type(win._elementsByFlag) == "table" then
         for flag, el in pairs(win._elementsByFlag) do
             if not el._destroyed then
+                el._flagMirror = true
+                local current = type(win._flags) == "table" and win._flags[flag] or nil
+                if current ~= nil then
+                    el.CurrentValue = current
+                end
                 self._elementsByFlag[flag] = el
+                self.Flags[flag] = el
             end
         end
     end
@@ -3734,10 +3807,13 @@ function Library:_takeSnapshot(win: any): any
         Subtabs = {},
     }
     local flagSource = self.Flags
-    if win and not self:_isPrimaryWindow(win) and type(win._flags) == "table" then
+    if win and type(win._flags) == "table" then
         flagSource = win._flags
     end
     for flag, value in pairs(flagSource) do
+        if type(value) == "table" and value._flagMirror then
+            value = value.CurrentValue
+        end
         local encoded = serializeValue(value)
         if encoded ~= nil then
             snapshot.Flags[flag] = encoded
@@ -8232,22 +8308,24 @@ function Elements.Paragraph(win, tab, opts: any)
     end
     local contentH = measureWrapped(content, 11, liveContentWidth())
     local y = padTop
-    local titleLabel = nil
+    -- Title label is always built (hidden while empty) so Rayfield-style
+    -- Paragraph:Set({ Title = ..., Content = ... }) can add a title later.
+    local titleLabel = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(padLeft, padTop),
+        Size = UDim2.new(1, -(padLeft + padRight), 0, titleH),
+        BackgroundTransparency = 1,
+        Text = title,
+        Visible = title ~= "",
+        FontFace = FONT_BOLD,
+        TextSize = 12,
+        TextColor3 = theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 7,
+    }, card)
+    win:_bind(titleLabel, "TextColor3", "Text")
     if title ~= "" then
-        titleLabel = win:_new("TextLabel", {
-            Position = UDim2.fromOffset(padLeft, y),
-            Size = UDim2.new(1, -(padLeft + padRight), 0, titleH),
-            BackgroundTransparency = 1,
-            Text = title,
-            FontFace = FONT_BOLD,
-            TextSize = 12,
-            TextColor3 = theme.Text,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextYAlignment = Enum.TextYAlignment.Center,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 7,
-        }, card)
-        win:_bind(titleLabel, "TextColor3", "Text")
         y += titleH + gap
     end
     local contentLabel = win:_new("TextLabel", {
@@ -8286,7 +8364,12 @@ function Elements.Paragraph(win, tab, opts: any)
     local el: any
     local function layoutParagraph()
         local hasDesc = descriptionText ~= ""
-        local bodyH = padTop + titleH + ((titleH > 0 and contentH > 0) and gap or 0) + contentH + padBottom
+        local hasTitle = titleH > 0
+        titleLabel.Visible = hasTitle
+        titleLabel.Text = title
+        titleLabel.Size = UDim2.new(1, -(padLeft + padRight), 0, titleH)
+        contentLabel.Position = UDim2.fromOffset(padLeft, padTop + (hasTitle and (titleH + gap) or 0))
+        local bodyH = padTop + titleH + ((hasTitle and contentH > 0) and gap or 0) + contentH + padBottom
         contentLabel.Size = UDim2.new(1, -(padLeft + padRight), 0, contentH)
         descLabel.Visible = hasDesc
         if hasDesc then
@@ -8305,14 +8388,32 @@ function Elements.Paragraph(win, tab, opts: any)
             descriptionText = hasDesc and text or ""
             layoutParagraph()
         end,
-        Set = function(self, value: string)
+        Set = function(self, value: any)
             if self._destroyed then
                 return
             end
-            local nextContent = tostring(value or "")
-            local changed = nextContent ~= content
+            local nextTitle = title
+            local nextContent = content
+            if type(value) == "table" then
+                -- Rayfield compatibility: Paragraph:Set({ Title = ..., Content = ... }).
+                if value.Title ~= nil or value.Name ~= nil then
+                    nextTitle = tostring(value.Title or value.Name or "")
+                end
+                if value.Content ~= nil then
+                    nextContent = tostring(value.Content or "")
+                elseif value.Desc ~= nil then
+                    nextContent = tostring(value.Desc or "")
+                end
+            else
+                nextContent = tostring(value or "")
+            end
+            local changed = nextContent ~= content or nextTitle ~= title
+            title = nextTitle
             content = nextContent
-            if title == "" then
+            titleH = title ~= "" and 17 or 0
+            if title ~= "" then
+                self.Name = title
+            else
                 self.Name = content ~= "" and content:sub(1, 24) or "Paragraph"
             end
             contentH = measureWrapped(content, 11, liveContentWidth())
@@ -11204,6 +11305,22 @@ function Elements.Dropdown(win, tab, opts: any)
         if flag then
             Library:_setFlag(win, flag, getFlagValue())
         end
+    end
+    -- Rayfield compatibility: Dropdown:Refresh(list) swaps the option list in
+    -- place and keeps the current selection where it still exists in the list.
+    el.Refresh = function(self, list: { any }, selected: any?)
+        if self._destroyed then
+            return
+        end
+        local keep = selected
+        if keep == nil then
+            if multiple then
+                keep = getSelectedArray()
+            else
+                keep = singleValue
+            end
+        end
+        self:SetOptions(list, keep)
     end
 
     if flag then
@@ -16990,7 +17107,8 @@ export type WindowOptions = {
     LoadingTitle: string?,
     LoadingSubtitle: string?,
     Subtitle: string?,
-    ToggleKeybind: EnumItem?,
+    ToggleKeybind: (EnumItem | string)?,
+    ToggleUIKeybind: (EnumItem | string)?,
     SecureMode: boolean?,
     Theme: (string | { [string]: any })?,
     SidebarFilter: boolean?,
@@ -17012,8 +17130,29 @@ function Library:CreateWindow(options: WindowOptions?)
     local icon = options.Icon or "zap"
     local loadingTitle = tostring(options.LoadingTitle or name)
     local loadingSubtitle = tostring(options.LoadingSubtitle or "OllieUI")
-    local toggleKey = options.ToggleKeybind
-    if typeof(toggleKey) ~= "EnumItem" or toggleKey.EnumType ~= Enum.KeyCode then
+    -- Rayfield compatibility: ToggleKeybind (and its ToggleUIKeybind alias) may
+    -- arrive as a KeyCode EnumItem or as the key's name ("H", "RightShift").
+    local function resolveToggleKey(raw: any): any
+        if typeof(raw) == "EnumItem" and raw.EnumType == Enum.KeyCode then
+            return raw
+        end
+        if type(raw) == "string" and raw ~= "" then
+            local name = raw
+            if #name == 1 then
+                name = string.upper(name)
+            end
+            local enumLib: any = Enum.KeyCode
+            local okEnum, code = pcall(function()
+                return enumLib[name]
+            end)
+            if okEnum and typeof(code) == "EnumItem" then
+                return code
+            end
+        end
+        return nil
+    end
+    local toggleKey = resolveToggleKey(options.ToggleKeybind) or resolveToggleKey(options.ToggleUIKeybind)
+    if toggleKey == nil then
         toggleKey = Enum.KeyCode.RightShift
     end
     if options.SecureMode ~= nil then
@@ -20739,7 +20878,11 @@ function Window:GetFlag(flag: string): any
         return self._flags[flag]
     end
     if Library:_isPrimaryWindow(self) then
-        return Library.Flags[flag]
+        local mirrored = Library.Flags[flag]
+        if type(mirrored) == "table" and mirrored._flagMirror then
+            return mirrored.CurrentValue
+        end
+        return mirrored
     end
     return nil
 end
@@ -20764,7 +20907,11 @@ function Window:GetFlags(): { [string]: any }
     if Library:_isPrimaryWindow(self) then
         for flag, value in pairs(Library.Flags) do
             if out[flag] == nil then
-                out[flag] = value
+                if type(value) == "table" and value._flagMirror then
+                    out[flag] = value.CurrentValue
+                else
+                    out[flag] = value
+                end
             end
         end
     end

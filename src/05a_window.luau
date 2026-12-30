@@ -32,7 +32,8 @@ export type WindowOptions = {
     LoadingTitle: string?,
     LoadingSubtitle: string?,
     Subtitle: string?,
-    ToggleKeybind: EnumItem?,
+    ToggleKeybind: (EnumItem | string)?,
+    ToggleUIKeybind: (EnumItem | string)?,
     SecureMode: boolean?,
     Theme: (string | { [string]: any })?,
     SidebarFilter: boolean?,
@@ -54,8 +55,29 @@ function Library:CreateWindow(options: WindowOptions?)
     local icon = options.Icon or "zap"
     local loadingTitle = tostring(options.LoadingTitle or name)
     local loadingSubtitle = tostring(options.LoadingSubtitle or "OllieUI")
-    local toggleKey = options.ToggleKeybind
-    if typeof(toggleKey) ~= "EnumItem" or toggleKey.EnumType ~= Enum.KeyCode then
+    -- Rayfield compatibility: ToggleKeybind (and its ToggleUIKeybind alias) may
+    -- arrive as a KeyCode EnumItem or as the key's name ("H", "RightShift").
+    local function resolveToggleKey(raw: any): any
+        if typeof(raw) == "EnumItem" and raw.EnumType == Enum.KeyCode then
+            return raw
+        end
+        if type(raw) == "string" and raw ~= "" then
+            local name = raw
+            if #name == 1 then
+                name = string.upper(name)
+            end
+            local enumLib: any = Enum.KeyCode
+            local okEnum, code = pcall(function()
+                return enumLib[name]
+            end)
+            if okEnum and typeof(code) == "EnumItem" then
+                return code
+            end
+        end
+        return nil
+    end
+    local toggleKey = resolveToggleKey(options.ToggleKeybind) or resolveToggleKey(options.ToggleUIKeybind)
+    if toggleKey == nil then
         toggleKey = Enum.KeyCode.RightShift
     end
     if options.SecureMode ~= nil then

@@ -412,9 +412,55 @@ local function normalizeAsset(icon: any): string
     return text
 end
 
+-- Common Rayfield / Lucide icon names that are not MittensUI keys, mapped to
+-- the closest built-in glyph so legacy tabs and buttons never fall back to ◆.
+local ICON_ALIASES: { [string]: string } = {
+    house = "home",
+    bot = "cpu",
+    ["shopping-cart"] = "package",
+    ["shopping-bag"] = "package",
+    handshake = "link",
+    leaf = "sparkles",
+    sprout = "sparkles",
+    tree = "sparkles",
+    egg = "circle",
+    ["circle-dollar-sign"] = "circle",
+    ["dollar-sign"] = "crown",
+    ["badge-dollar-sign"] = "crown",
+    coins = "crown",
+    layers = "box",
+    shirt = "box",
+    pawprint = "heart",
+    cat = "heart",
+    flame = "fire",
+    pickaxe = "sword",
+    keyround = "key",
+    ["log-out"] = "link",
+    ["arrow-right"] = "link",
+    ["panel-top"] = "menu",
+    ["circle-help"] = "info",
+    ["message-circle"] = "globe",
+    settings2 = "settings",
+    user2 = "user",
+    users2 = "users",
+    ["file-text"] = "file",
+    ["folder-open"] = "folder",
+    ["refresh-cw"] = "refresh",
+    ["rotate-cw"] = "refresh",
+    ["trash-2"] = "trash",
+    ["edit-3"] = "edit",
+    ["slash"] = "close",
+    ["x-circle"] = "close",
+    ["check-circle"] = "check",
+    ["map-pin"] = "globe",
+    ["badge"] = "star",
+}
+
 local function glyphFor(icon: any): string
     if type(icon) == "string" and icon ~= "" then
-        local found = ICON_GLYPHS[icon] or ICON_GLYPHS[icon:lower()]
+        local lower = icon:lower()
+        local mapped = ICON_ALIASES[icon] or ICON_ALIASES[lower] or lower
+        local found = ICON_GLYPHS[mapped] or ICON_GLYPHS[lower]
         if found then
             return found
         end

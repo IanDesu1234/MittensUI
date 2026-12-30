@@ -888,7 +888,11 @@ function Window:GetFlag(flag: string): any
         return self._flags[flag]
     end
     if Library:_isPrimaryWindow(self) then
-        return Library.Flags[flag]
+        local mirrored = Library.Flags[flag]
+        if type(mirrored) == "table" and mirrored._flagMirror then
+            return mirrored.CurrentValue
+        end
+        return mirrored
     end
     return nil
 end
@@ -913,7 +917,11 @@ function Window:GetFlags(): { [string]: any }
     if Library:_isPrimaryWindow(self) then
         for flag, value in pairs(Library.Flags) do
             if out[flag] == nil then
-                out[flag] = value
+                if type(value) == "table" and value._flagMirror then
+                    out[flag] = value.CurrentValue
+                else
+                    out[flag] = value
+                end
             end
         end
     end
