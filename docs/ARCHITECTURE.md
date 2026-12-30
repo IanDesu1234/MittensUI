@@ -50,14 +50,23 @@ State:
 - `indicator` — 2 px accent hairline shown while dragging.
 - `_tweens[target]` — per-target tween bookkeeping; a new placement cancels
   the previous tween before starting the next.
+- `_order` — cards in creation order, used by the height-aware auto pack.
+- `_userArranged` — set by drag, `MoveCard`, or `ApplyLayout`; locks the
+  layout so auto packing never overrides a manual or saved arrangement.
+- `_autoPackToken` — cancels a pending auto-pack when the layout is touched.
 
 Geometry (`ColumnLayout:_metrics`):
 - Scroll width minus 36 px of gutters, split into 2 columns; 3 columns when
   the inner width reaches `COLUMN_3_MIN_WIDTH = 820`.
 - `CARD_GAP = 12`, `CARD_HEADER_HEIGHT = 38`, `CARD_PAD_X = 8`,
   `CARD_PAD_BOTTOM = 8`, `CARD_PLACEHOLDER_HEIGHT = 44`.
-- Column switch (`_rebalance`) flattens column-major and redeals round-robin
-  so reading order survives a 2↔3 transition.
+- Untouched layouts place cards greedily by measured height (`_assignColumns`);
+  because body heights arrive one frame after `AddCard`, `_scheduleAutoPack`
+  re-packs once at 60 ms on the live heights (Settings: Theme Editor 1007 px
+  left, Configuration + Interface 1078 px right instead of a 1366 px canvas).
+- Any drag, `MoveCard`, or `ApplyLayout` marks the layout user-arranged; from
+  then on column switches (`_rebalance`) flatten column-major and redeal
+  round-robin so reading order survives a 2↔3 transition.
 - Card height is measured live from the card body (`card:_layoutHeight()`),
   so collapse, element add/remove, and wrapped labels relayout correctly.
 
@@ -68,6 +77,8 @@ Key methods:
   changes such as text wrap or element add).
 - `AddCard` / `RemoveCard` / `InsertCard` / `MoveCard` — structural edits;
   `MoveCard` is the same path drag-and-drop ends on.
+- `_scheduleAutoPack` / `_autoPack` — one-shot measured-height packing for
+  untouched layouts; skipped after drag, `MoveCard`, or `ApplyLayout`.
 - `DropTarget(px, py)` — nearest column centre + insertion index + hairline Y.
 - `ShowIndicator` / `HideIndicator` — drag feedback.
 - `ApplyLayout(cols)` — restores ordered card IDs per column; cards not in

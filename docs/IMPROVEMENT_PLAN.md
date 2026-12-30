@@ -15,6 +15,14 @@ log in `docs/ARCHITECTURE.md` (theme editor sync, config round-trip, favorites, 
 
 ## Status log
 
+- **Stage 7 — done** (this commit): rendered-interface review across Dashboard, Settings,
+  Favorites, Search, collapsed cards, floating panel, and compact 667 px viewport. Fixes:
+  card header action slots now claim 24 px slots from the right edge inward (star and
+  pop-out no longer clipped at `xOffset`); untouched column layouts pack on measured card
+  heights once after build (`_scheduleAutoPack` / `_autoPack`), balancing Settings to
+  1007 px vs 1078 px (was 1366 px) and Overview to 350 px vs 476 px (was 621 px). Docs:
+  `ARCHITECTURE.md` §1, `TESTING.md`. Compile gate clean; live regressions: Stage 6 138/0,
+  Stage 5B 83/0, Stage 5A 55/0, Stage 4E 40/0, Stage 4C 79/0, Stage 4A 75/0.
 - **Stage 2 — done** (`2255b48`): tokens (`Library.Tokens`), refined palettes, contrast-aware theme
   engine, validation/clamping, theme state import/export primitives. Live harness: 61 pass / 0 fail.
 - **Stage 4A — done** (this commit): seven new elements in `src/04b_elements_stage4.luau`
@@ -443,3 +451,15 @@ existing public API; new options are additive and default to current behavior.
   favorite registry, and `FloatingPanel` bypassing `win:_viewportSize()`. Regressions re-run after
   the fixes: Stage 5C 89/0, Stage 5B 83/0, Stage 5A 55/0, Stage 4E 40/0. Harness usage and
   coverage matrix documented in `docs/TESTING.md`.
+- **Stage 7:** live visual review at `1280×649` (real viewport) of Dashboard/Overview,
+  Settings (Theme Editor, Configuration, Interface), Favorites, Search results with
+  highlight, collapsed cards, floating Session panel, and the compact `667×375` viewport.
+  Fixes: card header actions claim slots from the right edge inward (`claimHeaderSlot`),
+  ending the 14 px clipping of the pop-out button; untouched column layouts re-pack on
+  measured heights after build (`_assignColumns`, `_scheduleAutoPack`, `_autoPack`), with
+  drag, `MoveCard`, and `ApplyLayout` locking manual/saved placement. Result: Settings
+  columns 1007 px vs 1078 px (was 1007 vs 1366), Overview columns 350 px vs 476 px (was
+  621 vs 205). Favorited stars paint Accent (`4E84FF`) from construction. Compile gate
+  clean (`MittensUI.luau`, `Example.luau`); live regressions: Stage 6 138/0, Stage 5B
+  83/0, Stage 5A 55/0, Stage 4E 40/0, Stage 4C 79/0, Stage 4A 75/0. Docs updated:
+  `ARCHITECTURE.md` §1, `TESTING.md`.

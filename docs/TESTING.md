@@ -84,10 +84,28 @@ and stub `win._viewportSize` where a fixed viewport is needed.
   window fit and responsive logic) with camera fallback, so resize/snap/clamp follow viewport
   overrides and screen changes consistently.
 
+## Stage 7 visual review
+
+`visual_review.luau` (not a repo harness; run from Real's workspace) builds a representative
+window at the live viewport (`1280×649` in this client), forces `win._viewportSize` to the
+measured screen size, and exercises Dashboard/Overview, Settings, Favorites, Search,
+collapsed cards, the floating Session panel, and a `667×375` compact viewport.
+
+- Fixed card header geometry: pop-out/star/collapse buttons now claim 24 px slots from the
+  right edge inward, so all three sit inside the card instead of the pop-out clipping 14 px.
+- Fixed untouched layouts arriving round-robin with unmeasured (0 px) heights: columns
+  now re-pack once on measured heights 60 ms after build; manual drags and saved layouts
+  lock their arrangement.
+- Confirmed rendered states: Settings columns 1007 px / 1078 px (was 1366 px tall),
+  Overview 350 px / 476 px (was 621 px), Favorites shows both starred cards with live
+  controls, Search shows the `Appearance` card with `UI Scale` outlined in Accent, the
+  floating Session panel docks from its top-right button, and the compact sidebar rail
+  renders all icons at 667 px.
+
 ## Latest live run
 
-- `STAGE6 RESULT pass=138 fail=0`
-- Regressions after Stage 6 library fixes: Stage 5C `89/0`, Stage 5B `83/0`, Stage 5A `55/0`,
-  Stage 4E `40/0`.
+- Stage 6 acceptance: `STAGE6 RESULT pass=138 fail=0`
+- Stage 7 visual review + measured-height auto-pack regressions:
+  Stage 5B `83/0`, Stage 5A `55/0`, Stage 4E `40/0`, Stage 4C `79/0`, Stage 4A `75/0`.
 - Compile gate: `MittensUI.luau` and `Example.luau` compile clean with
   `lune run tools/compile_check.luau`.

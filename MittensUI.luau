@@ -3947,6 +3947,9 @@ function ColumnLayout.new(win: any, scroll: ScrollingFrame)
         indicator = indicator,
         cols = { {}, {}, {} },
         colCount = 2,
+        _order = {},
+        _userArranged = false,
+        _autoPackToken = 0,
         _tweens = {},
         _relayoutQueued = false,
         _dragging = nil,
@@ -3995,20 +3998,130 @@ function ColumnLayout:_colHeight(ci: number): number
     return total
 end
 
+-- Greedy height-aware deal used until the user arranges the layout by hand.
+-- Column count changes keep creation order; manual layouts keep column-major order.
+function ColumnLayout:_assignColumns(cards: { any }, count: number): { { any } }
+    local fresh: { { any } } = { {}, {}, {} }
+    if self._userArranged then
+        for i, card in ipairs(cards) do
+            local ci = ((i - 1) % count) + 1
+            table.insert(fresh[ci], card)
+        end
+        return fresh
+    end
+    local heights: { [number]: number } = {}
+    for ci = 1, count do
+        heights[ci] = 0
+    end
+    for _, card in ipairs(cards) do
+        local target, best = 1, math.huge
+        for ci = 1, count do
+            if heights[ci] < best then
+                best = heights[ci]
+                target = ci
+            end
+        end
+        table.insert(fresh[target], card)
+        heights[target] += (card._floating and CARD_PLACEHOLDER_HEIGHT or card:_layoutHeight()) + CARD_GAP
+    end
+    return fresh
+end
+
 function ColumnLayout:_rebalance(count: number)
     local flat: { any } = {}
-    for ci = 1, self.colCount do
-        for _, card in ipairs(self.cols[ci]) do
+    if self._userArranged then
+        for ci = 1, 3 do
+            for _, card in ipairs(self.cols[ci] or {}) do
+                flat[#flat + 1] = card
+            end
+        end
+    else
+        local seen: { [any]: boolean } = {}
+        for _, card in ipairs(self._order) do
+            if not card._destroyed and self:_find(card) then
+                seen[card] = true
+                flat[#flat + 1] = card
+            end
+        end
+        for ci = 1, 3 do
+            for _, card in ipairs(self.cols[ci] or {}) do
+                if not seen[card] then
+                    seen[card] = true
+                    flat[#flat + 1] = card
+                end
+            end
+        end
+    end
+    self.colCount = count
+    self.cols = self:_assignColumns(flat, count)
+end
+
+function ColumnLayout:_markUserArranged()
+    self._userArranged = true
+    self._autoPackToken += 1
+end
+
+-- Body heights are measured asynchronously, so cards added in one builder pass
+-- all report height 0 when AddCard runs and land round-robin (1,2,1,2). Re-pack
+-- once after the first frames so the columns balance on measured heights.
+-- Any drag, MoveCard or ApplyLayout cancels the pending pass.
+function ColumnLayout:_scheduleAutoPack()
+    if self._userArranged or self.win.Destroyed then
+        return
+    end
+    self._autoPackToken += 1
+    local token = self._autoPackToken
+    task.delay(0.06, function()
+        if self.win.Destroyed or self._userArranged or token ~= self._autoPackToken or self._dragging then
+            return
+        end
+        self:_autoPack()
+    end)
+end
+
+function ColumnLayout:_autoPack()
+    if self._userArranged or self.win.Destroyed then
+        return
+    end
+    local flat: { any } = {}
+    local seen: { [any]: boolean } = {}
+    for _, card in ipairs(self._order) do
+        if not card._destroyed and self:_find(card) then
+            seen[card] = true
             flat[#flat + 1] = card
         end
     end
-    -- Flatten column-major then redeal round-robin so reading order survives.
-    self.cols = { {}, {}, {} }
-    self.colCount = count
-    for i, card in ipairs(flat) do
-        local ci = ((i - 1) % count) + 1
-        table.insert(self.cols[ci], card)
+    for ci = 1, 3 do
+        for _, card in ipairs(self.cols[ci] or {}) do
+            if not seen[card] and not card._destroyed then
+                seen[card] = true
+                flat[#flat + 1] = card
+            end
+        end
     end
+    local fresh = self:_assignColumns(flat, self.colCount)
+    local changed = false
+    for ci = 1, 3 do
+        local a, b = self.cols[ci] or {}, fresh[ci] or {}
+        if #a ~= #b then
+            changed = true
+        else
+            for i = 1, #a do
+                if a[i] ~= b[i] then
+                    changed = true
+                    break
+                end
+            end
+        end
+        if changed then
+            break
+        end
+    end
+    if not changed then
+        return
+    end
+    self.cols = fresh
+    self:Relayout(true)
 end
 
 function ColumnLayout:_shortestColumn(): number
@@ -4103,6 +4216,11 @@ function ColumnLayout:AddCard(card: any, ci: number?, index: number?)
     if card._placeholder then
         card._placeholder.Parent = self.layer
     end
+    self._order[#self._order + 1] = card
+    local explicit = ci ~= nil or index ~= nil
+    if explicit then
+        self:_markUserArranged()
+    end
     local col = ci or self:_shortestColumn()
     col = math.clamp(col, 1, 3)
     self.cols[col] = self.cols[col] or {}
@@ -4112,6 +4230,9 @@ function ColumnLayout:AddCard(card: any, ci: number?, index: number?)
         table.insert(self.cols[col], card)
     end
     self:Relayout(true)
+    if not explicit then
+        self:_scheduleAutoPack()
+    end
 end
 
 function ColumnLayout:RemoveCard(card: any, silent: boolean?)
@@ -4120,6 +4241,13 @@ function ColumnLayout:RemoveCard(card: any, silent: boolean?)
         for i = #list, 1, -1 do
             if list[i] == card then
                 table.remove(list, i)
+            end
+        end
+    end
+    if card._destroyed then
+        for i = #self._order, 1, -1 do
+            if self._order[i] == card then
+                table.remove(self._order, i)
             end
         end
     end
@@ -4138,6 +4266,7 @@ function ColumnLayout:InsertCard(card: any, ci: number, index: number)
 end
 
 function ColumnLayout:MoveCard(card: any, ci: number, index: number)
+    self:_markUserArranged()
     self:RemoveCard(card, true)
     self:InsertCard(card, ci, index)
     self:Relayout(true)
@@ -4185,6 +4314,7 @@ function ColumnLayout:ApplyLayout(cols: any)
     if type(cols) ~= "table" then
         return
     end
+    self:_markUserArranged()
     local byId: { [string]: any } = {}
     local all: { any } = {}
     for ci = 1, self.colCount do
@@ -4435,8 +4565,24 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         return btn, obj, isText
     end
 
+    -- Header actions claim slots from the right edge inward: the rightmost button
+    -- ends 10 px inside the card, each earlier slot sits 28 px left. A fixed
+    -- xOffset for the pop-out button hung 14 px past the frame and was clipped away.
+    local headerCursor = -10
+    local function claimHeaderSlot(): number
+        local x = headerCursor - 24
+        headerCursor = x - 4
+        return x
+    end
+    local hasCollapse = card._collapsible
+    local hasStar = card._isUserTab and opts.Favorite ~= false
+    local hasPop = card._isUserTab
+    local slotPop = hasPop and claimHeaderSlot() or -34
+    local slotStar = hasStar and claimHeaderSlot() or -34
+    local slotCollapse = hasCollapse and claimHeaderSlot() or -34
+
     -- Collapse / expand arrow ------------------------------------------------------
-    if card._collapsible then
+    if hasCollapse then
         local function paintCollapse(hovered: boolean)
             local collapsed = card._collapsed
             if card._collapseIsText then
@@ -4450,7 +4596,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
             paintIcon(card._collapseObj, card._collapseIsText, hovered and themeColor("Text") or themeColor("SubText"))
             card._collapseBtn.BackgroundTransparency = hovered and 0.55 or 1
         end
-        local collapseBtn, collapseObj, collapseIsText = makeHeaderButton("chevron-down", -60, function()
+        local collapseBtn, collapseObj, collapseIsText = makeHeaderButton("chevron-down", slotCollapse, function()
             card:SetCollapsed(not card._collapsed)
         end)
         card._collapseBtn, card._collapseObj, card._collapseIsText = collapseBtn, collapseObj, collapseIsText
@@ -4465,13 +4611,13 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     end
 
     -- Favorite star ----------------------------------------------------------------
-    if card._isUserTab and opts.Favorite ~= false then
+    if hasStar then
         local function paintStar(hovered: boolean)
             local on = card._favorite
             paintIcon(card._starObj, card._starIsText, on and themeColor("Accent") or (hovered and themeColor("Text") or themeColor("SubText")))
             card._starBtn.BackgroundTransparency = hovered and 0.55 or 1
         end
-        local starBtn, starObj, starIsText = makeHeaderButton("star", -34, function()
+        local starBtn, starObj, starIsText = makeHeaderButton("star", slotStar, function()
             card:SetFavorite(not card._favorite)
         end)
         card._starBtn, card._starObj, card._starIsText = starBtn, starObj, starIsText
@@ -4486,12 +4632,12 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     end
 
     -- Pop-out ----------------------------------------------------------------------
-    if card._isUserTab then
+    if hasPop then
         local function paintPop(hovered: boolean)
             paintIcon(card._popObj, card._popIsText, hovered and themeColor("Text") or themeColor("SubText"))
             card._popBtn.BackgroundTransparency = hovered and 0.55 or 1
         end
-        local popBtn, popObj, popIsText = makeHeaderButton("package", -10, function()
+        local popBtn, popObj, popIsText = makeHeaderButton("package", slotPop, function()
             if card._floating then
                 card:SetFloating(false)
             else
@@ -4608,6 +4754,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
             return
         end
         card._dragOrigin = { ci = ci, idx = idx, layout = layout }
+        layout:_markUserArranged()
         table.remove(layout.cols[ci], idx)
         layout:Relayout(true)
         card._dragging = true
