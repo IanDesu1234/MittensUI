@@ -2302,21 +2302,12 @@ function Library:_notifCreate(options: any, explicitId: string?): any
         end
         local colorKey, iconKey = lib:_notifStyle(rec.Type)
         rec._colorKey = colorKey
-        local t = lib._theme
-        local color = t[colorKey] or t.Accent
-        if rec._accentBar and rec._accentBar.Parent then
-            rec._accentBar.BackgroundColor3 = color
+        if rec._applyAccent then
+            rec._applyAccent()
         end
         local iconObj = rec._iconObj
-        if iconObj and iconObj.Parent then
-            if rec._iconIsText then
-                iconObj.TextColor3 = color
-            else
-                iconObj.ImageColor3 = color
-            end
-            if not rec._customIcon and iconObj:IsA("TextLabel") then
-                iconObj.Text = ICON_GLYPHS[iconKey] or iconObj.Text
-            end
+        if iconObj and iconObj.Parent and not rec._customIcon and iconObj:IsA("TextLabel") then
+            iconObj.Text = ICON_GLYPHS[iconKey] or iconObj.Text
         end
     end
     return rec
@@ -2356,7 +2347,7 @@ function Library:_notifMount(rec: any)
     local BODY_BOTTOM = 13
     local TITLE_H = 18
     local BODY_GAP = 3
-    local leftPad = 46
+    local leftPad = 52
 
     local title = rec.Title
     local content = rec.Content
@@ -2378,7 +2369,7 @@ function Library:_notifMount(rec: any)
         Size = UDim2.new(1, 0, 0, 0),
         Position = UDim2.fromOffset(330, 0),
         BackgroundColor3 = theme.Elevated,
-        BackgroundTransparency = math.min(ELEVATED_TRANSPARENCY or 0.15, 0.08),
+        BackgroundTransparency = 0.04,
         BorderSizePixel = 0,
         ZIndex = 402,
         ClipsDescendants = false,
@@ -2386,22 +2377,80 @@ function Library:_notifMount(rec: any)
     lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, card)
     local cardStroke = lib:_new("UIStroke", {
         Thickness = 1,
-        Color = theme.Stroke,
-        Transparency = 0.55,
+        Color = typeColor:Lerp(theme.Stroke, 0.35),
+        Transparency = 0.30,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, card)
     bind(card, "BackgroundColor3", "Elevated")
-    bind(cardStroke, "Color", "Stroke")
+
+    -- Type-coloured wash: top-left glow that fades to the elevated surface.
+    local wash = lib:_new("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = typeColor,
+        BackgroundTransparency = 0,
+        BorderSizePixel = 0,
+        ZIndex = 402,
+        Active = false,
+    }, card)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CARD) }, wash)
+    lib:_new("UIGradient", {
+        Rotation = 18,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.80),
+            NumberSequenceKeypoint.new(0.45, 0.92),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, wash)
+
+    -- Top edge accent hairline, fading at both ends.
+    local topStrip = lib:_new("Frame", {
+        Position = UDim2.new(0, 12, 0, 0),
+        Size = UDim2.new(1, -24, 0, 2),
+        BackgroundColor3 = typeColor,
+        BorderSizePixel = 0,
+        ZIndex = 404,
+    }, card)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, 1) }, topStrip)
+    local topGrad = lib:_new("UIGradient", {
+        Color = ColorSequence.new(typeColor, typeColor:Lerp(Color3.new(1, 1, 1), 0.35)),
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(0.22, 0),
+            NumberSequenceKeypoint.new(0.78, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        }),
+    }, topStrip)
 
     local accentBar = lib:_new("Frame", {
-        Size = UDim2.new(0, 3, 1, -18),
+        Size = UDim2.new(0, 4, 1, -18),
         Position = UDim2.fromOffset(9, 9),
         BackgroundColor3 = typeColor,
         BorderSizePixel = 0,
-        ZIndex = 403,
+        ZIndex = 404,
     }, card)
     lib:_new("UICorner", { CornerRadius = UDim.new(0, 2) }, accentBar)
+    local accentGrad = lib:_new("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new(typeColor, typeColor:Lerp(Color3.new(1, 1, 1), 0.35)),
+    }, accentBar)
     rec._accentBar = accentBar
+
+    -- Icon sits inside a type-tinted chip so the accent carries the status.
+    local iconChip = lib:_new("Frame", {
+        Position = UDim2.fromOffset(14, 11),
+        Size = UDim2.fromOffset(30, 30),
+        BackgroundColor3 = typeColor,
+        BackgroundTransparency = 0.82,
+        BorderSizePixel = 0,
+        ZIndex = 404,
+    }, card)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, R_CHIP) }, iconChip)
+    local chipStroke = lib:_new("UIStroke", {
+        Thickness = 1,
+        Color = typeColor,
+        Transparency = 0.55,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, iconChip)
 
     local iconSource = rec.Image
     if iconSource == nil or iconSource == "" then
@@ -2410,12 +2459,12 @@ function Library:_notifMount(rec: any)
     if iconSource == nil or iconSource == "" then
         iconSource = defaultIcon
     end
-    local iconObj, iconIsText = createIcon(lib, card, iconSource, 16, {
-        AnchorPoint = Vector2.new(0, 0),
-        Position = UDim2.fromOffset(21, 12),
-        ZIndex = 404,
+    local iconObj, iconIsText = createIcon(lib, iconChip, iconSource, 16, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        ZIndex = 405,
     })
-    iconObj.ZIndex = 404
+    iconObj.ZIndex = 405
     if iconIsText then
         iconObj.TextColor3 = typeColor
     else
@@ -2472,13 +2521,27 @@ function Library:_notifMount(rec: any)
     rec._contentLabel = contentLabel
     rec._leftPad = leftPad
 
-    local track, fill
-    -- Type color follows theme refreshes and live SetType calls.
-    lib:_listenTheme(notifMaid, function(t)
+    local track, fill, fillGrad, paintAccent
+    local function updateStroke()
+        local t = lib._theme
         local c = t[rec._colorKey] or t.Accent
-        if accentBar and accentBar.Parent then
-            accentBar.BackgroundColor3 = c
+        if cardStroke and cardStroke.Parent then
+            cardStroke.Color = c:Lerp(t.Stroke, rec._hovered and 0.15 or 0.35)
+            cardStroke.Transparency = rec._hovered and 0.05 or 0.30
         end
+    end
+    paintAccent = function(t)
+        t = t or lib._theme
+        local c = t[rec._colorKey] or t.Accent
+        local light = c:Lerp(Color3.new(1, 1, 1), 0.35)
+        local seq = ColorSequence.new(c, light)
+        accentBar.BackgroundColor3 = c
+        accentGrad.Color = seq
+        wash.BackgroundColor3 = c
+        topStrip.BackgroundColor3 = c
+        topGrad.Color = seq
+        iconChip.BackgroundColor3 = c
+        chipStroke.Color = c
         if iconObj and iconObj.Parent then
             if iconIsText then
                 iconObj.TextColor3 = c
@@ -2492,6 +2555,21 @@ function Library:_notifMount(rec: any)
         if fill and fill.Parent then
             fill.BackgroundColor3 = c
         end
+        if fillGrad then
+            fillGrad.Color = seq
+        end
+        updateStroke()
+    end
+    rec._applyAccent = function()
+        paintAccent(lib._theme)
+    end
+    rec._wash = wash
+    rec._topStrip = topStrip
+    rec._iconChip = iconChip
+    rec._chipStroke = chipStroke
+    rec._cardStroke = cardStroke
+    lib:_listenTheme(notifMaid, function(t)
+        paintAccent(t)
     end)
 
     local actionRow = nil
@@ -2550,27 +2628,30 @@ function Library:_notifMount(rec: any)
         end
     end
 
-    -- Progress bar: 2px strip inset at the bottom, tinted at 0.35 transparency.
+    -- Progress bar: 3px strip inset at the bottom, type-tinted with a gradient fill.
     track = lib:_new("Frame", {
         AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, 10, 1, -3),
-        Size = UDim2.new(1, -20, 0, 2),
+        Position = UDim2.new(0, 10, 1, -4),
+        Size = UDim2.new(1, -20, 0, 3),
         BackgroundColor3 = typeColor,
-        BackgroundTransparency = 0.35,
+        BackgroundTransparency = 0.72,
         BorderSizePixel = 0,
-        ZIndex = 404,
+        ZIndex = 405,
         Visible = rec.Indeterminate or type(rec.Progress) == "number",
     }, card)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, 1) }, track)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, 2) }, track)
     fill = lib:_new("Frame", {
         Position = UDim2.fromOffset(0, 0),
         Size = UDim2.new(0, 0, 1, 0),
         BackgroundColor3 = typeColor,
         BackgroundTransparency = 0,
         BorderSizePixel = 0,
-        ZIndex = 405,
+        ZIndex = 406,
     }, track)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, 1) }, fill)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, 2) }, fill)
+    fillGrad = lib:_new("UIGradient", {
+        Color = ColorSequence.new(typeColor, typeColor:Lerp(Color3.new(1, 1, 1), 0.35)),
+    }, fill)
     local indetMaid = Maid.new()
     local function paintProgress()
         if not fill or not fill.Parent then
@@ -2628,8 +2709,8 @@ function Library:_notifMount(rec: any)
     end
 
     local closeBtn = lib:_new("TextButton", {
-        Position = UDim2.new(1, -22, 0, 13),
-        Size = UDim2.fromOffset(12, 12),
+        Position = UDim2.new(1, -30, 0, 8),
+        Size = UDim2.fromOffset(22, 22),
         BackgroundColor3 = theme.ElevatedHover,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -2638,26 +2719,32 @@ function Library:_notifMount(rec: any)
         TextSize = 13,
         TextColor3 = theme.TextMuted,
         AutoButtonColor = false,
-        ZIndex = 405,
+        ZIndex = 406,
     }, card)
+    lib:_new("UICorner", { CornerRadius = UDim.new(0, 5) }, closeBtn)
     bind(closeBtn, "BackgroundColor3", "ElevatedHover")
     bind(closeBtn, "TextColor3", "TextMuted")
     notifMaid:Add(closeBtn.MouseEnter:Connect(function()
+        closeBtn.BackgroundTransparency = 0
         closeBtn.TextColor3 = themeColor("Text")
     end))
     notifMaid:Add(closeBtn.MouseLeave:Connect(function()
+        closeBtn.BackgroundTransparency = 1
         closeBtn.TextColor3 = themeColor("TextMuted")
     end))
     notifMaid:Add(closeBtn.MouseButton1Click:Connect(function()
         rec:_dismissImpl()
     end))
+    rec._closeBtn = closeBtn
 
-    -- Hover pauses the auto-dismiss countdown.
+    -- Hover pauses the auto-dismiss countdown and brightens the tinted border.
     notifMaid:Add(card.MouseEnter:Connect(function()
         rec._hovered = true
+        updateStroke()
     end))
     notifMaid:Add(card.MouseLeave:Connect(function()
         rec._hovered = false
+        updateStroke()
     end))
 
     local function measureContent(text: string): number
@@ -2750,6 +2837,9 @@ function Library:_notifMount(rec: any)
 
     rec.Holder = holder
     rec.Card = card
+    rec._track = track
+    rec._fill = fill
+    rec._fillGrad = fillGrad
     rec._mounted = true
     rec._alive = true
     table.insert(lib._notifActive, rec)

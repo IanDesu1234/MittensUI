@@ -284,13 +284,13 @@ Every interactive control has a hover state, a press state where it is a button/
 
 ### 7.2 Notifications (toasts)
 
-- Card width 320 (`NOTIFY_WIDTH`), `Elevated`, `R_PANEL`, hairline, shadow offset; stack gap 8 px, right/top edge 16 px.
-- Top-right of screen, above the UI; stacking order newest on top; slide-in from right `Quart Out 0.35 s`, slide-out `Quart In 0.22 s`.
-- Left icon: 30 px resolved icon or glyph, tinted per notification style/icon; title 13 px bold `Text`, content 12 px `SubText` wrapped, clamped height; toasts without content drop the content block and shrink to title + actions + padding; close tile 22×22 top-right with hover wash.
+- Card width 300 (`NOTIFY_WIDTH`), `R_CARD`, `Elevated` at 0.04 transparency; stack gap 8 px, right/top edge 14 px. Type accent layers: a diagonal type-coloured gradient wash fading into the surface, a 2 px top hairline gradient fading at both ends, a 4 px vertical gradient side rail inset 9 px, and a 1 px border tinted 65% toward the type colour (hover brightens it to 0.05 transparency and pauses the timer).
+- Top-right of screen, above the UI; stacking order newest on top; slide-in from right `Quart Out 0.45 s`, slide-out `Quart In 0.35 s`.
+- Left icon sits in a 30×30 type-tinted chip (`R_CHIP`, 0.82 transparency) with a matching tinted stroke; title at x 52, 13 px bold `Text`; content 12 px `SubText` wrapped, clamped height; toasts without content drop the content block and shrink to title + actions + padding; close tile 22×22 top-right with `R_CHIP` hover wash.
 - `Actions`: row of 24 px chips, `R_CHIP`, rest `Interactive`, hover tuned by surface lightness (light themes darken, dark themes lift to `Elevated`), 11 px `FONT_MED` label, padding 10; click runs callback and dismisses.
 - `Duration > 0` auto-dismisses (default 5 s); `Duration <= 0` persists until closed/action. Hovering the card pauses the countdown.
-- `Type` maps to a semantic accent color and default glyph: `info` → `Accent`/`info`, `success` → `Success`/`check`, `warning` → `Warning`/`warning`, `error` → `Danger`/`alert`. The left icon follows the type color; `Icon` or `Image` overrides the glyph.
-- `Progress`: `0..1` renders a 3 px determinate bar in the reserved bottom strip; `true` renders an indeterminate looping fill; `nil`/`false` hides the strip. `SetProgress` updates live.
+- `Type` maps to a semantic accent color and default glyph: `info` → `Accent`/`info`, `success` → `Success`/`check`, `warning` → `Warning`/`warning`, `error` → `Danger`/`alert`. The rail, wash, hairline, icon chip, border, progress track/fill, and glyph all follow the type color and repaint on theme changes and live `SetType`.
+- `Progress`: `0..1` renders a 3 px determinate bar in the reserved bottom strip with a type-coloured gradient fill over a 0.72-transparency tinted track; `true` renders an indeterminate looping fill; `nil`/`false` hides the strip. `SetProgress` updates live.
 - `Id`: re-calling `Notify` with the same `Id` updates the existing toast and history entry in place instead of spawning a duplicate. At most 5 toasts are active; further notifications queue FIFO and mount when a slot frees. Prompt dismissal slides out and pumps the queue.
 
 ### 7.3 Buttons

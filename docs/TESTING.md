@@ -50,6 +50,7 @@ and stub `win._viewportSize` where a fixed viewport is needed.
 | 6 | `MittensStage6Test.luau` | 138 / 0 | Public API contract, full element interaction sweep, viewport matrix, timing, config/theme/floating panel, multi-window, `Example.luau` smoke, lifecycle cycles |
 | V4 | `MittensV4Test.luau` | 75 / 0 | Per-element maid scope, tooltip teardown, registry/theme-listener no-growth over 60 create/destroy cycles, destroyed-element callback guards, `Code:GetCode`, `Tab:SelectSubTab`, SubTab/Tab destroy + repromotion, tab teardown/recreate, library destroy/reload |
 | V4.1 | `MittensMiniSliderTest.luau` | 53 / 0 | Slider + RangeSlider knob z-order above the hit subtree; mini bar pinned top-centre with no drag plate, renders at true screen top (offset Y 0 relative to GUI origin), re-centred on viewport change, restore/hide/toggle; main window drag has no mouse-down jump, tracks cursor 1:1, clamps fully on screen, and releases cleanly |
+| V4.2 | `MittensNotificationTest.luau` | 41 / 0 | Notification accent layers (wash, top hairline gradient, 4 px rail, tinted border, 30×30 tinted icon chip, gradient progress fill, 22×22 close tile); live `SetType` and `SetProgress`; theme switch repaints all accents; hover brightens border and pauses timer |
 
 ## Stage 6 harness detail
 
@@ -160,11 +161,12 @@ avatar thumbnail) is not counted as element growth.
 
 ## Latest live run
 
-- Slider knob fix + pinned top-centre mini bar (true screen top) + main window drag fix: all 13 harnesses green, **966 pass / 0 fail**
-  (`MittensMiniSliderTest` 53 / 0; zero `FAIL` lines in the run window).
+- Custom accent notifications: all 14 harnesses green, **1007 pass / 0 fail** (`MittensNotificationTest` 41 / 0; zero `FAIL` lines in the run window).
+- Earlier slider knob + pinned top-centre mini bar + main window drag run: 13 harnesses, **966 pass / 0 fail** (`MittensMiniSliderTest` 53 / 0).
 - Stage 9 / V4 acceptance: all 12 harnesses green, **913 pass / 0 fail** (`V4_RESULT pass=75 fail=0`).
-- Compile gate: `MittensUI.luau`, `Example.luau`, `tests/MittensV4Test.luau`, and
-  `tests/MittensMiniSliderTest.luau` compile clean with `lune run tools/compile_check.luau`.
+- Compile gate: `MittensUI.luau`, `Example.luau`, `tests/MittensV4Test.luau`,
+  `tests/MittensMiniSliderTest.luau`, and `tests/MittensNotificationTest.luau` compile clean
+  with `lune run tools/compile_check.luau`.
 - Tooling note: `tools/verify_ui.py`, `tools/slice_window.py`, and `tools/extract_fragments.py`
   are legacy/unsafe one-off scripts; the active gate is `tools/build_lib.py` +
   `tools/compile_check.luau`.
