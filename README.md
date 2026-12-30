@@ -22,7 +22,7 @@ Single-file drop-in, built from source fragments.
 - **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, closes overlays, and cancels tweens via a per-window Maid; every element owns a scoped Maid, so element `Destroy` (or destroying a `SubTab`/`Tab`) releases its own connections, tweens, tooltip, and theme/flag registry entries without touching siblings. `Library:Destroy(true)` / `Library:Reset()` also clear profiles, presets, and theme overrides.
 - **Multi-window & responsiveness** — each window owns its own flag state (`Window:GetFlag/SetFlag/GetFlags`; `Library.Flags` mirrors the first live window), fits the viewport with resize grips and a 320×280 minimum, collapses the sidebar to a 56 px icon rail below 680 px window width, and drops the card grid to one column below 300 px page width. Transient animations are tracked per `(target, channel)` so rapid interactions never stack tweens or grow the window Maid.
 
-- **Pinned mini bar** — minimizing shows a compact gradient bar with an accent icon chip, title/status stack, and restore/close tiles, fixed to the horizontal centre of the top edge and re-pinned when the viewport changes. The toggle keybind hides/shows only the main window, so a minimized mini bar stays on screen until its close tile is pressed.
+- **Pinned mini bar** — minimizing shows a compact gradient bar with an accent icon chip, title/status stack, and restore/close tiles, fixed to the horizontal centre of the top edge and re-pinned when the viewport changes. The toggle keybind minimizes an open main window to the mini bar and restores it on the next press; the mini bar's close tile hides it.
 
 ## Quick start
 

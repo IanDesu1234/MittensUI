@@ -267,7 +267,7 @@ check("toggle from hidden returns minimized state", win.State == "minimized" and
 assertCenteredTop("mini bar centered after toggle", win:_viewportSize())
 win:Restore()
 
--- Toggle keybind hides/shows the main panel only; minimized mini bar stays.
+-- Toggle keybind swaps between the main window and the minimized mini bar.
 local uis = game:GetService("UserInputService")
 local function pressToggleKey(): number
     local synthetic = {
@@ -289,34 +289,29 @@ end
 
 local keyFired = pressToggleKey()
 check("toggle keybind handler fires", keyFired >= 1, keyFired)
+check("keybind minimizes window state", win.State == "minimized", win.State)
 check(
-    "keybind hides main window in regular state",
-    win.State == "hidden" and win._root.Visible == false and mini.Visible == false,
-    win.State
+    "keybind leaves only minimized gui visible",
+    win._root.Visible == false and mini.Visible == true,
+    `root={win._root.Visible} mini={mini.Visible}`
 )
 pressToggleKey()
 check(
-    "keybind restores main window in regular state",
+    "keybind restores main window from minimized",
     win.State == "regular" and win._root.Visible == true and mini.Visible == false,
     win.State
 )
 
 win:Minimize()
 check(
-    "keybind scenario starts minimized",
+    "manual minimize before keybind",
     win.State == "minimized" and mini.Visible == true and win._root.Visible == false,
     win.State
 )
 pressToggleKey()
 check(
-    "keybind leaves minimized gui visible",
-    win.State == "minimized" and mini.Visible == true and win._root.Visible == false,
-    win.State
-)
-pressToggleKey()
-check(
-    "keybind second press still leaves minimized gui visible",
-    win.State == "minimized" and mini.Visible == true and win._root.Visible == false,
+    "keybind restores from manual minimize",
+    win.State == "regular" and win._root.Visible == true and mini.Visible == false,
     win.State
 )
 
