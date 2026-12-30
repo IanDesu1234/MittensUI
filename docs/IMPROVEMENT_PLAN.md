@@ -17,7 +17,14 @@ log in `docs/ARCHITECTURE.md` (theme editor sync, config round-trip, favorites, 
 
 - **Stage 2 — done** (`2255b48`): tokens (`Library.Tokens`), refined palettes, contrast-aware theme
   engine, validation/clamping, theme state import/export primitives. Live harness: 61 pass / 0 fail.
-- **Stage 3 — done** (this commit): shared element lifecycle (`SetVisible`, `SetDisabled`,
+- **Stage 4A — done** (this commit): seven new elements in `src/04b_elements_stage4.luau`
+  (`Checkbox`, `RangeSlider`, `Segmented`, `ButtonRow`, `Group` with nested `Create<Kind>`
+  factories, `Image`, `Code` with read-only and editable modes), registered in
+  `ELEMENT_KINDS` (`src/03_layout.luau`) and `Library._elementKinds`, each using the Stage 3
+  lifecycle (`Set`/`Get`/`_silentSet`/`OnChanged`/`SetDisabled`/`SetVisible`/`SetDescription`/
+  `Destroy`). Live harness (`MittensStage4ATest.luau`): **75 pass / 0 fail**, including config
+  snapshot round-trip of table/bool/string flags and group collapse/expand + child cleanup.
+- **Stage 3 — done** (`51489a6`): shared element lifecycle (`SetVisible`, `SetDisabled`,
   `SetDescription`, `OnChanged`, `SetValue`/`GetValue`, `Destroy`, creation options `Visible`,
   `Disabled`, `Description`, `OnChanged`), disabled veil, description sub-rows with per-element
   relayout; Keybind rewrite (combo capture, `Mode`, Hold/Toggle/Always); Dropdown rewrite (filter over

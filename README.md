@@ -75,7 +75,9 @@ Tab:CreateToggle({ Name = "Auto Run", Flag = "auto_run", CurrentValue = false })
 | `Window.ThemeEditor` | `Get`, `SetColor`, `SetRadius`, `SetTransparency`, `SavePreset`, `ApplyPreset`, `DeletePreset`, `ListPresets`, `Reset` |
 
 Element builders on `Tab`, `SubTab`, and `ModuleCard`:
-`CreateSection`, `CreateDivider`, `CreateLabel`, `CreateParagraph`, `CreateStat`, `CreateProgressBar`, `CreateConsole`, `CreateButton`, `CreateToggle`, `CreateSlider`, `CreateDropdown`, `CreateInput`, `CreateKeybind`, `CreateColorPicker`.
+`CreateSection`, `CreateDivider`, `CreateLabel`, `CreateParagraph`, `CreateStat`, `CreateProgressBar`, `CreateConsole`, `CreateButton`, `CreateToggle`, `CreateSlider`, `CreateRangeSlider`, `CreateDropdown`, `CreateInput`, `CreateKeybind`, `CreateColorPicker`, `CreateCheckbox`, `CreateSegmented`, `CreateButtonRow`, `CreateGroup`, `CreateImage`, `CreateCode`.
+
+`CreateGroup` also exposes `CreateCheckbox`, `CreateRangeSlider`, `CreateSegmented`, `CreateButtonRow`, `CreateImage`, `CreateCode`, and the existing element builders, so a group can hold a self-contained set of controls.
 
 ## Repository layout
 
@@ -91,6 +93,7 @@ src/                  source fragments (source of truth)
   02_config.luau
   03_layout.luau
   04_elements.luau
+  04b_elements_stage4.luau
   05a_window.luau ... 05g_finish.luau
   06_api.luau
 tools/build_lib.py    concatenates src/*.luau -> MittensUI.luau

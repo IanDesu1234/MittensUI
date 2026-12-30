@@ -1778,7 +1778,9 @@ end
 local ELEMENT_KINDS = {
     "Section", "Divider", "Label", "Paragraph", "Stat", "ProgressBar", "Console",
     "Button", "Toggle", "Slider", "Dropdown", "Input", "Keybind", "ColorPicker",
+    "Checkbox", "RangeSlider", "Segmented", "ButtonRow", "Group", "Image", "Code",
 }
+Library._elementKinds = ELEMENT_KINDS
 
 local function attachElementFactories(cls: any)
     for _, kind in ipairs(ELEMENT_KINDS) do

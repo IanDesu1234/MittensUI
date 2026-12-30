@@ -498,6 +498,69 @@ viewsCard:CreateParagraph({
     Content = "Named profiles store every flag, favorites, per-page column layout and card order, collapsed cards, floating panel positions, active tab/sub-tab, toggle key and theme overrides. Saves are debounced (1.2 s), schema-versioned, and written to Config.json; corrupt files are copied to Config.json.corrupt and defaults stay in place.",
 })
 
+local controlsCard = extras:CreateCard("New Controls")
+
+controlsCard:CreateCheckbox({
+    Name = "Enable Aimbot Assist",
+    Flag = "example_checkbox",
+    Callback = function(state)
+        console:Log(`Checkbox: {state}`, state and "Accent" or "SubText")
+    end,
+})
+
+local range = controlsCard:CreateRangeSlider({
+    Name = "Render Distance",
+    Range = { 100, 2000 },
+    Increment = 50,
+    Suffix = " studs",
+    CurrentValue = { 250, 900 },
+    Flag = "example_range",
+    Callback = function(lo, hi)
+        console:Log(`Range: {lo}-{hi}`, "Text")
+    end,
+})
+
+controlsCard:CreateSegmented({
+    Name = "Performance Mode",
+    Options = { "Balanced", { Name = "FPS", Value = "fps" }, { Name = "Quality", Value = "quality" } },
+    CurrentValue = "Balanced",
+    Flag = "example_segmented",
+    Callback = function(mode)
+        console:Log(`Mode: {mode}`, "Accent")
+    end,
+})
+
+controlsCard:CreateButtonRow({
+    Buttons = {
+        { Name = "Apply", Style = "primary", Callback = function() console:Log("Applied.", "Accent") end },
+        { Name = "Reset", Callback = function() range:Set({ 250, 900 }) end },
+        { Name = "Wipe", Style = "danger", Callback = function() console:Log("Wiped.", "Danger") end },
+    },
+})
+
+local group = controlsCard:CreateGroup({ Name = "Advanced Tuning", Description = "Nested controls share the page flag registry." })
+group:CreateToggle({ Name = "Fast Cast", Flag = "example_group_toggle" })
+group:CreateSlider({ Name = "Sensitivity", Range = { 0.1, 5 }, Increment = 0.1, CurrentValue = 1, Flag = "example_group_slider" })
+
+controlsCard:CreateImage({
+    Name = "Banner",
+    Image = 6031097228,
+    Caption = "Image element with placeholder fallback",
+    Height = 100,
+})
+
+controlsCard:CreateCode({
+    Name = "Sample Snippet",
+    Language = "luau",
+    Height = 110,
+    Code = {
+        "local ok, result = pcall(function()",
+        "    return 'hello from the Code element'",
+        "end)",
+        "print(ok, result)",
+    },
+})
+
 local teardownCard = extras:CreateCard("Teardown")
 teardownCard:CreateButton({
     Name = "Hide Window (floating panels stay)",
@@ -548,6 +611,13 @@ end)
 -- pressKeybind:Set("G")
 -- progress:Set(100)
 -- console:Log("manual line", "Accent"); console:Clear()
+-- checkbox:Set(true); checkbox:Get()
+-- range:Set({ 400, 1200 }); range:Set(300, 800); range:Get()
+-- segmented:Set("fps"); segmented:Set(1); segmented:Get()
+-- buttonRow:GetButton("Apply"):Trigger(); buttonRow:GetButton(2):SetDisabled(true)
+-- group:Collapse(); group:Expand(); group:SetCollapsed(true); group:IsCollapsed()
+-- image:SetImage(6031097228); image:SetCaption("New caption")
+-- code:SetCode("print('updated')"); code:GetCode()
 
 -- Window / view helpers:
 -- Window:SelectTab("Dashboard")
