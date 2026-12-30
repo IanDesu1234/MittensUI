@@ -1817,7 +1817,7 @@ function Elements.Slider(win, tab, opts: any)
         Size = UDim2.fromOffset(12, 12),
         BackgroundColor3 = theme.Text,
         BorderSizePixel = 0,
-        ZIndex = 9,
+        ZIndex = 12,
     }, card)
     win:_corner(handle, 99)
     win:_bind(handle, "BackgroundColor3", "Text")

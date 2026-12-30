@@ -1,6 +1,11 @@
-    -- Mini bar mirrors the Oasis window shell: 50px tall, r12, Background @ WindowTransparency.
+    -- Mini bar mirrors the Oasis window shell (r12, Background @ WindowTransparency)
+    -- with a compact icon chip, title/subtitle stack and a drag plate so the
+    -- minimized window can be parked anywhere on screen.
+    local MINI_W = 256
+    local MINI_H = 52
     local miniBar = win:_new("Frame", {
-        Size = UDim2.fromOffset(250, 50),
+        Name = "MiniBar",
+        Size = UDim2.fromOffset(MINI_W, MINI_H),
         Position = UDim2.fromOffset(startX, startY),
         BackgroundColor3 = theme.Background,
         BorderSizePixel = 0,
@@ -9,34 +14,61 @@
     }, gui)
     win:_corner(miniBar, R_WINDOW)
     win:_stroke(miniBar, 1)
-    win:_bind(miniBar, "BackgroundColor3", "Background")
     win:_bind(miniBar, "BackgroundTransparency", "WindowTransparency")
     win._miniBar = miniBar
 
-    local miniIcon, miniIconIsText, miniIconTintKey = createIcon(lib, miniBar, icon, 22, {
-        Position = UDim2.fromOffset(16, 14),
-        AnchorPoint = Vector2.new(0, 0),
+    local miniGradient = win:_new("UIGradient", {
+        Rotation = 45,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, theme.BackgroundAlt or theme.Background),
+            ColorSequenceKeypoint.new(0.6, theme.Background),
+            ColorSequenceKeypoint.new(1, theme.Background),
+        }),
+    }, miniBar)
+
+    local iconChip = win:_new("Frame", {
+        Position = UDim2.fromOffset(12, 10),
+        Size = UDim2.fromOffset(32, 32),
+        BackgroundColor3 = theme.Accent,
+        BorderSizePixel = 0,
         ZIndex = 11,
-    })
-    local miniLogoGradient = win:_new("UIGradient", {
+    }, miniBar)
+    win:_corner(iconChip, 9)
+    local chipGradient = win:_new("UIGradient", {
         Rotation = 45,
         Color = ColorSequence.new(theme.Accent, theme.AccentAlt),
-    }, miniIcon)
-    local function paintMiniLogo()
+    }, iconChip)
+
+    local miniIcon = createIcon(lib, iconChip, icon, 18, {
+        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        ZIndex = 12,
+    })
+    local miniIconIsText = miniIcon:IsA("TextLabel")
+    local function paintMiniSurface()
         local current = lib._theme
-        miniLogoGradient.Color = ColorSequence.new(current.Accent, current.AccentAlt)
+        local gradientOn = current.Gradient ~= false
+        miniGradient.Enabled = gradientOn
+        miniGradient.Rotation = tonumber(current.GradientRotation) or 45
+        miniGradient.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, current.BackgroundAlt or current.Background),
+            ColorSequenceKeypoint.new(0.6, current.Background),
+            ColorSequenceKeypoint.new(1, current.Background),
+        })
+        miniBar.BackgroundColor3 = gradientOn and Color3.new(1, 1, 1) or current.Background
+        chipGradient.Color = ColorSequence.new(current.Accent, current.AccentAlt)
         if miniIconIsText then
             miniIcon.TextColor3 = Color3.new(1, 1, 1)
-        elseif miniIconTintKey ~= nil then
+        else
             miniIcon.ImageColor3 = Color3.new(1, 1, 1)
         end
     end
-    paintMiniLogo()
-    win:_listen(paintMiniLogo)
+    paintMiniSurface()
+    win:_listen(paintMiniSurface)
 
     local miniName = win:_new("TextLabel", {
-        Position = UDim2.fromOffset(48, 0),
-        Size = UDim2.new(1, -128, 1, 0),
+        Position = UDim2.fromOffset(54, 7),
+        Size = UDim2.new(1, -146, 0, 18),
         BackgroundTransparency = 1,
         Text = name,
         FontFace = FONT_BOLD,
@@ -49,6 +81,42 @@
     }, miniBar)
     win:_bind(miniName, "TextColor3", "Text")
 
+    local miniSub = win:_new("TextLabel", {
+        Position = UDim2.fromOffset(54, 24),
+        Size = UDim2.new(1, -146, 0, 14),
+        BackgroundTransparency = 1,
+        Text = "Drag to move",
+        FontFace = FONT,
+        TextSize = 10,
+        TextColor3 = theme.TextMuted,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 11,
+    }, miniBar)
+    win:_bind(miniSub, "TextColor3", "TextMuted")
+
+    -- Six-dot grip cue between the title block and the two control tiles.
+    local miniGrip = win:_new("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -80, 0.5, 0),
+        Size = UDim2.fromOffset(7, 12),
+        BackgroundTransparency = 1,
+        ZIndex = 11,
+    }, miniBar)
+    for _, dot in ipairs({ { 0, 0 }, { 5, 0 }, { 0, 5 }, { 5, 5 }, { 0, 10 }, { 5, 10 } }) do
+        local pip = win:_new("Frame", {
+            Position = UDim2.fromOffset(dot[1], dot[2]),
+            Size = UDim2.fromOffset(2, 2),
+            BackgroundColor3 = theme.TextMuted,
+            BackgroundTransparency = 0.45,
+            BorderSizePixel = 0,
+            ZIndex = 11,
+        }, miniGrip)
+        win:_corner(pip, 1)
+        win:_bind(pip, "BackgroundColor3", "TextMuted")
+    end
+
     -- 28x28 r6 tiles; close sits at right -12, restore at -44 (gap 4).
     local function miniTile(iconKey: string, xOffset: number)
         local btn = win:_new("TextButton", {
@@ -60,21 +128,21 @@
             BorderSizePixel = 0,
             Text = "",
             AutoButtonColor = false,
-            ZIndex = 12,
+            ZIndex = 13,
         }, miniBar)
         win:_corner(btn, R_CHIP)
         win:_bind(btn, "BackgroundColor3", "ElevatedHover")
         local glyph, glyphIsText, glyphTintKey = createIcon(lib, btn, iconKey, 14, {
             Position = UDim2.fromScale(0.5, 0.5),
             AnchorPoint = Vector2.new(0.5, 0.5),
-            ZIndex = 13,
+            ZIndex = 14,
         })
         local tintable = glyphIsText or glyphTintKey ~= nil
         local hovered = false
         local function paint()
             local current = lib._theme
             btn.BackgroundColor3 = current.ElevatedHover
-            btn.BackgroundTransparency = hovered and 0.30 or 1
+            btn.BackgroundTransparency = hovered and 0.25 or 1
             if not tintable then
                 return
             end
@@ -99,12 +167,84 @@
     end
 
     local restoreBtn = miniTile("chevron-up", -44)
+    win._miniRestore = restoreBtn
     winMaid:Add(restoreBtn.MouseButton1Click:Connect(function()
         win:Restore()
     end))
     local miniClose = miniTile("close", -12)
+    win._miniClose = miniClose
     winMaid:Add(miniClose.MouseButton1Click:Connect(function()
         win:Hide()
+    end))
+
+    -- Whole-bar drag plate beneath the control tiles; the bar stays inside the
+    -- viewport and remembers where it was parked across minimize cycles.
+    local miniDrag = win:_new("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 10,
+    }, miniBar)
+    win._miniDrag = miniDrag
+
+    local miniDragState = { active = false, start = Vector2.zero, origin = Vector2.zero }
+
+    local function clampMiniPos(pos: Vector2): Vector2
+        local vp = type(win._viewportSize) == "function" and win:_viewportSize() or Vector2.new(1920, 1080)
+        local x = math.clamp(pos.X, 0, math.max(0, vp.X - MINI_W))
+        local y = math.clamp(pos.Y, 0, math.max(0, vp.Y - MINI_H))
+        return Vector2.new(x, y)
+    end
+
+    function win:_setMiniBarPosition(pos: Vector2): Vector2
+        local clamped = clampMiniPos(pos)
+        win._miniPos = clamped
+        if win._miniBar then
+            win._miniBar.Position = UDim2.fromOffset(clamped.X, clamped.Y)
+        end
+        return clamped
+    end
+
+    function win:_clampMiniBar()
+        if win._miniBar and win._miniPos then
+            win:_setMiniBarPosition(win._miniPos)
+        end
+    end
+
+    local function onMiniDrag(input: InputObject)
+        if not miniDragState.active or (input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch) then
+            return
+        end
+        local dx = input.Position.X - miniDragState.origin.X
+        local dy = input.Position.Y - miniDragState.origin.Y
+        win:_setMiniBarPosition(Vector2.new(miniDragState.start.X + dx, miniDragState.start.Y + dy))
+    end
+
+    local function onMiniDragEnded(input: InputObject)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if miniDragState.active then
+                miniDragState.active = false
+                win._pointer:End(miniBar)
+            end
+        end
+    end
+
+    winMaid:Add(miniDrag.InputBegan:Connect(function(input)
+        if win.Destroyed or win.State ~= "minimized" then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        local pos = miniBar.Position
+        miniDragState.start = Vector2.new(pos.X.Offset, pos.Y.Offset)
+        miniDragState.origin = Vector2.new(input.Position.X, input.Position.Y)
+        miniDragState.active = true
+        win._pointer:Begin(miniBar, {
+            Changed = onMiniDrag,
+            Ended = onMiniDragEnded,
+            Scroll = false,
+        })
     end))
 
     --==================================================================

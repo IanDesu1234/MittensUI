@@ -1260,6 +1260,9 @@ function Library:CreateWindow(options: WindowOptions?)
                 end
             end
         end
+        if type(win._clampMiniBar) == "function" then
+            win:_clampMiniBar()
+        end
     end
 
     win:_applyResponsive()

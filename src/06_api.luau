@@ -1507,6 +1507,9 @@ function Window:Hide()
     if self._root then
         self._root.Visible = false
     end
+    if self._pointer and self._miniBar then
+        self._pointer:End(self._miniBar)
+    end
     if self._miniBar then
         self._miniBar.Visible = false
     end
@@ -1524,9 +1527,22 @@ function Window:Minimize()
         return
     end
     local root = self._root
+    if self._pointer and self._miniBar then
+        self._pointer:End(self._miniBar)
+    end
     if self._miniBar then
-        local abs = root and root.AbsolutePosition or Vector2.zero
-        self._miniBar.Position = UDim2.fromOffset(abs.X, abs.Y)
+        local pos
+        if self._miniPos then
+            pos = self._miniPos
+        else
+            local abs = root and root.AbsolutePosition or Vector2.zero
+            pos = Vector2.new(abs.X, abs.Y)
+        end
+        if type(self._setMiniBarPosition) == "function" then
+            self:_setMiniBarPosition(pos)
+        else
+            self._miniBar.Position = UDim2.fromOffset(pos.X, pos.Y)
+        end
         self._miniBar.Visible = true
     end
     if root then
@@ -1542,6 +1558,9 @@ function Window:Restore()
     if self.State == "hidden" then
         self._prevState = "regular"
     end
+    if self._pointer and self._miniBar then
+        self._pointer:End(self._miniBar)
+    end
     if self._miniBar then
         self._miniBar.Visible = false
     end
@@ -1549,10 +1568,6 @@ function Window:Restore()
         self._root.Visible = true
     end
     self.State = "regular"
-    if self._miniBar then
-        -- hidden-state helper stays minimizable again from the regular layout
-        self._miniBar.Visible = false
-    end
 end
 
 function Window:Toggle()
