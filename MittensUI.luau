@@ -17943,8 +17943,8 @@ function Library:CreateWindow(options: WindowOptions?)
                 end
             end
         end
-        if type(win._clampMiniBar) == "function" then
-            win:_clampMiniBar()
+        if type(win._positionMiniBar) == "function" then
+            win:_positionMiniBar()
         end
     end
 
@@ -18156,8 +18156,8 @@ function Library:CreateWindow(options: WindowOptions?)
     win._floatLayer = floatLayer
 
     -- Mini bar mirrors the Oasis window shell (r12, Background @ WindowTransparency)
-    -- with a compact icon chip, title/subtitle stack and a drag plate so the
-    -- minimized window can be parked anywhere on screen.
+    -- with a compact icon chip and title/subtitle stack. It is pinned to the
+    -- horizontal centre of the top edge and re-pinned on every viewport change.
     local MINI_W = 256
     local MINI_H = 52
     local miniBar = win:_new("Frame", {
@@ -18225,7 +18225,7 @@ function Library:CreateWindow(options: WindowOptions?)
 
     local miniName = win:_new("TextLabel", {
         Position = UDim2.fromOffset(54, 7),
-        Size = UDim2.new(1, -146, 0, 18),
+        Size = UDim2.new(1, -86, 0, 18),
         BackgroundTransparency = 1,
         Text = name,
         FontFace = FONT_BOLD,
@@ -18240,9 +18240,9 @@ function Library:CreateWindow(options: WindowOptions?)
 
     local miniSub = win:_new("TextLabel", {
         Position = UDim2.fromOffset(54, 24),
-        Size = UDim2.new(1, -146, 0, 14),
+        Size = UDim2.new(1, -86, 0, 14),
         BackgroundTransparency = 1,
-        Text = "Drag to move",
+        Text = "Minimized",
         FontFace = FONT,
         TextSize = 10,
         TextColor3 = theme.TextMuted,
@@ -18252,27 +18252,6 @@ function Library:CreateWindow(options: WindowOptions?)
         ZIndex = 11,
     }, miniBar)
     win:_bind(miniSub, "TextColor3", "TextMuted")
-
-    -- Six-dot grip cue between the title block and the two control tiles.
-    local miniGrip = win:_new("Frame", {
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -80, 0.5, 0),
-        Size = UDim2.fromOffset(7, 12),
-        BackgroundTransparency = 1,
-        ZIndex = 11,
-    }, miniBar)
-    for _, dot in ipairs({ { 0, 0 }, { 5, 0 }, { 0, 5 }, { 5, 5 }, { 0, 10 }, { 5, 10 } }) do
-        local pip = win:_new("Frame", {
-            Position = UDim2.fromOffset(dot[1], dot[2]),
-            Size = UDim2.fromOffset(2, 2),
-            BackgroundColor3 = theme.TextMuted,
-            BackgroundTransparency = 0.45,
-            BorderSizePixel = 0,
-            ZIndex = 11,
-        }, miniGrip)
-        win:_corner(pip, 1)
-        win:_bind(pip, "BackgroundColor3", "TextMuted")
-    end
 
     -- 28x28 r6 tiles; close sits at right -12, restore at -44 (gap 4).
     local function miniTile(iconKey: string, xOffset: number)
@@ -18334,75 +18313,23 @@ function Library:CreateWindow(options: WindowOptions?)
         win:Hide()
     end))
 
-    -- Whole-bar drag plate beneath the control tiles; the bar stays inside the
-    -- viewport and remembers where it was parked across minimize cycles.
-    local miniDrag = win:_new("Frame", {
-        Size = UDim2.new(1, 0, 1, 0),
-        BackgroundTransparency = 1,
-        Active = true,
-        ZIndex = 10,
-    }, miniBar)
-    win._miniDrag = miniDrag
-
-    local miniDragState = { active = false, start = Vector2.zero, origin = Vector2.zero }
-
-    local function clampMiniPos(pos: Vector2): Vector2
+    -- Pinned top-centre. Positions are stored in the ScreenGui's own offset
+    -- space, so subtract the parent's absolute origin to land at screen
+    -- coordinates ((viewport.X - MINI_W) / 2, 0) even when the GUI container is
+    -- inset by the host (CoreGui / gethui wrappers report a non-zero origin).
+    function win:_positionMiniBar(): Vector2
         local vp = type(win._viewportSize) == "function" and win:_viewportSize() or Vector2.new(1920, 1080)
-        local x = math.clamp(pos.X, 0, math.max(0, vp.X - MINI_W))
-        local y = math.clamp(pos.Y, 0, math.max(0, vp.Y - MINI_H))
-        return Vector2.new(x, y)
-    end
-
-    function win:_setMiniBarPosition(pos: Vector2): Vector2
-        local clamped = clampMiniPos(pos)
-        win._miniPos = clamped
-        if win._miniBar then
-            win._miniBar.Position = UDim2.fromOffset(clamped.X, clamped.Y)
-        end
-        return clamped
+        local parentAbs = miniBar.Parent and miniBar.Parent.AbsolutePosition or Vector2.zero
+        local screenX = math.floor(math.max(0, (vp.X - MINI_W) / 2))
+        local offset = Vector2.new(screenX - parentAbs.X, -parentAbs.Y)
+        win._miniPos = offset
+        miniBar.Position = UDim2.fromOffset(offset.X, offset.Y)
+        return offset
     end
 
     function win:_clampMiniBar()
-        if win._miniBar and win._miniPos then
-            win:_setMiniBarPosition(win._miniPos)
-        end
+        win:_positionMiniBar()
     end
-
-    local function onMiniDrag(input: InputObject)
-        if not miniDragState.active or (input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch) then
-            return
-        end
-        local dx = input.Position.X - miniDragState.origin.X
-        local dy = input.Position.Y - miniDragState.origin.Y
-        win:_setMiniBarPosition(Vector2.new(miniDragState.start.X + dx, miniDragState.start.Y + dy))
-    end
-
-    local function onMiniDragEnded(input: InputObject)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if miniDragState.active then
-                miniDragState.active = false
-                win._pointer:End(miniBar)
-            end
-        end
-    end
-
-    winMaid:Add(miniDrag.InputBegan:Connect(function(input)
-        if win.Destroyed or win.State ~= "minimized" then
-            return
-        end
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-        local pos = miniBar.Position
-        miniDragState.start = Vector2.new(pos.X.Offset, pos.Y.Offset)
-        miniDragState.origin = Vector2.new(input.Position.X, input.Position.Y)
-        miniDragState.active = true
-        win._pointer:Begin(miniBar, {
-            Changed = onMiniDrag,
-            Ended = onMiniDragEnded,
-            Scroll = false,
-        })
-    end))
 
     --==================================================================
     -- Dragging (topbar title area + sidebar header)
@@ -18410,22 +18337,30 @@ function Library:CreateWindow(options: WindowOptions?)
     local dragState = { active = false, start = Vector2.zero, origin = Vector2.zero }
 
     local function onWindowDrag(input: InputObject)
-        if not dragState.active then
+        if not dragState.active or win.State ~= "regular" or not root.Visible then
             return
         end
         if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
             return
         end
-        local scale = win._rootScale.Scale
-        if scale <= 0 then
-            scale = 1
-        end
-        local dx = (input.Position.X - dragState.origin.X) / scale
-        local dy = (input.Position.Y - dragState.origin.Y) / scale
-        local w = math.max(root.AbsoluteSize.X, 120)
-        local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
-        local newX = math.clamp(dragState.start.X + dx, -w + 80, math.max(-w + 80, vp.X - 80))
-        local newY = math.clamp(dragState.start.Y + dy, 0, math.max(0, vp.Y - 44))
+        -- Drag in Position-offset space. root.AbsolutePosition is offset by the
+        -- hosting ScreenGui's own origin (topbar inset), so seeding the drag from
+        -- it made the window jump on mouse-down and drift away from the cursor.
+        local dx = input.Position.X - dragState.origin.X
+        local dy = input.Position.Y - dragState.origin.Y
+        local parentAbs = root.Parent and root.Parent.AbsolutePosition or Vector2.zero
+        local absSize = root.AbsoluteSize
+        local vp = type(win._viewportSize) == "function" and win:_viewportSize()
+            or (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize)
+            or Vector2.new(1920, 1080)
+        -- Keep the rendered window fully inside the viewport: rendered top-left
+        -- is parentAbs + Position offset, rendered size is AbsoluteSize.
+        local minX = -parentAbs.X
+        local minY = -parentAbs.Y
+        local maxX = math.max(minX, vp.X - absSize.X - parentAbs.X)
+        local maxY = math.max(minY, vp.Y - absSize.Y - parentAbs.Y)
+        local newX = math.clamp(dragState.start.X + dx, minX, maxX)
+        local newY = math.clamp(dragState.start.Y + dy, minY, maxY)
         root.Position = UDim2.fromOffset(newX, newY)
     end
 
@@ -18445,10 +18380,9 @@ function Library:CreateWindow(options: WindowOptions?)
                 return
             end
             dragState.active = true
-            local abs = root.AbsolutePosition
-            dragState.start = Vector2.new(abs.X, abs.Y)
+            local pos = root.Position
+            dragState.start = Vector2.new(pos.X.Offset, pos.Y.Offset)
             dragState.origin = Vector2.new(input.Position.X, input.Position.Y)
-            root.Position = UDim2.fromOffset(abs.X, abs.Y)
             win._pointer:Begin(handle, {
                 Changed = onWindowDrag,
                 Ended = function(ipt: InputObject)
@@ -21155,8 +21089,16 @@ function Window:Hide()
     if self._root then
         self._root.Visible = false
     end
-    if self._pointer and self._miniBar then
-        self._pointer:End(self._miniBar)
+    if self._pointer then
+        if self._miniBar then
+            self._pointer:End(self._miniBar)
+        end
+        if self._tbDrag then
+            self._pointer:End(self._tbDrag)
+        end
+        if self._sbDrag then
+            self._pointer:End(self._sbDrag)
+        end
     end
     if self._miniBar then
         self._miniBar.Visible = false
@@ -21175,21 +21117,20 @@ function Window:Minimize()
         return
     end
     local root = self._root
-    if self._pointer and self._miniBar then
-        self._pointer:End(self._miniBar)
+    if self._pointer then
+        if self._miniBar then
+            self._pointer:End(self._miniBar)
+        end
+        if self._tbDrag then
+            self._pointer:End(self._tbDrag)
+        end
+        if self._sbDrag then
+            self._pointer:End(self._sbDrag)
+        end
     end
     if self._miniBar then
-        local pos
-        if self._miniPos then
-            pos = self._miniPos
-        else
-            local abs = root and root.AbsolutePosition or Vector2.zero
-            pos = Vector2.new(abs.X, abs.Y)
-        end
-        if type(self._setMiniBarPosition) == "function" then
-            self:_setMiniBarPosition(pos)
-        else
-            self._miniBar.Position = UDim2.fromOffset(pos.X, pos.Y)
+        if type(self._positionMiniBar) == "function" then
+            self:_positionMiniBar()
         end
         self._miniBar.Visible = true
     end
@@ -21206,8 +21147,16 @@ function Window:Restore()
     if self.State == "hidden" then
         self._prevState = "regular"
     end
-    if self._pointer and self._miniBar then
-        self._pointer:End(self._miniBar)
+    if self._pointer then
+        if self._miniBar then
+            self._pointer:End(self._miniBar)
+        end
+        if self._tbDrag then
+            self._pointer:End(self._tbDrag)
+        end
+        if self._sbDrag then
+            self._pointer:End(self._sbDrag)
+        end
     end
     if self._miniBar then
         self._miniBar.Visible = false

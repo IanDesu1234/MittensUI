@@ -1260,8 +1260,8 @@ function Library:CreateWindow(options: WindowOptions?)
                 end
             end
         end
-        if type(win._clampMiniBar) == "function" then
-            win:_clampMiniBar()
+        if type(win._positionMiniBar) == "function" then
+            win:_positionMiniBar()
         end
     end
 

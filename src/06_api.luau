@@ -1507,8 +1507,16 @@ function Window:Hide()
     if self._root then
         self._root.Visible = false
     end
-    if self._pointer and self._miniBar then
-        self._pointer:End(self._miniBar)
+    if self._pointer then
+        if self._miniBar then
+            self._pointer:End(self._miniBar)
+        end
+        if self._tbDrag then
+            self._pointer:End(self._tbDrag)
+        end
+        if self._sbDrag then
+            self._pointer:End(self._sbDrag)
+        end
     end
     if self._miniBar then
         self._miniBar.Visible = false
@@ -1527,21 +1535,20 @@ function Window:Minimize()
         return
     end
     local root = self._root
-    if self._pointer and self._miniBar then
-        self._pointer:End(self._miniBar)
+    if self._pointer then
+        if self._miniBar then
+            self._pointer:End(self._miniBar)
+        end
+        if self._tbDrag then
+            self._pointer:End(self._tbDrag)
+        end
+        if self._sbDrag then
+            self._pointer:End(self._sbDrag)
+        end
     end
     if self._miniBar then
-        local pos
-        if self._miniPos then
-            pos = self._miniPos
-        else
-            local abs = root and root.AbsolutePosition or Vector2.zero
-            pos = Vector2.new(abs.X, abs.Y)
-        end
-        if type(self._setMiniBarPosition) == "function" then
-            self:_setMiniBarPosition(pos)
-        else
-            self._miniBar.Position = UDim2.fromOffset(pos.X, pos.Y)
+        if type(self._positionMiniBar) == "function" then
+            self:_positionMiniBar()
         end
         self._miniBar.Visible = true
     end
@@ -1558,8 +1565,16 @@ function Window:Restore()
     if self.State == "hidden" then
         self._prevState = "regular"
     end
-    if self._pointer and self._miniBar then
-        self._pointer:End(self._miniBar)
+    if self._pointer then
+        if self._miniBar then
+            self._pointer:End(self._miniBar)
+        end
+        if self._tbDrag then
+            self._pointer:End(self._tbDrag)
+        end
+        if self._sbDrag then
+            self._pointer:End(self._sbDrag)
+        end
     end
     if self._miniBar then
         self._miniBar.Visible = false

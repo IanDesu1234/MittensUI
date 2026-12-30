@@ -1,5 +1,6 @@
 --!nonstrict
--- Focused live harness: slider knob z-order + movable minimized mini bar.
+-- Focused live harness: slider knob z-order, fixed top-centre mini bar,
+-- and main window drag (no jump, cursor-accurate, clamped on screen).
 local Results = { pass = 0, fail = 0 }
 local function check(name: string, cond: any, detail: any?)
     if cond then
@@ -64,21 +65,72 @@ for i, h in ipairs(rHandles) do
     check("range knob " .. i .. " draws above hit subtree", h.ZIndex > range._hit.ZIndex, `{h.ZIndex}>{range._hit.ZIndex}`)
 end
 
+-- =====================================================================
+-- Mini bar: pinned top-centre, no drag affordance.
+-- =====================================================================
 local mini = win._miniBar
+local MINI_W, MINI_H = 256, 52
 check("mini bar exists", mini ~= nil)
 check("mini bar starts hidden", mini.Visible == false)
+check("mini bar has no drag plate", win._miniDrag == nil, tostring(win._miniDrag))
+
+local function assertCenteredTop(label: string, vp: Vector2)
+    task.wait()
+    local abs = mini.AbsolutePosition
+    local wantX = math.floor((vp.X - MINI_W) / 2)
+    check(label .. " X centred", math.abs(abs.X - wantX) <= 1, `{abs.X} vs {wantX}`)
+    check(label .. " Y at top edge", math.abs(abs.Y) <= 1, abs.Y)
+    check(label .. " size 256x52", mini.Size == UDim2.fromOffset(MINI_W, MINI_H), tostring(mini.Size))
+end
+
+local realViewport = win._viewportSize
+local vpNow = win:_viewportSize()
 win:Minimize()
 check("minimize hides root", win.State == "minimized" and win._root.Visible == false)
 check("minimize shows mini bar", mini.Visible == true)
-check("mini bar dimensions", mini.Size.X.Offset == 256 and mini.Size.Y.Offset == 52, tostring(mini.Size))
-local vp = win:_viewportSize()
-local pos0 = win._miniPos
-check("mini bar starts inside viewport", pos0.X >= 0 and pos0.Y >= 0 and pos0.X <= vp.X - 256 and pos0.Y <= vp.Y - 52, tostring(pos0))
+assertCenteredTop("mini bar centered top", vpNow)
+
+local subText = ""
+for _, d in ipairs(mini:GetDescendants()) do
+    if d:IsA("TextLabel") and d.Text == "Minimized" then
+        subText = d.Text
+    end
+end
+check("mini bar subtitle shows Minimized", subText == "Minimized", subText)
+
+win:Restore()
+check("restore hides mini bar and shows root", win.State == "regular" and mini.Visible == false and win._root.Visible == true)
+
+-- Viewport change while minimized re-pins the bar to the new top-centre.
+win:Minimize()
+local narrow = Vector2.new(400, 320)
+win._viewportSize = function()
+    return narrow
+end
+win:_fitToViewport(false)
+assertCenteredTop("mini bar recentres on viewport shrink", narrow)
+win._viewportSize = realViewport
+win:_fitToViewport(true)
+assertCenteredTop("mini bar recentres on viewport restore", vpNow)
+win:Restore()
+
+-- =====================================================================
+-- Main window drag: no mouse-down jump, 1:1 cursor tracking, on-screen clamp.
+-- =====================================================================
+local root = win._root
+local gui = root.Parent
+win:_fitToViewport(true)
+task.wait()
+local startOffset = Vector2.new(root.Position.X.Offset, root.Position.Y.Offset)
+local startAbs = root.AbsolutePosition
+local parentAbs = gui.AbsolutePosition
+local renderedSize = root.AbsoluteSize
 
 local function fakeInput(t: Enum.UserInputType, x: number, y: number)
     return { UserInputType = t, Position = Vector3.new(x, y, 0) }
 end
-local function beginOn(inst: Instance, input: any): number
+
+local function beginOn(inst: any, input: any): number
     local fired = 0
     for _, c in ipairs(getconnections(inst.InputBegan)) do
         if type(c.Function) == "function" then
@@ -88,77 +140,126 @@ local function beginOn(inst: Instance, input: any): number
     end
     return fired
 end
-local function dispatchChanged(input: any)
-    for _, entry in pairs(win._pointer._active) do
-        if entry.changed then
-            entry.changed(input)
-        end
-    end
-end
-local function dispatchEnded(input: any)
-    for _, entry in pairs(win._pointer._active) do
-        if entry.ended then
-            entry.ended(input)
-        end
-    end
+
+local function expectedOffset(originOffset: Vector2, originInput: Vector2, input: Vector2): Vector2
+    local vp = win:_viewportSize()
+    local minX = -parentAbs.X
+    local minY = -parentAbs.Y
+    local maxX = math.max(minX, vp.X - renderedSize.X - parentAbs.X)
+    local maxY = math.max(minY, vp.Y - renderedSize.Y - parentAbs.Y)
+    return Vector2.new(
+        math.clamp(originOffset.X + (input.X - originInput.X), minX, maxX),
+        math.clamp(originOffset.Y + (input.Y - originInput.Y), minY, maxY)
+    )
 end
 
-check("mini drag plate exposed", win._miniDrag ~= nil)
-local fired = beginOn(win._miniDrag, fakeInput(Enum.UserInputType.MouseButton1, 300, 30))
-check("mini drag InputBegan fires", fired >= 1, fired)
-check("mini drag registers pointer entry", win._pointer:IsActive(mini) == true)
-local dx = 80
-local dy = 40
-local targetX = math.clamp(pos0.X + dx, 0, math.max(0, vp.X - 256))
-local targetY = math.clamp(pos0.Y + dy, 0, math.max(0, vp.Y - 52))
-dispatchChanged(fakeInput(Enum.UserInputType.MouseMovement, 300 + dx, 30 + dy))
-local moved = win._miniPos
-check("mini drag moves bar on X", math.abs(moved.X - targetX) < 0.01, `{moved.X} vs {targetX}`)
-check("mini drag moves bar on Y", math.abs(moved.Y - targetY) < 0.01, `{moved.Y} vs {targetY}`)
-check("mini bar Position follows drag", math.abs(mini.Position.X.Offset - moved.X) < 0.01 and math.abs(mini.Position.Y.Offset - moved.Y) < 0.01, tostring(mini.Position))
+check("topbar drag strip exposed", win._tbDrag ~= nil)
+local fired = beginOn(win._tbDrag, fakeInput(Enum.UserInputType.MouseButton1, 300, 30))
+local entry = win._pointer._active[win._tbDrag]
+check("main drag InputBegan fires", fired >= 1, fired)
+check("main drag registers pointer entry", win._pointer:IsActive(win._tbDrag) == true)
+check(
+    "mouse-down does not move window",
+    root.Position.X.Offset == startOffset.X and root.Position.Y.Offset == startOffset.Y,
+    tostring(root.Position)
+)
 
--- Overshoot clamps to the bottom-right corner.
-dispatchChanged(fakeInput(Enum.UserInputType.MouseMovement, 99999, 99999))
-local right = win._miniPos
-check("mini drag clamps max X", math.abs(right.X - (vp.X - 256)) < 0.01, right.X)
-check("mini drag clamps max Y", math.abs(right.Y - (vp.Y - 52)) < 0.01, right.Y)
--- Undershoot clamps to the top-left corner.
-dispatchChanged(fakeInput(Enum.UserInputType.MouseMovement, -99999, -99999))
-local left = win._miniPos
-check("mini drag clamps min X/Y", left.X == 0 and left.Y == 0, tostring(left))
--- Park at a known spot.
-local parkedX = math.min(140, math.max(0, vp.X - 256))
-local parkedY = math.min(90, math.max(0, vp.Y - 52))
-win:_setMiniBarPosition(Vector2.new(parkedX, parkedY))
-dispatchEnded(fakeInput(Enum.UserInputType.MouseButton1, 300, 30))
-check("mini drag releases pointer entry", win._pointer:IsActive(mini) == false)
-check("mini drag ended leaves position parked", math.abs(win._miniPos.X - parkedX) < 0.01 and math.abs(win._miniPos.Y - parkedY) < 0.01, tostring(win._miniPos))
+local originInput = Vector2.new(300, 30)
+local targetInput = Vector2.new(370, 70)
+local want = expectedOffset(startOffset, originInput, targetInput)
+if entry and entry.changed then
+    entry.changed(fakeInput(Enum.UserInputType.MouseMovement, targetInput.X, targetInput.Y))
+end
+local movedOffset = Vector2.new(root.Position.X.Offset, root.Position.Y.Offset)
+check("main drag tracks cursor X", math.abs(movedOffset.X - want.X) < 0.01, `{movedOffset.X} vs {want.X}`)
+check("main drag tracks cursor Y", math.abs(movedOffset.Y - want.Y) < 0.01, `{movedOffset.Y} vs {want.Y}`)
+local movedAbs = root.AbsolutePosition
+local expectAbsDelta = Vector2.new(want.X - startOffset.X, want.Y - startOffset.Y)
+check(
+    "window moves with cursor absolute delta",
+    math.abs((movedAbs.X - startAbs.X) - expectAbsDelta.X) < 0.01 and math.abs((movedAbs.Y - startAbs.Y) - expectAbsDelta.Y) < 0.01,
+    `{movedAbs.X - startAbs.X},{movedAbs.Y - startAbs.Y} vs {expectAbsDelta.X},{expectAbsDelta.Y}`
+)
 
-win:Restore()
-check("restore hides mini bar and shows root", win.State == "regular" and mini.Visible == false and win._root.Visible == true)
+-- Overshoot past bottom-right stays fully on screen.
+if entry and entry.changed then
+    entry.changed(fakeInput(Enum.UserInputType.MouseMovement, 99999, 99999))
+end
+local vp = win:_viewportSize()
+local atMax = root.AbsolutePosition
+check(
+    "drag overshoot clamps right edge on screen",
+    math.abs((atMax.X + renderedSize.X) - vp.X) <= 1,
+    `{atMax.X + renderedSize.X} vs {vp.X}`
+)
+check(
+    "drag overshoot clamps bottom edge on screen",
+    math.abs((atMax.Y + renderedSize.Y) - vp.Y) <= 1,
+    `{atMax.Y + renderedSize.Y} vs {vp.Y}`
+)
+
+-- Undershoot past top-left clamps to the screen corner (accounts for GUI inset).
+if entry and entry.changed then
+    entry.changed(fakeInput(Enum.UserInputType.MouseMovement, -99999, -99999))
+end
+local atMin = root.AbsolutePosition
+check(
+    "drag undershoot clamps to top-left corner",
+    math.abs(atMin.X) < 0.01 and math.abs(atMin.Y) < 0.01,
+    tostring(atMin)
+)
+
+-- Release ends the drag; further movement must not move the window.
+if entry then
+    entry.ended(fakeInput(Enum.UserInputType.MouseButton1, 0, 0))
+end
+check("main drag releases pointer entry", win._pointer:IsActive(win._tbDrag) == false)
+local parked = Vector2.new(root.Position.X.Offset, root.Position.Y.Offset)
+if entry and entry.changed then
+    entry.changed(fakeInput(Enum.UserInputType.MouseMovement, 300, 300))
+end
+check(
+    "window stays put after drag ends",
+    root.Position.X.Offset == parked.X and root.Position.Y.Offset == parked.Y,
+    tostring(root.Position)
+)
+
+-- Sidebar header drag shares the same corrected path.
+win:_fitToViewport(true)
+task.wait()
+local sbStart = Vector2.new(root.Position.X.Offset, root.Position.Y.Offset)
+local sbFired = beginOn(win._sbDrag, fakeInput(Enum.UserInputType.Touch, 40, 20))
+local sbEntry = win._pointer._active[win._sbDrag]
+if sbEntry and sbEntry.changed then
+    sbEntry.changed(fakeInput(Enum.UserInputType.Touch, 70, 45))
+end
+local sbWant = expectedOffset(sbStart, Vector2.new(40, 20), Vector2.new(70, 45))
+check("sidebar drag strip registers", sbFired >= 1 and win._pointer:IsActive(win._sbDrag) == true)
+check(
+    "sidebar drag tracks touch delta",
+    math.abs(root.Position.X.Offset - sbWant.X) < 0.01 and math.abs(root.Position.Y.Offset - sbWant.Y) < 0.01,
+    `{root.Position.X.Offset},{root.Position.Y.Offset} vs {sbWant.X},{sbWant.Y}`
+)
+if sbEntry then
+    sbEntry.ended(fakeInput(Enum.UserInputType.Touch, 70, 45))
+end
+check("sidebar drag releases pointer entry", win._pointer:IsActive(win._sbDrag) == false)
+
+-- Mini close hides both; Toggle returns to the centred minimized bar.
 win:Minimize()
-check("re-minimize restores parked position", math.abs(win._miniPos.X - parkedX) < 0.01 and math.abs(win._miniPos.Y - parkedY) < 0.01, tostring(win._miniPos))
-
--- Mini close hides both; Toggle returns to minimized bar with parked position.
 local okClick = pcall(function()
     for _, c in ipairs(getconnections(win._miniClose.MouseButton1Click)) do
-        if type(c.Function) == "function" then c.Function() end
+        if type(c.Function) == "function" then
+            c.Function()
+        end
     end
 end)
 check("mini close handler fires", okClick)
-check("mini close hides bar", win.State == "hidden" and mini.Visible == false and win._root.Visible == false, win.State)
+check("mini close hides bar and root", win.State == "hidden" and mini.Visible == false and win._root.Visible == false, win.State)
 win:Toggle()
-check("toggle from hidden returns mini bar", win.State == "minimized" and mini.Visible == true and win._root.Visible == false, win.State)
+check("toggle from hidden returns minimized state", win.State == "minimized" and mini.Visible == true and win._root.Visible == false, win.State)
+assertCenteredTop("mini bar centered after toggle", win:_viewportSize())
 win:Restore()
-
--- Viewport shrink re-clamps the parked bar.
-local realViewport = win._viewportSize
-win._viewportSize = function()
-    return Vector2.new(400, 320)
-end
-win:_fitToViewport(false)
-check("viewport change clamps mini bar", win._miniPos.X <= 400 - 256 and win._miniPos.Y <= 320 - 52 and win._miniPos.X >= 0 and win._miniPos.Y >= 0, tostring(win._miniPos))
-win._viewportSize = realViewport
 
 print("MINISLIDER_RESULT", "pass=" .. Results.pass, "fail=" .. Results.fail)
 getgenv().MiniSliderResults = Results
