@@ -72,6 +72,258 @@ local function cleanProfileName(name: any): string?
     return clean
 end
 
+--==================================================================================
+-- Snapshot sanitization (Stage 5C)
+--
+-- Anything read from Config.json, a named profile, or the clipboard passes
+-- through here before it can touch the UI: unknown keys are dropped, shapes
+-- are checked, numbers are clamped and NaN/inf are rejected. A snapshot with
+-- no recognizable section at all is rejected (nil) so ImportProfile can say so.
+--==================================================================================
+
+local SNAPSHOT_FLAG_LIMIT = 512
+local SNAPSHOT_ID_LIMIT = 512
+local SNAPSHOT_COL_LIMIT = 3
+local SNAPSHOT_COLUMN_CARDS = 256
+
+local function finiteNumber(value: any, min: number, max: number): number?
+    local n = tonumber(value)
+    if n == nil or n ~= n or n == math.huge or n == -math.huge then
+        return nil
+    end
+    return math.clamp(n, min, max)
+end
+
+local function sanitizeFlagValue(value: any, depth: number?): any
+    local d = depth or 0
+    local kind = typeof(value)
+    if kind == "boolean" or kind == "string" then
+        return value
+    elseif kind == "number" then
+        if value ~= value or value == math.huge or value == -math.huge then
+            return nil
+        end
+        return value
+    elseif kind == "Color3" then
+        return { __type = "Color3", R = value.R, G = value.G, B = value.B }
+    elseif type(value) == "table" and d < 4 then
+        local out = {}
+        local count = 0
+        for key, item in pairs(value) do
+            if count >= 256 then
+                break
+            end
+            local keyKind = type(key)
+            if keyKind == "string" or keyKind == "number" then
+                local clean = sanitizeFlagValue(item, d + 1)
+                if clean ~= nil then
+                    out[key] = clean
+                    count += 1
+                end
+            end
+        end
+        return out
+    end
+    return nil
+end
+
+local function sanitizeThemeState(raw: any): any?
+    if type(raw) == "string" then
+        return raw
+    end
+    if type(raw) ~= "table" then
+        return nil
+    end
+    local base = type(raw.Base) == "string" and raw.Base or "Default"
+    local overrides: any = {}
+    if raw.Overrides ~= nil and type(raw.Overrides) ~= "table" then
+        return nil
+    end
+    if type(raw.Overrides) == "table" then
+        for key, value in pairs(raw.Overrides) do
+            if type(key) == "string" then
+                if THEME_COLOR_SET[key] and type(value) == "table" and value.__type == "Color3" then
+                    overrides[key] = {
+                        __type = "Color3",
+                        R = finiteNumber(value.R, 0, 1) or 0,
+                        G = finiteNumber(value.G, 0, 1) or 0,
+                        B = finiteNumber(value.B, 0, 1) or 0,
+                    }
+                elseif THEME_NUMBER_KEYS[key] ~= nil then
+                    local spec = THEME_NUMBER_KEYS[key]
+                    local n = finiteNumber(value, spec[1], spec[2])
+                    if n ~= nil then
+                        overrides[key] = n
+                    end
+                end
+            end
+        end
+    end
+    return { Base = base, Overrides = overrides }
+end
+
+local function sanitizeIdList(raw: any): { string }
+    local out: { string } = {}
+    if type(raw) ~= "table" then
+        return out
+    end
+    for _, id in ipairs(raw) do
+        if #out >= SNAPSHOT_ID_LIMIT then
+            break
+        end
+        if type(id) == "string" and #id > 0 and #id <= 128 then
+            out[#out + 1] = id
+        end
+    end
+    return out
+end
+
+local function sanitizeSnapshot(raw: any): any?
+    if type(raw) ~= "table" then
+        return nil
+    end
+    local out: any = {}
+    local known = 0
+
+    if type(raw.Flags) == "table" then
+        local flags: any = {}
+        local count = 0
+        for flag, value in pairs(raw.Flags) do
+            if count >= SNAPSHOT_FLAG_LIMIT then
+                break
+            end
+            if type(flag) == "string" and #flag > 0 and #flag <= 128 then
+                local clean = sanitizeFlagValue(value)
+                if clean ~= nil then
+                    flags[flag] = clean
+                    count += 1
+                end
+            end
+        end
+        out.Flags = flags
+        known += 1
+    end
+
+    local theme = sanitizeThemeState(raw.Theme)
+    if theme ~= nil then
+        out.Theme = theme
+        known += 1
+    end
+
+    if type(raw.Layout) == "table" then
+        local layout: any = {}
+        local pages = 0
+        for subId, cols in pairs(raw.Layout) do
+            if pages >= 64 then
+                break
+            end
+            if type(subId) == "string" and #subId > 0 and #subId <= 128 and type(cols) == "table" then
+                local cleanCols: any = {}
+                local colOut = 0
+                for ci = 1, math.min(#cols, SNAPSHOT_COL_LIMIT) do
+                    local col = cols[ci]
+                    if type(col) == "table" then
+                        local ids: { string } = {}
+                        for i = 1, math.min(#col, SNAPSHOT_COLUMN_CARDS) do
+                            local id = col[i]
+                            if type(id) == "string" and #id > 0 and #id <= 128 then
+                                ids[#ids + 1] = id
+                            end
+                        end
+                        colOut += 1
+                        cleanCols[colOut] = ids
+                    end
+                end
+                layout[subId] = cleanCols
+                pages += 1
+            end
+        end
+        out.Layout = layout
+        known += 1
+    end
+
+    if type(raw.Favorites) == "table" then
+        out.Favorites = sanitizeIdList(raw.Favorites)
+        known += 1
+    end
+
+    if type(raw.Floating) == "table" then
+        local floating: any = {}
+        local count = 0
+        for cardId, pos in pairs(raw.Floating) do
+            if count >= SNAPSHOT_ID_LIMIT then
+                break
+            end
+            if type(cardId) == "string" and #cardId > 0 and #cardId <= 128 and type(pos) == "table" then
+                floating[cardId] = {
+                    X = finiteNumber(pos.X, -20000, 20000) or 0,
+                    Y = finiteNumber(pos.Y, -20000, 20000) or 0,
+                    W = finiteNumber(pos.W, FLOAT_MIN_WIDTH, FLOAT_MAX_WIDTH) or FLOAT_WIDTH,
+                }
+                count += 1
+            end
+        end
+        out.Floating = floating
+        known += 1
+    end
+
+    if type(raw.Collapsed) == "table" then
+        local collapsed: any = {}
+        local count = 0
+        for cardId, state in pairs(raw.Collapsed) do
+            if count >= SNAPSHOT_ID_LIMIT then
+                break
+            end
+            if type(cardId) == "string" and #cardId > 0 and #cardId <= 128 and type(state) == "boolean" then
+                collapsed[cardId] = state
+                count += 1
+            end
+        end
+        out.Collapsed = collapsed
+        known += 1
+    end
+
+    if type(raw.Subtabs) == "table" then
+        local subtabs: any = {}
+        local count = 0
+        for tabId, subId in pairs(raw.Subtabs) do
+            if count >= SNAPSHOT_ID_LIMIT then
+                break
+            end
+            if type(tabId) == "string" and type(subId) == "string" and #tabId > 0 and #tabId <= 128 and #subId > 0 and #subId <= 128 then
+                subtabs[tabId] = subId
+                count += 1
+            end
+        end
+        out.Subtabs = subtabs
+        known += 1
+    end
+
+    if type(raw.ActiveTab) == "string" and #raw.ActiveTab > 0 and #raw.ActiveTab <= 128 then
+        out.ActiveTab = raw.ActiveTab
+        known += 1
+    end
+
+    if type(raw.ToggleKeybind) == "string" and #raw.ToggleKeybind > 0 and #raw.ToggleKeybind <= 32 then
+        out.ToggleKeybind = raw.ToggleKeybind
+        known += 1
+    end
+
+    if type(raw.Ui) == "table" then
+        local ui: any = {}
+        if type(raw.Ui.KeybindOverlay) == "boolean" then
+            ui.KeybindOverlay = raw.Ui.KeybindOverlay
+        end
+        out.Ui = ui
+        known += 1
+    end
+
+    if known == 0 then
+        return nil
+    end
+    return out
+end
+
 local ConfigManager = {}
 ConfigManager.__index = ConfigManager
 
@@ -145,13 +397,17 @@ function Library:_loadConfigStore(force: boolean?): any
         for name, snapshot in pairs(decoded.Profiles) do
             local clean = cleanProfileName(name)
             if clean and type(snapshot) == "table" then
-                self._profiles[clean] = snapshot
+                local safe = sanitizeSnapshot(snapshot)
+                if safe ~= nil then
+                    self._profiles[clean] = safe
+                end
             end
         end
         if type(decoded.Presets) == "table" then
             for name, preset in pairs(decoded.Presets) do
-                if type(name) == "string" and type(preset) == "table" then
-                    self._themePresets[name] = preset
+                local cleanPreset = type(name) == "string" and type(preset) == "table" and sanitizeThemeState(preset) or nil
+                if cleanPreset ~= nil then
+                    self._themePresets[name] = cleanPreset
                 end
             end
         end
@@ -170,8 +426,11 @@ function Library:_loadConfigStore(force: boolean?): any
         if type(decoded.ToggleKeybind) == "string" then
             legacy.ToggleKeybind = decoded.ToggleKeybind
         end
-        self._profiles.default = legacy
-        self._profileActive = "default"
+        local safeLegacy = sanitizeSnapshot(legacy)
+        if safeLegacy ~= nil then
+            self._profiles.default = safeLegacy
+            self._profileActive = "default"
+        end
     end
 
     local version = tonumber(decoded.SchemaVersion) or 1
@@ -217,6 +476,101 @@ function Library:_firstWindow(): any
     return nil
 end
 
+--==================================================================================
+-- Per-window flag scoping (Stage 5C, R9)
+--
+-- Every window owns `_flags` and `_elementsByFlag`. Library.Flags and
+-- Library._elementsByFlag mirror the first live window so single-window
+-- scripts (Library.Flags.flag) behave exactly as before; a second window's
+-- flags never overwrite the first window's state or snapshot.
+--==================================================================================
+
+function Library:_isPrimaryWindow(win: any): boolean
+    if win == nil then
+        return false
+    end
+    local first = self:_firstWindow()
+    if first then
+        return first == win
+    end
+    -- Window still under construction: it will be the first one.
+    return #self._windows == 0
+end
+
+function Library:_setFlag(win: any, flag: string?, value: any)
+    if flag == nil then
+        return
+    end
+    if win then
+        if type(win._flags) ~= "table" then
+            win._flags = {}
+        end
+        win._flags[flag] = value
+    end
+    if win == nil or self:_isPrimaryWindow(win) then
+        self.Flags[flag] = value
+    end
+end
+
+function Library:_registerFlag(win: any, el: any)
+    local flag = el and el.Flag
+    if flag == nil then
+        return
+    end
+    if win then
+        if type(win._elementsByFlag) ~= "table" then
+            win._elementsByFlag = {}
+        end
+        win._elementsByFlag[flag] = el
+    end
+    if win == nil or self:_isPrimaryWindow(win) then
+        self._elementsByFlag[flag] = el
+    end
+end
+
+function Library:_unregisterFlag(win: any, flag: any, el: any)
+    if flag == nil then
+        return
+    end
+    if win and type(win._elementsByFlag) == "table" and win._elementsByFlag[flag] == el then
+        win._elementsByFlag[flag] = nil
+    end
+    if self._elementsByFlag[flag] == el then
+        self._elementsByFlag[flag] = nil
+    end
+end
+
+-- Re-points the library-level mirrors at the new first live window after the
+-- previous primary window is destroyed.
+function Library:_reprimaryWindow()
+    table.clear(self.Flags)
+    table.clear(self._elementsByFlag)
+    local win = self:_firstWindow()
+    if not win then
+        return
+    end
+    if type(win._flags) == "table" then
+        for flag, value in pairs(win._flags) do
+            self.Flags[flag] = value
+        end
+    end
+    if type(win._elementsByFlag) == "table" then
+        for flag, el in pairs(win._elementsByFlag) do
+            if not el._destroyed then
+                self._elementsByFlag[flag] = el
+            end
+        end
+    end
+end
+
+function Library:_syncConfigWindows()
+    for _, win in ipairs(self._windows) do
+        if not win.Destroyed and type(win._syncConfigUI) == "function" then
+            win:_syncConfigUI()
+        end
+    end
+end
+
 -- Snapshots the live UI: element flags, theme customization, per-page card
 -- layout (column assignment + order), favorites, collapsed cards, floating
 -- panel positions, active subtabs and the toggle keybind.
@@ -230,7 +584,11 @@ function Library:_takeSnapshot(win: any): any
         Collapsed = {},
         Subtabs = {},
     }
-    for flag, value in pairs(self.Flags) do
+    local flagSource = self.Flags
+    if win and not self:_isPrimaryWindow(win) and type(win._flags) == "table" then
+        flagSource = win._flags
+    end
+    for flag, value in pairs(flagSource) do
         local encoded = serializeValue(value)
         if encoded ~= nil then
             snapshot.Flags[flag] = encoded
@@ -272,6 +630,13 @@ function Library:_applySnapshot(win: any, snapshot: any): boolean
     if type(snapshot) ~= "table" then
         return false
     end
+    -- Defensive pass: even an in-memory snapshot may have been edited by hand
+    -- or decoded from untrusted JSON. Bad shapes never reach the UI.
+    local cleanSnapshot = sanitizeSnapshot(snapshot)
+    if cleanSnapshot == nil then
+        return false
+    end
+    snapshot = cleanSnapshot
     self._loadingConfig = true
 
     if type(snapshot.Theme) == "table" then
@@ -281,16 +646,27 @@ function Library:_applySnapshot(win: any, snapshot: any): boolean
     end
 
     if type(snapshot.Flags) == "table" then
+        local winRegistry = win and type(win._elementsByFlag) == "table" and win._elementsByFlag or nil
+        local primary = win == nil or self:_isPrimaryWindow(win)
         for flag, rawValue in pairs(snapshot.Flags) do
             local value = deserializeValue(rawValue)
-            local el = self._elementsByFlag[flag]
+            local el = winRegistry and winRegistry[flag] or nil
+            if el ~= nil and el._destroyed then
+                el = nil
+            end
+            if el == nil and primary then
+                el = self._elementsByFlag[flag]
+                if el ~= nil and el._destroyed then
+                    el = nil
+                end
+            end
             if el and type(el._silentSet) == "function" then
                 local okSet, err = pcall(el._silentSet, value)
                 if not okSet then
                     warn(`[OllieUI] config apply failed for flag "{tostring(flag)}": {tostring(err)}`)
                 end
             else
-                self.Flags[flag] = value
+                self:_setFlag(win, flag, value)
             end
         end
     end
@@ -315,9 +691,14 @@ function Library:_applySnapshot(win: any, snapshot: any): boolean
 end
 
 -- Debounced auto-save (1.2 s after the last mutation) into the active profile.
-function Library:_scheduleSave()
+-- Remembers which window changed last so a two-window setup autosaves the
+-- window the user actually touched, falling back to the first live window.
+function Library:_scheduleSave(win: any?)
     if not self._config.Enabled or self._loadingConfig or self._destroyed then
         return
+    end
+    if win and not win.Destroyed then
+        self._saveWindow = win
     end
     self._saveToken += 1
     local token = self._saveToken
@@ -325,12 +706,15 @@ function Library:_scheduleSave()
         if self._destroyed or token ~= self._saveToken then
             return
         end
-        local win = self:_firstWindow()
-        if win then
+        local target = self._saveWindow
+        if not target or target.Destroyed then
+            target = self:_firstWindow()
+        end
+        if target then
             local name = self._profileActive or "default"
-            self:_saveProfile(name, win)
-            if win._syncConfigUI then
-                win:_syncConfigUI()
+            self:_saveProfile(name, target)
+            if target._syncConfigUI then
+                target:_syncConfigUI()
             end
         end
     end)
@@ -401,10 +785,7 @@ function Library:DeleteProfile(name: any): (boolean, string)
         self._profileAutoload = nil
     end
     self:_writeConfigFile()
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`Deleted "{clean}"`)
 end
 
@@ -433,10 +814,7 @@ function Library:RenameProfile(oldName: any, newName: any): (boolean, string)
         self._profileAutoload = to
     end
     self:_writeConfigFile()
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`Renamed "{from}" to "{to}"`)
 end
 
@@ -461,10 +839,7 @@ function Library:SetAutoloadProfile(name: any): (boolean, string)
     end
     self._profileAutoload = clean
     self:_writeConfigFile()
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`"{clean}" will autoload on start`)
 end
 
@@ -502,21 +877,26 @@ function Library:ImportProfile(name: any, json: string): (boolean, string)
     if not clean then
         return false, "Enter a config name first."
     end
+    if type(json) ~= "string" or json:match("^%s*$") then
+        return false, "Paste config JSON first."
+    end
     local ok, decoded = pcall(function()
         return HttpService:JSONDecode(json)
     end)
     if not ok or type(decoded) ~= "table" then
         return false, "That is not valid config JSON."
     end
+    -- Reject anything that is not a recognizable profile; sanitize the rest.
+    local cleanSnapshot = sanitizeSnapshot(decoded)
+    if cleanSnapshot == nil then
+        return false, "That JSON is not a MittensUI config profile."
+    end
     self:_loadConfigStore()
-    self._profiles[clean] = decoded
+    self._profiles[clean] = cleanSnapshot
     if not self:_writeConfigFile() then
         return false, "Failed to write Config.json"
     end
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`Imported "{clean}"`)
 end
 
@@ -672,8 +1052,8 @@ end
 
 function ConfigManager:Export(name: any?): string?
     local json = Library:ExportProfile(name or self._win._configSelected or self._win._configNameInput and self._win._configNameInput.Value)
-    if json and type(setclipboard) == "function" then
-        pcall(setclipboard, json)
+    if json then
+        copyToClipboard(json)
     end
     return json
 end

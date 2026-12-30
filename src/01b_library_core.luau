@@ -140,6 +140,8 @@ local Library = {
     _tooltipLabel = nil,
     _tooltipToken = 0,
     _pointer = nil,
+    _tweens = setmetatable({}, { __mode = "k" }),
+    _storeLoaded = false,
     _activeWindow = nil,
     _notifActive = {},
     _notifQueue = {},
@@ -366,6 +368,81 @@ function Library:_listenTheme(maid: any?, fn: (Theme) -> ())
         end)
     end
     return entry
+end
+
+--==================================================================================
+-- Tracked tween manager (Stage 5C, R7)
+--
+-- One live tween per (target, channel). Starting a new tween on the same
+-- channel cancels the previous one, so rapid clicks never stack tweens on one
+-- property. Targets are weak keys, so destroyed instances are not retained,
+-- and nothing is pushed into win._maid (which would grow without bound).
+--==================================================================================
+
+function Library:_tween(target: Instance, channel: string, info: TweenInfo, goals: { [string]: any }): Tween?
+    if typeof(target) ~= "Instance" or target.Parent == nil then
+        return nil
+    end
+    local bucket = self._tweens[target]
+    if not bucket then
+        bucket = {}
+        self._tweens[target] = bucket
+    end
+    local prev = bucket[channel]
+    if prev then
+        pcall(prev.Cancel, prev)
+        bucket[channel] = nil
+    end
+    local ok, tw = pcall(function()
+        return TweenService:Create(target, info, goals)
+    end)
+    if not ok or not tw then
+        return nil
+    end
+    bucket[channel] = tw
+    tw:Play()
+    return tw
+end
+
+function Library:_cancelTween(target: Instance, channel: string?)
+    local bucket = self._tweens[target]
+    if not bucket then
+        return
+    end
+    if channel ~= nil then
+        local tw = bucket[channel]
+        if tw then
+            pcall(tw.Cancel, tw)
+            bucket[channel] = nil
+        end
+        return
+    end
+    for key, tw in pairs(bucket) do
+        pcall(tw.Cancel, tw)
+        bucket[key] = nil
+    end
+    self._tweens[target] = nil
+end
+
+-- Cancels every tracked tween whose target has been destroyed or lives under
+-- `root`. Called when a window is torn down.
+function Library:_sweepTweens(root: Instance?)
+    for target, bucket in pairs(self._tweens) do
+        local dead = typeof(target) ~= "Instance" or target.Parent == nil
+        if not dead and root ~= nil then
+            local ok, under = pcall(function()
+                return target == root or target:IsDescendantOf(root)
+            end)
+            dead = ok and under == true
+        end
+        if dead then
+            for key, tw in pairs(bucket) do
+                pcall(tw.Cancel, tw)
+                bucket[key] = nil
+            end
+            self._tweens[target] = nil
+        end
+    end
 end
 
 function Library:_refreshTheme()

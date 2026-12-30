@@ -544,6 +544,53 @@ uses Quint/Quart Out between 0.14 s and 0.22 s.
   `FloatingPanel:Destroy()` without `silent` routes through
   `card:SetFloating(false)` so calling Destroy on a panel docks its card.
 
+### 8.5 Performance, reliability and responsiveness (Stages 5A–5C)
+
+- **5A — pointer controller and scroll locks (`src/01b_library_core.luau`).**
+  One shared `PointerController` per window installs a single
+  `InputChanged` / `InputEnded` pair; drag surfaces (cards, sliders, range
+  sliders, panels, resize grips, pill strip) register only for the duration
+  of a press through `win._pointer`. On touch, the nearest ancestor
+  `ScrollingFrame` is locked with a ref count while a drag is active so the
+  page does not scroll under the control.
+- **5B — responsive chrome and viewport fit (`src/05a_window.luau`,
+  `src/05c_minibar.luau`, `src/03_layout.luau`, `src/06_api.luau`).**
+  `win:_viewportSize()`, `win:_applyResponsive()` and `win:_fitToViewport(center?)`
+  size the window to the viewport (margins, minimum 320×280), switch the
+  sidebar to a 56 px compact rail below `COMPACT_WIDTH = 760`, collapse the
+  card grid to one column when the inner page width is below
+  `COLUMN_1_MAX_WIDTH = 520`, and bind `workspace.CurrentCamera.ViewportSize`
+  plus `CurrentCamera` changes once per window. Resize grips on the right,
+  bottom and corner edges drive `Window:Resize` / `SetSize`; `SetPosition`,
+  `GetSize` and `GetPosition` complete the window geometry API.
+- **5C — per-window flags (R9).** Every window owns `win._flags` and
+  `win._elementsByFlag`. `Library:_setFlag` / `_registerFlag` /
+  `_unregisterFlag` write the window table and mirror to `Library.Flags` /
+  `_elementsByFlag` only while the window is the first live window; destroying
+  the primary window runs `Library:_reprimaryWindow()` to rebuild the mirrors
+  from the next window. `Window:GetFlag/SetFlag/GetFlags` expose the scoped
+  state. Snapshots read the window's own flags and `_applySnapshot` looks up
+  the window registry first.
+- **5C — tracked tween manager (R7).** `Library:_tween(target, channel, info, goals)`
+  keeps one tween per `(target, channel)` in a weak-keyed table, cancels the
+  previous tween on that channel, and `Library:_cancelTween` / `_sweepTweens`
+  clear channels or every tween under a torn-down root. Element and layout
+  transitions (sub-tab page, floating pop-in, nav indicator, toggle, slider,
+  checkbox, range, segmented, button scale, nav pill) route through it so
+  transient animations never accumulate in `win._maid`.
+- **5C — config sanitization.** `sanitizeSnapshot` in `src/02_config.luau`
+  runs on config-store load, `ImportProfile`, and `_applySnapshot`: unknown
+  keys are dropped, theme bases and color/number overrides are allowlisted and
+  clamped, layout columns are capped and compacted, floating positions and
+  widths are clamped, favorites/subtabs/keybind are bounded, and a snapshot
+  with no recognizable section is rejected.
+- **5C — teardown contract (R12).** `Library:Destroy(full?)` keeps preferences
+  by default (theme overrides, presets, named profiles, config cache) so a
+  new window reuses them; `Destroy(true)` clears profiles, autoload, theme
+  presets, overrides, and config back to defaults. `Library:Reset()` performs
+  the full teardown and re-arms the library so `CreateWindow` can be called
+  immediately.
+
 ---
 
 ## 9. Verification log
@@ -626,6 +673,23 @@ Stage 4E live harness (`MittensStage4ETest.luau`, 40 pass / 0 fail):
 | Collapse sync | collapsing a floating card shrinks the panel height and expanding restores it |
 | Independent destroy | `panel:Destroy()` docks its card, clears `_panel`, removes it from `_win._panels` and `GetFloatingPanels` |
 | Destroy cleanup | `Library:Destroy` sets both Destroyed flags and leaves no stale GUI |
+
+Stage 5 live harnesses: `MittensStage5ATest.luau` 55 pass / 0 fail,
+`MittensStage5BTest.luau` 83 pass / 0 fail, `MittensStage5CTest.luau`
+89 pass / 0 fail.
+
+| Area (Stage 5) | Result |
+|---|---|
+| Shared pointer / scroll lock (5A) | one controller per window; drag start locks the nearest ScrollingFrame on touch, ref-counted; drag end releases it; direct drags register and unregister cleanly |
+| Responsive chrome (5B) | 1280×720 keeps 920×580 centered; viewport matrix clamps to fit with margins; compact sidebar below 760 wide switches rows to 40 px icons; one-column below 520 inner width, 2 columns at 700 px wide, 3 above 820 |
+| Resize API (5B) | `Window:Resize/SetSize/GetPosition/SetPosition/GetSize` clamp to 320×280 minimum and viewport bounds; resize grips present |
+| Window flag scoping (5C) | two windows with the same flag keep independent values and elements; secondary writes never touch `Library.Flags` or the primary window; `GetFlag/SetFlag/GetFlags` read own state |
+| Re-primary (5C) | destroying the first window promotes the second; `Library.Flags` and `_elementsByFlag` mirror the new primary; old flags gone |
+| Destroy / Reset (5C) | `Destroy()` preserves theme overrides, presets, and profiles; re-create reuses them; `Reset()` clears overrides/presets/profiles/config and `CreateWindow` works after |
+| Config sanitization (5C) | malformed/non-object/unrelated/empty/blank imports rejected; unknown keys dropped; theme colors clamped 0..1, radius clamped 18, transparency clamped 0; layout capped/compacted; floating X clamped 20000 and W clamped 560; favorites/subtabs/keybind filtered; store load drops junk profiles and sanitizes presets |
+| Tween manager (5C) | `_tween(target, channel, …)` replaces and cancels the prior channel tween, separate channels coexist, `_cancelTween` clears one or all, `_sweepTweens(root)` cancels window tweens, destroyed target returns nil; 25 rapid checkbox/segmented/range updates add no window maid entries and settle to final values |
+| Panel clamp on fit (5C) | `_fitToViewport` re-clamps an open floating panel back inside the live viewport |
+| Live regressions | Stage 5B 83/0, Stage 5A 55/0, Stage 4E 40/0 after Stage 5C edits |
 
 Not yet re-verified after the final rebuild: full drag gesture with real mouse
 input (drop target geometry and move path are verified programmatically); the

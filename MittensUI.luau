@@ -793,6 +793,8 @@ local Library = {
     _tooltipLabel = nil,
     _tooltipToken = 0,
     _pointer = nil,
+    _tweens = setmetatable({}, { __mode = "k" }),
+    _storeLoaded = false,
     _activeWindow = nil,
     _notifActive = {},
     _notifQueue = {},
@@ -1019,6 +1021,81 @@ function Library:_listenTheme(maid: any?, fn: (Theme) -> ())
         end)
     end
     return entry
+end
+
+--==================================================================================
+-- Tracked tween manager (Stage 5C, R7)
+--
+-- One live tween per (target, channel). Starting a new tween on the same
+-- channel cancels the previous one, so rapid clicks never stack tweens on one
+-- property. Targets are weak keys, so destroyed instances are not retained,
+-- and nothing is pushed into win._maid (which would grow without bound).
+--==================================================================================
+
+function Library:_tween(target: Instance, channel: string, info: TweenInfo, goals: { [string]: any }): Tween?
+    if typeof(target) ~= "Instance" or target.Parent == nil then
+        return nil
+    end
+    local bucket = self._tweens[target]
+    if not bucket then
+        bucket = {}
+        self._tweens[target] = bucket
+    end
+    local prev = bucket[channel]
+    if prev then
+        pcall(prev.Cancel, prev)
+        bucket[channel] = nil
+    end
+    local ok, tw = pcall(function()
+        return TweenService:Create(target, info, goals)
+    end)
+    if not ok or not tw then
+        return nil
+    end
+    bucket[channel] = tw
+    tw:Play()
+    return tw
+end
+
+function Library:_cancelTween(target: Instance, channel: string?)
+    local bucket = self._tweens[target]
+    if not bucket then
+        return
+    end
+    if channel ~= nil then
+        local tw = bucket[channel]
+        if tw then
+            pcall(tw.Cancel, tw)
+            bucket[channel] = nil
+        end
+        return
+    end
+    for key, tw in pairs(bucket) do
+        pcall(tw.Cancel, tw)
+        bucket[key] = nil
+    end
+    self._tweens[target] = nil
+end
+
+-- Cancels every tracked tween whose target has been destroyed or lives under
+-- `root`. Called when a window is torn down.
+function Library:_sweepTweens(root: Instance?)
+    for target, bucket in pairs(self._tweens) do
+        local dead = typeof(target) ~= "Instance" or target.Parent == nil
+        if not dead and root ~= nil then
+            local ok, under = pcall(function()
+                return target == root or target:IsDescendantOf(root)
+            end)
+            dead = ok and under == true
+        end
+        if dead then
+            for key, tw in pairs(bucket) do
+                pcall(tw.Cancel, tw)
+                bucket[key] = nil
+            end
+            self._tweens[target] = nil
+        end
+    end
 end
 
 function Library:_refreshTheme()
@@ -2796,6 +2873,258 @@ local function cleanProfileName(name: any): string?
     return clean
 end
 
+--==================================================================================
+-- Snapshot sanitization (Stage 5C)
+--
+-- Anything read from Config.json, a named profile, or the clipboard passes
+-- through here before it can touch the UI: unknown keys are dropped, shapes
+-- are checked, numbers are clamped and NaN/inf are rejected. A snapshot with
+-- no recognizable section at all is rejected (nil) so ImportProfile can say so.
+--==================================================================================
+
+local SNAPSHOT_FLAG_LIMIT = 512
+local SNAPSHOT_ID_LIMIT = 512
+local SNAPSHOT_COL_LIMIT = 3
+local SNAPSHOT_COLUMN_CARDS = 256
+
+local function finiteNumber(value: any, min: number, max: number): number?
+    local n = tonumber(value)
+    if n == nil or n ~= n or n == math.huge or n == -math.huge then
+        return nil
+    end
+    return math.clamp(n, min, max)
+end
+
+local function sanitizeFlagValue(value: any, depth: number?): any
+    local d = depth or 0
+    local kind = typeof(value)
+    if kind == "boolean" or kind == "string" then
+        return value
+    elseif kind == "number" then
+        if value ~= value or value == math.huge or value == -math.huge then
+            return nil
+        end
+        return value
+    elseif kind == "Color3" then
+        return { __type = "Color3", R = value.R, G = value.G, B = value.B }
+    elseif type(value) == "table" and d < 4 then
+        local out = {}
+        local count = 0
+        for key, item in pairs(value) do
+            if count >= 256 then
+                break
+            end
+            local keyKind = type(key)
+            if keyKind == "string" or keyKind == "number" then
+                local clean = sanitizeFlagValue(item, d + 1)
+                if clean ~= nil then
+                    out[key] = clean
+                    count += 1
+                end
+            end
+        end
+        return out
+    end
+    return nil
+end
+
+local function sanitizeThemeState(raw: any): any?
+    if type(raw) == "string" then
+        return raw
+    end
+    if type(raw) ~= "table" then
+        return nil
+    end
+    local base = type(raw.Base) == "string" and raw.Base or "Default"
+    local overrides: any = {}
+    if raw.Overrides ~= nil and type(raw.Overrides) ~= "table" then
+        return nil
+    end
+    if type(raw.Overrides) == "table" then
+        for key, value in pairs(raw.Overrides) do
+            if type(key) == "string" then
+                if THEME_COLOR_SET[key] and type(value) == "table" and value.__type == "Color3" then
+                    overrides[key] = {
+                        __type = "Color3",
+                        R = finiteNumber(value.R, 0, 1) or 0,
+                        G = finiteNumber(value.G, 0, 1) or 0,
+                        B = finiteNumber(value.B, 0, 1) or 0,
+                    }
+                elseif THEME_NUMBER_KEYS[key] ~= nil then
+                    local spec = THEME_NUMBER_KEYS[key]
+                    local n = finiteNumber(value, spec[1], spec[2])
+                    if n ~= nil then
+                        overrides[key] = n
+                    end
+                end
+            end
+        end
+    end
+    return { Base = base, Overrides = overrides }
+end
+
+local function sanitizeIdList(raw: any): { string }
+    local out: { string } = {}
+    if type(raw) ~= "table" then
+        return out
+    end
+    for _, id in ipairs(raw) do
+        if #out >= SNAPSHOT_ID_LIMIT then
+            break
+        end
+        if type(id) == "string" and #id > 0 and #id <= 128 then
+            out[#out + 1] = id
+        end
+    end
+    return out
+end
+
+local function sanitizeSnapshot(raw: any): any?
+    if type(raw) ~= "table" then
+        return nil
+    end
+    local out: any = {}
+    local known = 0
+
+    if type(raw.Flags) == "table" then
+        local flags: any = {}
+        local count = 0
+        for flag, value in pairs(raw.Flags) do
+            if count >= SNAPSHOT_FLAG_LIMIT then
+                break
+            end
+            if type(flag) == "string" and #flag > 0 and #flag <= 128 then
+                local clean = sanitizeFlagValue(value)
+                if clean ~= nil then
+                    flags[flag] = clean
+                    count += 1
+                end
+            end
+        end
+        out.Flags = flags
+        known += 1
+    end
+
+    local theme = sanitizeThemeState(raw.Theme)
+    if theme ~= nil then
+        out.Theme = theme
+        known += 1
+    end
+
+    if type(raw.Layout) == "table" then
+        local layout: any = {}
+        local pages = 0
+        for subId, cols in pairs(raw.Layout) do
+            if pages >= 64 then
+                break
+            end
+            if type(subId) == "string" and #subId > 0 and #subId <= 128 and type(cols) == "table" then
+                local cleanCols: any = {}
+                local colOut = 0
+                for ci = 1, math.min(#cols, SNAPSHOT_COL_LIMIT) do
+                    local col = cols[ci]
+                    if type(col) == "table" then
+                        local ids: { string } = {}
+                        for i = 1, math.min(#col, SNAPSHOT_COLUMN_CARDS) do
+                            local id = col[i]
+                            if type(id) == "string" and #id > 0 and #id <= 128 then
+                                ids[#ids + 1] = id
+                            end
+                        end
+                        colOut += 1
+                        cleanCols[colOut] = ids
+                    end
+                end
+                layout[subId] = cleanCols
+                pages += 1
+            end
+        end
+        out.Layout = layout
+        known += 1
+    end
+
+    if type(raw.Favorites) == "table" then
+        out.Favorites = sanitizeIdList(raw.Favorites)
+        known += 1
+    end
+
+    if type(raw.Floating) == "table" then
+        local floating: any = {}
+        local count = 0
+        for cardId, pos in pairs(raw.Floating) do
+            if count >= SNAPSHOT_ID_LIMIT then
+                break
+            end
+            if type(cardId) == "string" and #cardId > 0 and #cardId <= 128 and type(pos) == "table" then
+                floating[cardId] = {
+                    X = finiteNumber(pos.X, -20000, 20000) or 0,
+                    Y = finiteNumber(pos.Y, -20000, 20000) or 0,
+                    W = finiteNumber(pos.W, FLOAT_MIN_WIDTH, FLOAT_MAX_WIDTH) or FLOAT_WIDTH,
+                }
+                count += 1
+            end
+        end
+        out.Floating = floating
+        known += 1
+    end
+
+    if type(raw.Collapsed) == "table" then
+        local collapsed: any = {}
+        local count = 0
+        for cardId, state in pairs(raw.Collapsed) do
+            if count >= SNAPSHOT_ID_LIMIT then
+                break
+            end
+            if type(cardId) == "string" and #cardId > 0 and #cardId <= 128 and type(state) == "boolean" then
+                collapsed[cardId] = state
+                count += 1
+            end
+        end
+        out.Collapsed = collapsed
+        known += 1
+    end
+
+    if type(raw.Subtabs) == "table" then
+        local subtabs: any = {}
+        local count = 0
+        for tabId, subId in pairs(raw.Subtabs) do
+            if count >= SNAPSHOT_ID_LIMIT then
+                break
+            end
+            if type(tabId) == "string" and type(subId) == "string" and #tabId > 0 and #tabId <= 128 and #subId > 0 and #subId <= 128 then
+                subtabs[tabId] = subId
+                count += 1
+            end
+        end
+        out.Subtabs = subtabs
+        known += 1
+    end
+
+    if type(raw.ActiveTab) == "string" and #raw.ActiveTab > 0 and #raw.ActiveTab <= 128 then
+        out.ActiveTab = raw.ActiveTab
+        known += 1
+    end
+
+    if type(raw.ToggleKeybind) == "string" and #raw.ToggleKeybind > 0 and #raw.ToggleKeybind <= 32 then
+        out.ToggleKeybind = raw.ToggleKeybind
+        known += 1
+    end
+
+    if type(raw.Ui) == "table" then
+        local ui: any = {}
+        if type(raw.Ui.KeybindOverlay) == "boolean" then
+            ui.KeybindOverlay = raw.Ui.KeybindOverlay
+        end
+        out.Ui = ui
+        known += 1
+    end
+
+    if known == 0 then
+        return nil
+    end
+    return out
+end
+
 local ConfigManager = {}
 ConfigManager.__index = ConfigManager
 
@@ -2869,13 +3198,17 @@ function Library:_loadConfigStore(force: boolean?): any
         for name, snapshot in pairs(decoded.Profiles) do
             local clean = cleanProfileName(name)
             if clean and type(snapshot) == "table" then
-                self._profiles[clean] = snapshot
+                local safe = sanitizeSnapshot(snapshot)
+                if safe ~= nil then
+                    self._profiles[clean] = safe
+                end
             end
         end
         if type(decoded.Presets) == "table" then
             for name, preset in pairs(decoded.Presets) do
-                if type(name) == "string" and type(preset) == "table" then
-                    self._themePresets[name] = preset
+                local cleanPreset = type(name) == "string" and type(preset) == "table" and sanitizeThemeState(preset) or nil
+                if cleanPreset ~= nil then
+                    self._themePresets[name] = cleanPreset
                 end
             end
         end
@@ -2894,8 +3227,11 @@ function Library:_loadConfigStore(force: boolean?): any
         if type(decoded.ToggleKeybind) == "string" then
             legacy.ToggleKeybind = decoded.ToggleKeybind
         end
-        self._profiles.default = legacy
-        self._profileActive = "default"
+        local safeLegacy = sanitizeSnapshot(legacy)
+        if safeLegacy ~= nil then
+            self._profiles.default = safeLegacy
+            self._profileActive = "default"
+        end
     end
 
     local version = tonumber(decoded.SchemaVersion) or 1
@@ -2941,6 +3277,101 @@ function Library:_firstWindow(): any
     return nil
 end
 
+--==================================================================================
+-- Per-window flag scoping (Stage 5C, R9)
+--
+-- Every window owns `_flags` and `_elementsByFlag`. Library.Flags and
+-- Library._elementsByFlag mirror the first live window so single-window
+-- scripts (Library.Flags.flag) behave exactly as before; a second window's
+-- flags never overwrite the first window's state or snapshot.
+--==================================================================================
+
+function Library:_isPrimaryWindow(win: any): boolean
+    if win == nil then
+        return false
+    end
+    local first = self:_firstWindow()
+    if first then
+        return first == win
+    end
+    -- Window still under construction: it will be the first one.
+    return #self._windows == 0
+end
+
+function Library:_setFlag(win: any, flag: string?, value: any)
+    if flag == nil then
+        return
+    end
+    if win then
+        if type(win._flags) ~= "table" then
+            win._flags = {}
+        end
+        win._flags[flag] = value
+    end
+    if win == nil or self:_isPrimaryWindow(win) then
+        self.Flags[flag] = value
+    end
+end
+
+function Library:_registerFlag(win: any, el: any)
+    local flag = el and el.Flag
+    if flag == nil then
+        return
+    end
+    if win then
+        if type(win._elementsByFlag) ~= "table" then
+            win._elementsByFlag = {}
+        end
+        win._elementsByFlag[flag] = el
+    end
+    if win == nil or self:_isPrimaryWindow(win) then
+        self._elementsByFlag[flag] = el
+    end
+end
+
+function Library:_unregisterFlag(win: any, flag: any, el: any)
+    if flag == nil then
+        return
+    end
+    if win and type(win._elementsByFlag) == "table" and win._elementsByFlag[flag] == el then
+        win._elementsByFlag[flag] = nil
+    end
+    if self._elementsByFlag[flag] == el then
+        self._elementsByFlag[flag] = nil
+    end
+end
+
+-- Re-points the library-level mirrors at the new first live window after the
+-- previous primary window is destroyed.
+function Library:_reprimaryWindow()
+    table.clear(self.Flags)
+    table.clear(self._elementsByFlag)
+    local win = self:_firstWindow()
+    if not win then
+        return
+    end
+    if type(win._flags) == "table" then
+        for flag, value in pairs(win._flags) do
+            self.Flags[flag] = value
+        end
+    end
+    if type(win._elementsByFlag) == "table" then
+        for flag, el in pairs(win._elementsByFlag) do
+            if not el._destroyed then
+                self._elementsByFlag[flag] = el
+            end
+        end
+    end
+end
+
+function Library:_syncConfigWindows()
+    for _, win in ipairs(self._windows) do
+        if not win.Destroyed and type(win._syncConfigUI) == "function" then
+            win:_syncConfigUI()
+        end
+    end
+end
+
 -- Snapshots the live UI: element flags, theme customization, per-page card
 -- layout (column assignment + order), favorites, collapsed cards, floating
 -- panel positions, active subtabs and the toggle keybind.
@@ -2954,7 +3385,11 @@ function Library:_takeSnapshot(win: any): any
         Collapsed = {},
         Subtabs = {},
     }
-    for flag, value in pairs(self.Flags) do
+    local flagSource = self.Flags
+    if win and not self:_isPrimaryWindow(win) and type(win._flags) == "table" then
+        flagSource = win._flags
+    end
+    for flag, value in pairs(flagSource) do
         local encoded = serializeValue(value)
         if encoded ~= nil then
             snapshot.Flags[flag] = encoded
@@ -2996,6 +3431,13 @@ function Library:_applySnapshot(win: any, snapshot: any): boolean
     if type(snapshot) ~= "table" then
         return false
     end
+    -- Defensive pass: even an in-memory snapshot may have been edited by hand
+    -- or decoded from untrusted JSON. Bad shapes never reach the UI.
+    local cleanSnapshot = sanitizeSnapshot(snapshot)
+    if cleanSnapshot == nil then
+        return false
+    end
+    snapshot = cleanSnapshot
     self._loadingConfig = true
 
     if type(snapshot.Theme) == "table" then
@@ -3005,16 +3447,27 @@ function Library:_applySnapshot(win: any, snapshot: any): boolean
     end
 
     if type(snapshot.Flags) == "table" then
+        local winRegistry = win and type(win._elementsByFlag) == "table" and win._elementsByFlag or nil
+        local primary = win == nil or self:_isPrimaryWindow(win)
         for flag, rawValue in pairs(snapshot.Flags) do
             local value = deserializeValue(rawValue)
-            local el = self._elementsByFlag[flag]
+            local el = winRegistry and winRegistry[flag] or nil
+            if el ~= nil and el._destroyed then
+                el = nil
+            end
+            if el == nil and primary then
+                el = self._elementsByFlag[flag]
+                if el ~= nil and el._destroyed then
+                    el = nil
+                end
+            end
             if el and type(el._silentSet) == "function" then
                 local okSet, err = pcall(el._silentSet, value)
                 if not okSet then
                     warn(`[OllieUI] config apply failed for flag "{tostring(flag)}": {tostring(err)}`)
                 end
             else
-                self.Flags[flag] = value
+                self:_setFlag(win, flag, value)
             end
         end
     end
@@ -3039,9 +3492,14 @@ function Library:_applySnapshot(win: any, snapshot: any): boolean
 end
 
 -- Debounced auto-save (1.2 s after the last mutation) into the active profile.
-function Library:_scheduleSave()
+-- Remembers which window changed last so a two-window setup autosaves the
+-- window the user actually touched, falling back to the first live window.
+function Library:_scheduleSave(win: any?)
     if not self._config.Enabled or self._loadingConfig or self._destroyed then
         return
+    end
+    if win and not win.Destroyed then
+        self._saveWindow = win
     end
     self._saveToken += 1
     local token = self._saveToken
@@ -3049,12 +3507,15 @@ function Library:_scheduleSave()
         if self._destroyed or token ~= self._saveToken then
             return
         end
-        local win = self:_firstWindow()
-        if win then
+        local target = self._saveWindow
+        if not target or target.Destroyed then
+            target = self:_firstWindow()
+        end
+        if target then
             local name = self._profileActive or "default"
-            self:_saveProfile(name, win)
-            if win._syncConfigUI then
-                win:_syncConfigUI()
+            self:_saveProfile(name, target)
+            if target._syncConfigUI then
+                target:_syncConfigUI()
             end
         end
     end)
@@ -3125,10 +3586,7 @@ function Library:DeleteProfile(name: any): (boolean, string)
         self._profileAutoload = nil
     end
     self:_writeConfigFile()
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`Deleted "{clean}"`)
 end
 
@@ -3157,10 +3615,7 @@ function Library:RenameProfile(oldName: any, newName: any): (boolean, string)
         self._profileAutoload = to
     end
     self:_writeConfigFile()
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`Renamed "{from}" to "{to}"`)
 end
 
@@ -3185,10 +3640,7 @@ function Library:SetAutoloadProfile(name: any): (boolean, string)
     end
     self._profileAutoload = clean
     self:_writeConfigFile()
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`"{clean}" will autoload on start`)
 end
 
@@ -3226,21 +3678,26 @@ function Library:ImportProfile(name: any, json: string): (boolean, string)
     if not clean then
         return false, "Enter a config name first."
     end
+    if type(json) ~= "string" or json:match("^%s*$") then
+        return false, "Paste config JSON first."
+    end
     local ok, decoded = pcall(function()
         return HttpService:JSONDecode(json)
     end)
     if not ok or type(decoded) ~= "table" then
         return false, "That is not valid config JSON."
     end
+    -- Reject anything that is not a recognizable profile; sanitize the rest.
+    local cleanSnapshot = sanitizeSnapshot(decoded)
+    if cleanSnapshot == nil then
+        return false, "That JSON is not a MittensUI config profile."
+    end
     self:_loadConfigStore()
-    self._profiles[clean] = decoded
+    self._profiles[clean] = cleanSnapshot
     if not self:_writeConfigFile() then
         return false, "Failed to write Config.json"
     end
-    local win = self:_firstWindow()
-    if win and win._syncConfigUI then
-        win:_syncConfigUI()
-    end
+    self:_syncConfigWindows()
     return true, (`Imported "{clean}"`)
 end
 
@@ -3396,8 +3853,8 @@ end
 
 function ConfigManager:Export(name: any?): string?
     local json = Library:ExportProfile(name or self._win._configSelected or self._win._configNameInput and self._win._configNameInput.Value)
-    if json and type(setclipboard) == "function" then
-        pcall(setclipboard, json)
+    if json then
+        copyToClipboard(json)
     end
     return json
 end
@@ -4539,8 +4996,8 @@ function ModuleCard:Destroy(): ()
         self._placeholder = nil
     end
     for _, el in ipairs(self._elements) do
-        if el.Flag and Library._elementsByFlag[el.Flag] == el then
-            Library._elementsByFlag[el.Flag] = nil
+        if el.Flag then
+            Library:_unregisterFlag(win, el.Flag, el)
         end
     end
     self._elements = {}
@@ -4870,10 +5327,13 @@ function Tab:_selectSub(sub: any, silent: boolean?)
         sub._paintPill(not silent)
     end
     if self == self._win.ActiveTab or silent == nil then
+        -- Tracked via the shared tween manager so rapid pill clicks replace the
+        -- in-flight page tween instead of stacking on Position (Stage 5C, R7).
+        Library:_cancelTween(sub._page, "subSelect")
         sub._page.Position = UDim2.fromOffset(0, 8)
-        TweenService:Create(sub._page, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Library:_tween(sub._page, "subSelect", TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
             Position = UDim2.fromOffset(0, 0),
-        }):Play()
+        })
         sub._layout:Relayout(false)
     end
     self:_updateHeader()
@@ -5313,7 +5773,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
 
     -- Pop-in scale animation.
     local scale = win:_new("UIScale", { Scale = 0.92 }, panel)
-    TweenService:Create(scale, TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    Library:_tween(scale, "pop", TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
 
     -- Any press raises the panel in the float layer stack.
     self._maid:Add(panel.InputBegan:Connect(function(input)
@@ -6050,9 +6510,7 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         self._destroyed = true
         removeFromList(win._elements, self)
         removeFromList(tab._elements, self)
-        if self.Flag and Library._elementsByFlag[self.Flag] == self then
-            Library._elementsByFlag[self.Flag] = nil
-        end
+        Library:_unregisterFlag(win, self.Flag, self)
         if self.Container and self.Container.Parent then
             self.Container:Destroy()
         end
@@ -6067,7 +6525,7 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         win:_invalidateSearchIndex()
     end
     if el.Flag then
-        Library._elementsByFlag[el.Flag] = el
+        Library:_registerFlag(win, el)
     end
     if tab._onElementAdded then
         tab:_onElementAdded(el)
@@ -6611,7 +7069,7 @@ function Elements.ProgressBar(win, tab, opts: any)
     end
     paintLabel()
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
 
     local function setValue(value: any, silent: boolean)
@@ -6623,19 +7081,14 @@ function Elements.ProgressBar(win, tab, opts: any)
         percent = math.clamp(current / maxValue, 0, 1)
         local targetSize = UDim2.new(percent, 0, 1, 0)
         if silent then
+            Library:_cancelTween(fill, "size")
             fill.Size = targetSize
         else
-            local tween = TweenService:Create(
-                fill,
-                TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Size = targetSize }
-            )
-            win._maid:Add(tween)
-            tween:Play()
+            Library:_tween(fill, "size", TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = targetSize })
         end
         paintLabel()
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         if not silent then
             win:_notifyChanged()
@@ -7074,13 +7527,7 @@ function Elements.Button(win, tab, opts: any)
     applyIcon(opts.Icon)
 
     local function tweenScale(target: number, duration: number)
-        local tween = TweenService:Create(
-            scale,
-            TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-            { Scale = target }
-        )
-        win._maid:Add(tween)
-        tween:Play()
+        Library:_tween(scale, "scale", TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Scale = target })
     end
     el._onDisabledChanged = function(value: boolean)
         disabled = value
@@ -7199,22 +7646,14 @@ function Elements.Toggle(win, tab, opts: any)
         local targetPos = UDim2.fromOffset(value and 19 or 3, 3)
         local targetStroke = value and 1 or t.StrokeTransparency
         if animated then
-            TweenService:Create(
-                track,
-                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { BackgroundColor3 = trackColor }
-            ):Play()
-            TweenService:Create(
-                trackStroke,
-                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Transparency = targetStroke }
-            ):Play()
-            TweenService:Create(
-                knob,
-                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Position = targetPos }
-            ):Play()
+            local info = TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            Library:_tween(track, "bg", info, { BackgroundColor3 = trackColor })
+            Library:_tween(trackStroke, "transp", info, { Transparency = targetStroke })
+            Library:_tween(knob, "pos", info, { Position = targetPos })
         else
+            Library:_cancelTween(track, "bg")
+            Library:_cancelTween(trackStroke, "transp")
+            Library:_cancelTween(knob, "pos")
             track.BackgroundColor3 = trackColor
             trackStroke.Transparency = targetStroke
             knob.Position = targetPos
@@ -7229,7 +7668,7 @@ function Elements.Toggle(win, tab, opts: any)
     end)
 
     if flag then
-        Library.Flags[flag] = value
+        Library:_setFlag(win, flag, value)
     end
 
     local el: any
@@ -7239,7 +7678,7 @@ function Elements.Toggle(win, tab, opts: any)
         value = newValue
         paint(not silent)
         if flag then
-            Library.Flags[flag] = value
+            Library:_setFlag(win, flag, value)
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -7451,17 +7890,12 @@ function Elements.Slider(win, tab, opts: any)
         local targetSize = UDim2.new(percent, 0, 1, 0)
         local targetPos = UDim2.new(percent, 0, 0, 42)
         if animate then
-            TweenService:Create(
-                fill,
-                TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Size = targetSize }
-            ):Play()
-            TweenService:Create(
-                handle,
-                TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Position = targetPos }
-            ):Play()
+            local info = TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            Library:_tween(fill, "size", info, { Size = targetSize })
+            Library:_tween(handle, "pos", info, { Position = targetPos })
         else
+            Library:_cancelTween(fill, "size")
+            Library:_cancelTween(handle, "pos")
             fill.Size = targetSize
             handle.Position = targetPos
         end
@@ -7479,7 +7913,7 @@ function Elements.Slider(win, tab, opts: any)
     end)
 
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
 
     local el: any
@@ -7491,7 +7925,7 @@ function Elements.Slider(win, tab, opts: any)
         -- 0.12s tween per mouse move stacks and leaves the thumb trailing behind.
         paint(not silent and not dragging)
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -7784,7 +8218,7 @@ function Elements.Input(win, tab, opts: any)
     end))
 
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
 
     local el: any
@@ -7823,7 +8257,7 @@ function Elements.Input(win, tab, opts: any)
         local changed = value ~= current
         current = value
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         if silent then
             box.Text = current
@@ -8089,7 +8523,7 @@ function Elements.Keybind(win, tab, opts: any)
     layoutChip()
 
     if flag then
-        Library.Flags[flag] = keyName
+        Library:_setFlag(win, flag, keyName)
     end
 
     local buttonHovered = false
@@ -8130,7 +8564,7 @@ function Elements.Keybind(win, tab, opts: any)
         layoutChip()
         paintChip()
         if flag then
-            Library.Flags[flag] = keyName
+            Library:_setFlag(win, flag, keyName)
         end
         if not silent then
             win:_notifyChanged()
@@ -8729,7 +9163,7 @@ function Elements.Dropdown(win, tab, opts: any)
     local function notifyChanged()
         local value = getFlagValue()
         if flag then
-            Library.Flags[flag] = value
+            Library:_setFlag(win, flag, value)
         end
         win:_notifyChanged()
         fireChange(el, opts, value)
@@ -8881,7 +9315,7 @@ function Elements.Dropdown(win, tab, opts: any)
             paint()
             local arr = getSelectedArray()
             if flag then
-                Library.Flags[flag] = arr
+                Library:_setFlag(win, flag, arr)
             end
             if not silent and changed then
                 win:_notifyChanged()
@@ -8908,7 +9342,7 @@ function Elements.Dropdown(win, tab, opts: any)
             singleValue = value
             paint()
             if flag then
-                Library.Flags[flag] = singleValue or "None"
+                Library:_setFlag(win, flag, singleValue or "None")
             end
             if not silent and changed then
                 win:_notifyChanged()
@@ -8983,12 +9417,12 @@ function Elements.Dropdown(win, tab, opts: any)
             paint()
         end
         if flag then
-            Library.Flags[flag] = getFlagValue()
+            Library:_setFlag(win, flag, getFlagValue())
         end
     end
 
     if flag then
-        Library.Flags[flag] = getFlagValue()
+        Library:_setFlag(win, flag, getFlagValue())
     end
     paint()
     win:_listen(paint)
@@ -9385,7 +9819,7 @@ function Elements.ColorPicker(win, tab, opts: any)
         local changed = colorsDiffer(lastCommitted, currentColor)
         lastCommitted = currentColor
         if flag then
-            Library.Flags[flag] = currentColor
+            Library:_setFlag(win, flag, currentColor)
         end
         if notify and changed then
             win:_notifyChanged()
@@ -9404,7 +9838,7 @@ function Elements.ColorPicker(win, tab, opts: any)
 
     paint()
     if flag then
-        Library.Flags[flag] = currentColor
+        Library:_setFlag(win, flag, currentColor)
     end
     lastCommitted = currentColor
 
@@ -9759,9 +10193,11 @@ function Elements.Checkbox(win, tab, opts: any)
         local strokeTrans = value and 0.5 or t.StrokeTransparency
         if animated then
             local info = TweenInfo.new(0.14, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            TweenService:Create(box, info, { BackgroundColor3 = fill }):Play()
-            TweenService:Create(boxStroke, info, { Color = strokeColor, Transparency = strokeTrans }):Play()
+            Library:_tween(box, "bg", info, { BackgroundColor3 = fill })
+            Library:_tween(boxStroke, "stroke", info, { Color = strokeColor, Transparency = strokeTrans })
         else
+            Library:_cancelTween(box, "bg")
+            Library:_cancelTween(boxStroke, "stroke")
             box.BackgroundColor3 = fill
             boxStroke.Color = strokeColor
             boxStroke.Transparency = strokeTrans
@@ -9780,7 +10216,7 @@ function Elements.Checkbox(win, tab, opts: any)
         value = nextValue
         paint(not silent)
         if flag then
-            Library.Flags[flag] = value
+            Library:_setFlag(win, flag, value)
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -9836,7 +10272,7 @@ function Elements.Checkbox(win, tab, opts: any)
 
     initElement(el, win, tab, true, opts)
     if flag then
-        Library.Flags[flag] = value
+        Library:_setFlag(win, flag, value)
     end
     paint(false)
     paintHover()
@@ -9966,10 +10402,13 @@ function Elements.RangeSlider(win, tab, opts: any)
         local posHi = UDim2.new(pHi, 0, 0, 42)
         if animated then
             local info = TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            TweenService:Create(fill, info, { Position = fillPos, Size = fillSize }):Play()
-            TweenService:Create(handleLo, info, { Position = posLo }):Play()
-            TweenService:Create(handleHi, info, { Position = posHi }):Play()
+            Library:_tween(fill, "range", info, { Position = fillPos, Size = fillSize })
+            Library:_tween(handleLo, "pos", info, { Position = posLo })
+            Library:_tween(handleHi, "pos", info, { Position = posHi })
         else
+            Library:_cancelTween(fill, "range")
+            Library:_cancelTween(handleLo, "pos")
+            Library:_cancelTween(handleHi, "pos")
             fill.Position = fillPos
             fill.Size = fillSize
             handleLo.Position = posLo
@@ -10002,7 +10441,7 @@ function Elements.RangeSlider(win, tab, opts: any)
         lo, hi = nlo, nhi
         paint((not silent) and dragging == nil)
         if flag then
-            Library.Flags[flag] = { lo, hi }
+            Library:_setFlag(win, flag, { lo, hi })
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -10140,7 +10579,7 @@ function Elements.RangeSlider(win, tab, opts: any)
 
     initElement(el, win, tab, true, opts)
     if flag then
-        Library.Flags[flag] = { lo, hi }
+        Library:_setFlag(win, flag, { lo, hi })
     end
     paint(false)
     return el
@@ -10251,11 +10690,9 @@ function Elements.Segmented(win, tab, opts: any)
     local function moveIndicator(animated: boolean)
         local target = indicatorPos(activeIndex)
         if animated then
-            local info = TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            local tween = TweenService:Create(indicator, info, { Position = target })
-            win._maid:Add(tween)
-            tween:Play()
+            Library:_tween(indicator, "segPos", TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = target })
         else
+            Library:_cancelTween(indicator, "segPos")
             indicator.Position = target
         end
     end
@@ -10334,7 +10771,7 @@ function Elements.Segmented(win, tab, opts: any)
         local changed = found ~= activeIndex
         activeIndex = found
         if flag then
-            Library.Flags[flag] = items[activeIndex].value
+            Library:_setFlag(win, flag, items[activeIndex].value)
         end
         moveIndicator(animated and not silent)
         paintLabels()
@@ -10373,7 +10810,7 @@ function Elements.Segmented(win, tab, opts: any)
 
     initElement(el, win, tab, true, opts)
     if flag then
-        Library.Flags[flag] = items[activeIndex].value
+        Library:_setFlag(win, flag, items[activeIndex].value)
     end
     indicator.Position = indicatorPos(activeIndex)
     paintLabels()
@@ -10795,7 +11232,6 @@ function Elements.Group(win, tab, opts: any)
 
     local contentH = 0
     local layoutToken = 0
-    local animTween: any = nil
 
     local function applyLayout(animated: boolean)
         if not el then
@@ -10808,27 +11244,19 @@ function Elements.Group(win, tab, opts: any)
         local total = hH + tb
         headerHit.Size = UDim2.new(1, 0, 0, hH)
         bodyClip.Position = UDim2.fromOffset(0, hH)
-        if animTween then
-            pcall(function()
-                animTween:Cancel()
-            end)
-            animTween = nil
-        end
+        -- Tracked per-target so a second toggle or relayout replaces the
+        -- in-flight collapse tween instead of stacking on Size (Stage 5C, R7).
+        Library:_cancelTween(card, "collapseSize")
+        Library:_cancelTween(bodyClip, "collapseSize")
         if animated and card.Parent ~= nil then
             bodyClip.Visible = true
             local info = TweenInfo.new(MOTION.Collapse, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            local t1 = TweenService:Create(card, info, { Size = UDim2.new(1, 0, 0, total) })
-            local t2 = TweenService:Create(bodyClip, info, { Size = UDim2.new(1, 0, 0, tb) })
-            animTween = t1
-            win._maid:Add(t1)
-            win._maid:Add(t2)
-            t1:Play()
-            t2:Play()
+            Library:_tween(card, "collapseSize", info, { Size = UDim2.new(1, 0, 0, total) })
+            Library:_tween(bodyClip, "collapseSize", info, { Size = UDim2.new(1, 0, 0, tb) })
             task.delay(MOTION.Collapse + 0.03, function()
                 if token ~= layoutToken or el == nil or el._destroyed then
                     return
                 end
-                animTween = nil
                 card.Size = UDim2.new(1, 0, 0, total)
                 bodyClip.Size = UDim2.new(1, 0, 0, tb)
                 bodyClip.Visible = expanded
@@ -11509,7 +11937,7 @@ function Elements.Code(win, tab, opts: any)
         local changed = nextText ~= current
         current = nextText
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         refresh()
         if not silent and changed then
@@ -11572,7 +12000,7 @@ function Elements.Code(win, tab, opts: any)
             end
             current = nextText
             if flag then
-                Library.Flags[flag] = current
+                Library:_setFlag(win, flag, current)
             end
             win:_notifyChanged()
             -- Debounced layout refresh: a long paste repaints once, not per character.
@@ -11625,7 +12053,7 @@ function Elements.Code(win, tab, opts: any)
         textObj.TextEditable = not el.Disabled
     end
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
     paintStatus()
     refresh()
@@ -14031,6 +14459,9 @@ function Library:CreateWindow(options: WindowOptions?)
         _root = nil,
         _maid = winMaid,
         _elements = {},
+        -- Stage 5C: per-window flag state (see Library:_setFlag).
+        _flags = {},
+        _elementsByFlag = {},
         _orders = {},
         _allTabs = {},
         _tabs = {},
@@ -14139,11 +14570,18 @@ function Library:CreateWindow(options: WindowOptions?)
 
     function win:_notifyChanged()
         if not lib._loadingConfig then
-            lib:_scheduleSave()
+            lib:_scheduleSave(win)
         end
     end
 
     table.insert(lib._windows, win)
+    -- Primary window keeps the legacy Library.Flags alias; extra windows get
+    -- their own flag table so equal flag names never collide (Stage 5C, R9).
+    if lib:_isPrimaryWindow(win) then
+        win.Flags = lib.Flags
+    else
+        win.Flags = win._flags
+    end
 
     local theme = lib._theme
     local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
@@ -14990,6 +15428,14 @@ function Library:CreateWindow(options: WindowOptions?)
         end
         root.Position = UDim2.fromOffset(px, py)
         win:_applyResponsive()
+        -- R13: resizing or a viewport change re-clamps every open floating panel.
+        if type(win._panels) == "table" then
+            for _, p in pairs(win._panels) do
+                if p and not p._destroyed and type(p.ClampToViewport) == "function" then
+                    p:ClampToViewport(false)
+                end
+            end
+        end
     end
 
     win:_applyResponsive()
@@ -17402,6 +17848,49 @@ end
 -- Layout / state snapshots (read by ConfigManager via Library:_takeSnapshot)
 --==================================================================================
 
+-- Per-window flag access (Stage 5C, R9). `win.Flags` / `win:GetFlag()` read
+-- this window's own values; the primary window's values also stay mirrored on
+-- `Library.Flags` for single-window scripts.
+function Window:GetFlag(flag: string): any
+    if self.Destroyed or type(flag) ~= "string" then
+        return nil
+    end
+    if type(self._flags) == "table" and self._flags[flag] ~= nil then
+        return self._flags[flag]
+    end
+    if Library:_isPrimaryWindow(self) then
+        return Library.Flags[flag]
+    end
+    return nil
+end
+
+function Window:SetFlag(flag: string, value: any)
+    if self.Destroyed or type(flag) ~= "string" or flag == "" then
+        return
+    end
+    Library:_setFlag(self, flag, value)
+end
+
+function Window:GetFlags(): { [string]: any }
+    local out: { [string]: any } = {}
+    if self.Destroyed then
+        return out
+    end
+    if type(self._flags) == "table" then
+        for flag, value in pairs(self._flags) do
+            out[flag] = value
+        end
+    end
+    if Library:_isPrimaryWindow(self) then
+        for flag, value in pairs(Library.Flags) do
+            if out[flag] == nil then
+                out[flag] = value
+            end
+        end
+    end
+    return out
+end
+
 -- Returns live FloatingPanel handles keyed by card ID (Stage 4E).
 function Window:GetFloatingPanels(): { [string]: any }
     local out = {}
@@ -17733,12 +18222,12 @@ function Window:_updateNavIndicator(instant: boolean?)
     local targetY = target.Y.Offset
     ind.Visible = true
     if instant or self._navIndicatorY == nil or math.abs(self._navIndicatorY - targetY) < 1 then
+        Library:_cancelTween(ind, "navPos")
         ind.Position = target
     else
-        local tw = TweenService:Create(ind, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Library:_tween(ind, "navPos", TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
             Position = target,
         })
-        tw:Play()
     end
     self._navIndicatorY = targetY
     -- AbsolutePosition of freshly laid-out rows settles one frame after a
@@ -18099,10 +18588,16 @@ function Library:_destroyWindow(win: any)
     for _, card in ipairs(win._cards) do
         card._destroyed = true
     end
+    local winRegistry = type(win._elementsByFlag) == "table" and win._elementsByFlag or nil
     for _, el in ipairs(win._elements) do
         el._destroyed = true
-        if el.Flag and self._elementsByFlag[el.Flag] == el then
-            self._elementsByFlag[el.Flag] = nil
+        if el.Flag then
+            if winRegistry and winRegistry[el.Flag] == el then
+                winRegistry[el.Flag] = nil
+            end
+            if self._elementsByFlag[el.Flag] == el then
+                self._elementsByFlag[el.Flag] = nil
+            end
         end
         if el._listeners then
             table.clear(el._listeners)
@@ -18112,6 +18607,12 @@ function Library:_destroyWindow(win: any)
     table.clear(win._cards)
     table.clear(win._cardsById)
     table.clear(win._panels)
+    if winRegistry then
+        table.clear(winRegistry)
+    end
+    if type(win._flags) == "table" then
+        table.clear(win._flags)
+    end
 
     if type(win._closeOverlays) == "function" then
         win:_closeOverlays()
@@ -18137,9 +18638,11 @@ function Library:_destroyWindow(win: any)
     if index then
         table.remove(self._windows, index)
     end
+    self:_sweepTweens()
+    self:_reprimaryWindow()
 end
 
-function Library:Destroy()
+function Library:Destroy(full: boolean?)
     for i = #self._windows, 1, -1 do
         self:_destroyWindow(self._windows[i])
     end
@@ -18186,10 +18689,42 @@ function Library:Destroy()
     table.clear(self._themeBindings)
     table.clear(self._themeListeners)
     table.clear(self.Flags)
+    self:_sweepTweens()
+    self._saveWindow = nil
     self._saveToken = (tonumber(self._saveToken) or 0) + 1
     self._discordRemembered = false
     self._destroyed = true
     self.Destroyed = true
+
+    -- R12 reinit contract: Destroy() tears down every window, GUI tree, tween
+    -- and binding and leaves the library ready for a fresh CreateWindow.
+    -- Destroy(true) additionally drops the cached config store, named
+    -- profiles, autoload selection, theme presets, and theme overrides.
+    if full == true then
+        self._profiles = {}
+        self._profileActive = nil
+        self._profileAutoload = nil
+        self._storeLoaded = false
+        self._themePresets = {}
+        self._baseThemeName = "Default"
+        self._themeOverrides = {}
+        self:_recomputeTheme()
+        self._config = {
+            Enabled = false,
+            FolderName = DEFAULT_CONFIG_FOLDER,
+            FileName = DEFAULT_CONFIG_FILE,
+        }
+    end
+end
+
+-- Full teardown that re-arms the library in one call: same as Destroy(true),
+-- then clears the destroyed flag so CreateWindow can be called immediately.
+function Library:Reset()
+    self:Destroy(true)
+    self._destroyed = false
+    self.Destroyed = false
+    self._loadingConfig = false
+    self._saveToken = (tonumber(self._saveToken) or 0) + 1
 end
 
 return Library

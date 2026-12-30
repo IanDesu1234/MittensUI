@@ -1131,8 +1131,8 @@ function ModuleCard:Destroy(): ()
         self._placeholder = nil
     end
     for _, el in ipairs(self._elements) do
-        if el.Flag and Library._elementsByFlag[el.Flag] == el then
-            Library._elementsByFlag[el.Flag] = nil
+        if el.Flag then
+            Library:_unregisterFlag(win, el.Flag, el)
         end
     end
     self._elements = {}
@@ -1462,10 +1462,13 @@ function Tab:_selectSub(sub: any, silent: boolean?)
         sub._paintPill(not silent)
     end
     if self == self._win.ActiveTab or silent == nil then
+        -- Tracked via the shared tween manager so rapid pill clicks replace the
+        -- in-flight page tween instead of stacking on Position (Stage 5C, R7).
+        Library:_cancelTween(sub._page, "subSelect")
         sub._page.Position = UDim2.fromOffset(0, 8)
-        TweenService:Create(sub._page, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Library:_tween(sub._page, "subSelect", TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
             Position = UDim2.fromOffset(0, 0),
-        }):Play()
+        })
         sub._layout:Relayout(false)
     end
     self:_updateHeader()
@@ -1905,7 +1908,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
 
     -- Pop-in scale animation.
     local scale = win:_new("UIScale", { Scale = 0.92 }, panel)
-    TweenService:Create(scale, TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    Library:_tween(scale, "pop", TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
 
     -- Any press raises the panel in the float layer stack.
     self._maid:Add(panel.InputBegan:Connect(function(input)

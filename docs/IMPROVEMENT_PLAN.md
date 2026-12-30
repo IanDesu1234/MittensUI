@@ -419,3 +419,13 @@ existing public API; new options are additive and default to current behavior.
   `FloatingPanel` public API (`GetWidth/SetWidth/GetPosition/SetPosition/GetSize/Snap/ClampToViewport/Focus/Destroy`),
   `Window:GetFloatingPanels()`, public `Destroy()` docks its card; compile gate clean; live
   harness `MittensStage4ETest.luau` **40 pass / 0 fail**; covered in `docs/ARCHITECTURE.md` §5, §8.4 and §9.
+- **Stage 5A:** shared per-window pointer controller, touch scroll locks, panel-scoped maid;
+  compile gate clean; live harness `MittensStage5ATest.luau` **55 pass / 0 fail**; commit `e1a8b13`.
+- **Stage 5B:** responsive chrome (compact sidebar rail, 1-column threshold, fit-to-viewport),
+  resize grips, 320×280 minimum, `Window:SetSize/SetPosition/GetSize/GetPosition`;
+  compile gate clean; live harness `MittensStage5BTest.luau` **83 pass / 0 fail**; commit `65aa9ab`.
+- **Stage 5C:** per-window flag scoping + re-primary (R9), `Destroy(full?)` / `Reset()` reinit
+  contract (R12), config snapshot sanitization, tracked tween manager (R7), floating panel clamp on
+  fit (R13); compile gate clean; live harness `MittensStage5CTest.luau` **89 pass / 0 fail**;
+  regressions Stage 5B 83/0, Stage 5A 55/0, Stage 4E 40/0; covered in `docs/ARCHITECTURE.md`
+  §8.5 and §9.

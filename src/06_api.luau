@@ -877,6 +877,49 @@ end
 -- Layout / state snapshots (read by ConfigManager via Library:_takeSnapshot)
 --==================================================================================
 
+-- Per-window flag access (Stage 5C, R9). `win.Flags` / `win:GetFlag()` read
+-- this window's own values; the primary window's values also stay mirrored on
+-- `Library.Flags` for single-window scripts.
+function Window:GetFlag(flag: string): any
+    if self.Destroyed or type(flag) ~= "string" then
+        return nil
+    end
+    if type(self._flags) == "table" and self._flags[flag] ~= nil then
+        return self._flags[flag]
+    end
+    if Library:_isPrimaryWindow(self) then
+        return Library.Flags[flag]
+    end
+    return nil
+end
+
+function Window:SetFlag(flag: string, value: any)
+    if self.Destroyed or type(flag) ~= "string" or flag == "" then
+        return
+    end
+    Library:_setFlag(self, flag, value)
+end
+
+function Window:GetFlags(): { [string]: any }
+    local out: { [string]: any } = {}
+    if self.Destroyed then
+        return out
+    end
+    if type(self._flags) == "table" then
+        for flag, value in pairs(self._flags) do
+            out[flag] = value
+        end
+    end
+    if Library:_isPrimaryWindow(self) then
+        for flag, value in pairs(Library.Flags) do
+            if out[flag] == nil then
+                out[flag] = value
+            end
+        end
+    end
+    return out
+end
+
 -- Returns live FloatingPanel handles keyed by card ID (Stage 4E).
 function Window:GetFloatingPanels(): { [string]: any }
     local out = {}
@@ -1208,12 +1251,12 @@ function Window:_updateNavIndicator(instant: boolean?)
     local targetY = target.Y.Offset
     ind.Visible = true
     if instant or self._navIndicatorY == nil or math.abs(self._navIndicatorY - targetY) < 1 then
+        Library:_cancelTween(ind, "navPos")
         ind.Position = target
     else
-        local tw = TweenService:Create(ind, TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Library:_tween(ind, "navPos", TweenInfo.new(MOTION.SubTabFade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
             Position = target,
         })
-        tw:Play()
     end
     self._navIndicatorY = targetY
     -- AbsolutePosition of freshly laid-out rows settles one frame after a
@@ -1574,10 +1617,16 @@ function Library:_destroyWindow(win: any)
     for _, card in ipairs(win._cards) do
         card._destroyed = true
     end
+    local winRegistry = type(win._elementsByFlag) == "table" and win._elementsByFlag or nil
     for _, el in ipairs(win._elements) do
         el._destroyed = true
-        if el.Flag and self._elementsByFlag[el.Flag] == el then
-            self._elementsByFlag[el.Flag] = nil
+        if el.Flag then
+            if winRegistry and winRegistry[el.Flag] == el then
+                winRegistry[el.Flag] = nil
+            end
+            if self._elementsByFlag[el.Flag] == el then
+                self._elementsByFlag[el.Flag] = nil
+            end
         end
         if el._listeners then
             table.clear(el._listeners)
@@ -1587,6 +1636,12 @@ function Library:_destroyWindow(win: any)
     table.clear(win._cards)
     table.clear(win._cardsById)
     table.clear(win._panels)
+    if winRegistry then
+        table.clear(winRegistry)
+    end
+    if type(win._flags) == "table" then
+        table.clear(win._flags)
+    end
 
     if type(win._closeOverlays) == "function" then
         win:_closeOverlays()
@@ -1612,9 +1667,11 @@ function Library:_destroyWindow(win: any)
     if index then
         table.remove(self._windows, index)
     end
+    self:_sweepTweens()
+    self:_reprimaryWindow()
 end
 
-function Library:Destroy()
+function Library:Destroy(full: boolean?)
     for i = #self._windows, 1, -1 do
         self:_destroyWindow(self._windows[i])
     end
@@ -1661,10 +1718,42 @@ function Library:Destroy()
     table.clear(self._themeBindings)
     table.clear(self._themeListeners)
     table.clear(self.Flags)
+    self:_sweepTweens()
+    self._saveWindow = nil
     self._saveToken = (tonumber(self._saveToken) or 0) + 1
     self._discordRemembered = false
     self._destroyed = true
     self.Destroyed = true
+
+    -- R12 reinit contract: Destroy() tears down every window, GUI tree, tween
+    -- and binding and leaves the library ready for a fresh CreateWindow.
+    -- Destroy(true) additionally drops the cached config store, named
+    -- profiles, autoload selection, theme presets, and theme overrides.
+    if full == true then
+        self._profiles = {}
+        self._profileActive = nil
+        self._profileAutoload = nil
+        self._storeLoaded = false
+        self._themePresets = {}
+        self._baseThemeName = "Default"
+        self._themeOverrides = {}
+        self:_recomputeTheme()
+        self._config = {
+            Enabled = false,
+            FolderName = DEFAULT_CONFIG_FOLDER,
+            FileName = DEFAULT_CONFIG_FILE,
+        }
+    end
+end
+
+-- Full teardown that re-arms the library in one call: same as Destroy(true),
+-- then clears the destroyed flag so CreateWindow can be called immediately.
+function Library:Reset()
+    self:Destroy(true)
+    self._destroyed = false
+    self.Destroyed = false
+    self._loadingConfig = false
+    self._saveToken = (tonumber(self._saveToken) or 0) + 1
 end
 
 return Library

@@ -85,9 +85,11 @@ function Elements.Checkbox(win, tab, opts: any)
         local strokeTrans = value and 0.5 or t.StrokeTransparency
         if animated then
             local info = TweenInfo.new(0.14, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            TweenService:Create(box, info, { BackgroundColor3 = fill }):Play()
-            TweenService:Create(boxStroke, info, { Color = strokeColor, Transparency = strokeTrans }):Play()
+            Library:_tween(box, "bg", info, { BackgroundColor3 = fill })
+            Library:_tween(boxStroke, "stroke", info, { Color = strokeColor, Transparency = strokeTrans })
         else
+            Library:_cancelTween(box, "bg")
+            Library:_cancelTween(boxStroke, "stroke")
             box.BackgroundColor3 = fill
             boxStroke.Color = strokeColor
             boxStroke.Transparency = strokeTrans
@@ -106,7 +108,7 @@ function Elements.Checkbox(win, tab, opts: any)
         value = nextValue
         paint(not silent)
         if flag then
-            Library.Flags[flag] = value
+            Library:_setFlag(win, flag, value)
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -162,7 +164,7 @@ function Elements.Checkbox(win, tab, opts: any)
 
     initElement(el, win, tab, true, opts)
     if flag then
-        Library.Flags[flag] = value
+        Library:_setFlag(win, flag, value)
     end
     paint(false)
     paintHover()
@@ -292,10 +294,13 @@ function Elements.RangeSlider(win, tab, opts: any)
         local posHi = UDim2.new(pHi, 0, 0, 42)
         if animated then
             local info = TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            TweenService:Create(fill, info, { Position = fillPos, Size = fillSize }):Play()
-            TweenService:Create(handleLo, info, { Position = posLo }):Play()
-            TweenService:Create(handleHi, info, { Position = posHi }):Play()
+            Library:_tween(fill, "range", info, { Position = fillPos, Size = fillSize })
+            Library:_tween(handleLo, "pos", info, { Position = posLo })
+            Library:_tween(handleHi, "pos", info, { Position = posHi })
         else
+            Library:_cancelTween(fill, "range")
+            Library:_cancelTween(handleLo, "pos")
+            Library:_cancelTween(handleHi, "pos")
             fill.Position = fillPos
             fill.Size = fillSize
             handleLo.Position = posLo
@@ -328,7 +333,7 @@ function Elements.RangeSlider(win, tab, opts: any)
         lo, hi = nlo, nhi
         paint((not silent) and dragging == nil)
         if flag then
-            Library.Flags[flag] = { lo, hi }
+            Library:_setFlag(win, flag, { lo, hi })
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -466,7 +471,7 @@ function Elements.RangeSlider(win, tab, opts: any)
 
     initElement(el, win, tab, true, opts)
     if flag then
-        Library.Flags[flag] = { lo, hi }
+        Library:_setFlag(win, flag, { lo, hi })
     end
     paint(false)
     return el
@@ -577,11 +582,9 @@ function Elements.Segmented(win, tab, opts: any)
     local function moveIndicator(animated: boolean)
         local target = indicatorPos(activeIndex)
         if animated then
-            local info = TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            local tween = TweenService:Create(indicator, info, { Position = target })
-            win._maid:Add(tween)
-            tween:Play()
+            Library:_tween(indicator, "segPos", TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = target })
         else
+            Library:_cancelTween(indicator, "segPos")
             indicator.Position = target
         end
     end
@@ -660,7 +663,7 @@ function Elements.Segmented(win, tab, opts: any)
         local changed = found ~= activeIndex
         activeIndex = found
         if flag then
-            Library.Flags[flag] = items[activeIndex].value
+            Library:_setFlag(win, flag, items[activeIndex].value)
         end
         moveIndicator(animated and not silent)
         paintLabels()
@@ -699,7 +702,7 @@ function Elements.Segmented(win, tab, opts: any)
 
     initElement(el, win, tab, true, opts)
     if flag then
-        Library.Flags[flag] = items[activeIndex].value
+        Library:_setFlag(win, flag, items[activeIndex].value)
     end
     indicator.Position = indicatorPos(activeIndex)
     paintLabels()
@@ -1121,7 +1124,6 @@ function Elements.Group(win, tab, opts: any)
 
     local contentH = 0
     local layoutToken = 0
-    local animTween: any = nil
 
     local function applyLayout(animated: boolean)
         if not el then
@@ -1134,27 +1136,19 @@ function Elements.Group(win, tab, opts: any)
         local total = hH + tb
         headerHit.Size = UDim2.new(1, 0, 0, hH)
         bodyClip.Position = UDim2.fromOffset(0, hH)
-        if animTween then
-            pcall(function()
-                animTween:Cancel()
-            end)
-            animTween = nil
-        end
+        -- Tracked per-target so a second toggle or relayout replaces the
+        -- in-flight collapse tween instead of stacking on Size (Stage 5C, R7).
+        Library:_cancelTween(card, "collapseSize")
+        Library:_cancelTween(bodyClip, "collapseSize")
         if animated and card.Parent ~= nil then
             bodyClip.Visible = true
             local info = TweenInfo.new(MOTION.Collapse, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-            local t1 = TweenService:Create(card, info, { Size = UDim2.new(1, 0, 0, total) })
-            local t2 = TweenService:Create(bodyClip, info, { Size = UDim2.new(1, 0, 0, tb) })
-            animTween = t1
-            win._maid:Add(t1)
-            win._maid:Add(t2)
-            t1:Play()
-            t2:Play()
+            Library:_tween(card, "collapseSize", info, { Size = UDim2.new(1, 0, 0, total) })
+            Library:_tween(bodyClip, "collapseSize", info, { Size = UDim2.new(1, 0, 0, tb) })
             task.delay(MOTION.Collapse + 0.03, function()
                 if token ~= layoutToken or el == nil or el._destroyed then
                     return
                 end
-                animTween = nil
                 card.Size = UDim2.new(1, 0, 0, total)
                 bodyClip.Size = UDim2.new(1, 0, 0, tb)
                 bodyClip.Visible = expanded
@@ -1835,7 +1829,7 @@ function Elements.Code(win, tab, opts: any)
         local changed = nextText ~= current
         current = nextText
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         refresh()
         if not silent and changed then
@@ -1898,7 +1892,7 @@ function Elements.Code(win, tab, opts: any)
             end
             current = nextText
             if flag then
-                Library.Flags[flag] = current
+                Library:_setFlag(win, flag, current)
             end
             win:_notifyChanged()
             -- Debounced layout refresh: a long paste repaints once, not per character.
@@ -1951,7 +1945,7 @@ function Elements.Code(win, tab, opts: any)
         textObj.TextEditable = not el.Disabled
     end
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
     paintStatus()
     refresh()

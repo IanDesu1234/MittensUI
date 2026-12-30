@@ -261,9 +261,7 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         self._destroyed = true
         removeFromList(win._elements, self)
         removeFromList(tab._elements, self)
-        if self.Flag and Library._elementsByFlag[self.Flag] == self then
-            Library._elementsByFlag[self.Flag] = nil
-        end
+        Library:_unregisterFlag(win, self.Flag, self)
         if self.Container and self.Container.Parent then
             self.Container:Destroy()
         end
@@ -278,7 +276,7 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         win:_invalidateSearchIndex()
     end
     if el.Flag then
-        Library._elementsByFlag[el.Flag] = el
+        Library:_registerFlag(win, el)
     end
     if tab._onElementAdded then
         tab:_onElementAdded(el)
@@ -822,7 +820,7 @@ function Elements.ProgressBar(win, tab, opts: any)
     end
     paintLabel()
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
 
     local function setValue(value: any, silent: boolean)
@@ -834,19 +832,14 @@ function Elements.ProgressBar(win, tab, opts: any)
         percent = math.clamp(current / maxValue, 0, 1)
         local targetSize = UDim2.new(percent, 0, 1, 0)
         if silent then
+            Library:_cancelTween(fill, "size")
             fill.Size = targetSize
         else
-            local tween = TweenService:Create(
-                fill,
-                TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Size = targetSize }
-            )
-            win._maid:Add(tween)
-            tween:Play()
+            Library:_tween(fill, "size", TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = targetSize })
         end
         paintLabel()
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         if not silent then
             win:_notifyChanged()
@@ -1285,13 +1278,7 @@ function Elements.Button(win, tab, opts: any)
     applyIcon(opts.Icon)
 
     local function tweenScale(target: number, duration: number)
-        local tween = TweenService:Create(
-            scale,
-            TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-            { Scale = target }
-        )
-        win._maid:Add(tween)
-        tween:Play()
+        Library:_tween(scale, "scale", TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Scale = target })
     end
     el._onDisabledChanged = function(value: boolean)
         disabled = value
@@ -1410,22 +1397,14 @@ function Elements.Toggle(win, tab, opts: any)
         local targetPos = UDim2.fromOffset(value and 19 or 3, 3)
         local targetStroke = value and 1 or t.StrokeTransparency
         if animated then
-            TweenService:Create(
-                track,
-                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { BackgroundColor3 = trackColor }
-            ):Play()
-            TweenService:Create(
-                trackStroke,
-                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Transparency = targetStroke }
-            ):Play()
-            TweenService:Create(
-                knob,
-                TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Position = targetPos }
-            ):Play()
+            local info = TweenInfo.new(0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            Library:_tween(track, "bg", info, { BackgroundColor3 = trackColor })
+            Library:_tween(trackStroke, "transp", info, { Transparency = targetStroke })
+            Library:_tween(knob, "pos", info, { Position = targetPos })
         else
+            Library:_cancelTween(track, "bg")
+            Library:_cancelTween(trackStroke, "transp")
+            Library:_cancelTween(knob, "pos")
             track.BackgroundColor3 = trackColor
             trackStroke.Transparency = targetStroke
             knob.Position = targetPos
@@ -1440,7 +1419,7 @@ function Elements.Toggle(win, tab, opts: any)
     end)
 
     if flag then
-        Library.Flags[flag] = value
+        Library:_setFlag(win, flag, value)
     end
 
     local el: any
@@ -1450,7 +1429,7 @@ function Elements.Toggle(win, tab, opts: any)
         value = newValue
         paint(not silent)
         if flag then
-            Library.Flags[flag] = value
+            Library:_setFlag(win, flag, value)
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -1662,17 +1641,12 @@ function Elements.Slider(win, tab, opts: any)
         local targetSize = UDim2.new(percent, 0, 1, 0)
         local targetPos = UDim2.new(percent, 0, 0, 42)
         if animate then
-            TweenService:Create(
-                fill,
-                TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Size = targetSize }
-            ):Play()
-            TweenService:Create(
-                handle,
-                TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Position = targetPos }
-            ):Play()
+            local info = TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+            Library:_tween(fill, "size", info, { Size = targetSize })
+            Library:_tween(handle, "pos", info, { Position = targetPos })
         else
+            Library:_cancelTween(fill, "size")
+            Library:_cancelTween(handle, "pos")
             fill.Size = targetSize
             handle.Position = targetPos
         end
@@ -1690,7 +1664,7 @@ function Elements.Slider(win, tab, opts: any)
     end)
 
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
 
     local el: any
@@ -1702,7 +1676,7 @@ function Elements.Slider(win, tab, opts: any)
         -- 0.12s tween per mouse move stacks and leaves the thumb trailing behind.
         paint(not silent and not dragging)
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         if not silent and changed then
             win:_notifyChanged()
@@ -1995,7 +1969,7 @@ function Elements.Input(win, tab, opts: any)
     end))
 
     if flag then
-        Library.Flags[flag] = current
+        Library:_setFlag(win, flag, current)
     end
 
     local el: any
@@ -2034,7 +2008,7 @@ function Elements.Input(win, tab, opts: any)
         local changed = value ~= current
         current = value
         if flag then
-            Library.Flags[flag] = current
+            Library:_setFlag(win, flag, current)
         end
         if silent then
             box.Text = current
@@ -2300,7 +2274,7 @@ function Elements.Keybind(win, tab, opts: any)
     layoutChip()
 
     if flag then
-        Library.Flags[flag] = keyName
+        Library:_setFlag(win, flag, keyName)
     end
 
     local buttonHovered = false
@@ -2341,7 +2315,7 @@ function Elements.Keybind(win, tab, opts: any)
         layoutChip()
         paintChip()
         if flag then
-            Library.Flags[flag] = keyName
+            Library:_setFlag(win, flag, keyName)
         end
         if not silent then
             win:_notifyChanged()
@@ -2940,7 +2914,7 @@ function Elements.Dropdown(win, tab, opts: any)
     local function notifyChanged()
         local value = getFlagValue()
         if flag then
-            Library.Flags[flag] = value
+            Library:_setFlag(win, flag, value)
         end
         win:_notifyChanged()
         fireChange(el, opts, value)
@@ -3092,7 +3066,7 @@ function Elements.Dropdown(win, tab, opts: any)
             paint()
             local arr = getSelectedArray()
             if flag then
-                Library.Flags[flag] = arr
+                Library:_setFlag(win, flag, arr)
             end
             if not silent and changed then
                 win:_notifyChanged()
@@ -3119,7 +3093,7 @@ function Elements.Dropdown(win, tab, opts: any)
             singleValue = value
             paint()
             if flag then
-                Library.Flags[flag] = singleValue or "None"
+                Library:_setFlag(win, flag, singleValue or "None")
             end
             if not silent and changed then
                 win:_notifyChanged()
@@ -3194,12 +3168,12 @@ function Elements.Dropdown(win, tab, opts: any)
             paint()
         end
         if flag then
-            Library.Flags[flag] = getFlagValue()
+            Library:_setFlag(win, flag, getFlagValue())
         end
     end
 
     if flag then
-        Library.Flags[flag] = getFlagValue()
+        Library:_setFlag(win, flag, getFlagValue())
     end
     paint()
     win:_listen(paint)
@@ -3596,7 +3570,7 @@ function Elements.ColorPicker(win, tab, opts: any)
         local changed = colorsDiffer(lastCommitted, currentColor)
         lastCommitted = currentColor
         if flag then
-            Library.Flags[flag] = currentColor
+            Library:_setFlag(win, flag, currentColor)
         end
         if notify and changed then
             win:_notifyChanged()
@@ -3615,7 +3589,7 @@ function Elements.ColorPicker(win, tab, opts: any)
 
     paint()
     if flag then
-        Library.Flags[flag] = currentColor
+        Library:_setFlag(win, flag, currentColor)
     end
     lastCommitted = currentColor
 

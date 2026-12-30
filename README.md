@@ -19,7 +19,8 @@ Single-file drop-in, built from source fragments.
 - **Live Search** — the top search bar searches a precomputed lowercase index of card titles, descriptions, tab/sub-tab names, and control names + descriptions across all tabs and sub-tabs, highlights matching controls, expands collapsed matches and restores them afterwards, and captions each result with its source `Tab › SubTab`. `Ctrl+F` (or `Window:FocusSearch()`) focuses the box, `Esc` clears it; `SearchShortcut = false` disables the hotkey.
 - **Overlay systems** — shared z-layered overlay root for tooltips, context menus (right-click card headers / touch long-press), modal dialogs + confirms, loading overlays, a fuzzy Command Palette (`Ctrl+K`), a toggleable keybind overlay, and an optional watermark with FPS/time.
 - **Notifications v2** — typed toasts (`info`/`success`/`warning`/`error`), custom icons and images, determinate or indeterminate progress, update-by-`Id`, a 5-toast active cap with queueing, hover-paused timers, and a 50-entry history (`GetNotificationHistory` / `ClearNotificationHistory`).
-- **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, closes overlays, and cancels tweens via a per-window Maid.
+- **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, closes overlays, and cancels tweens via a per-window Maid; `Library:Destroy(true)` / `Library:Reset()` also clear profiles, presets, and theme overrides.
+- **Multi-window & responsiveness** — each window owns its own flag state (`Window:GetFlag/SetFlag/GetFlags`; `Library.Flags` mirrors the first live window), fits the viewport with resize grips and a 320×280 minimum, collapses the sidebar to an icon rail on narrow windows, and drops the card grid to one column on small screens. Transient animations are tracked per `(target, channel)` so rapid interactions never stack tweens or grow the window Maid.
 
 ## Quick start
 
@@ -70,8 +71,8 @@ Tab:CreateToggle({ Name = "Auto Run", Flag = "auto_run", CurrentValue = false })
 
 | Surface | Methods |
 |---|---|
-| `Library` | `CreateWindow`, `Notify`, `GetNotificationHistory`, `ClearNotificationHistory`, `DismissAllNotifications`, `ChangeTheme`, `GetTheme`, `SaveConfiguration`, `LoadConfiguration`, `Destroy`, `SetThemeOverrides`, `ResetTheme`, `ResetThemeChannel`, `GetThemeState`, `ApplyThemeState`, `ExportTheme`, `ImportTheme`, `SaveThemePreset`, `ApplyThemePreset`, `DeleteThemePreset`, `ListThemePresets`, `ExportProfile`, `ImportProfile`, named profile helpers |
-| `Window` | `CreateTab`, `CreateTabSection`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `FocusSearch`, `Resize`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor` |
+| `Library` | `CreateWindow`, `Notify`, `GetNotificationHistory`, `ClearNotificationHistory`, `DismissAllNotifications`, `ChangeTheme`, `GetTheme`, `SaveConfiguration`, `LoadConfiguration`, `Destroy(full?)`, `Reset`, `SetThemeOverrides`, `ResetTheme`, `ResetThemeChannel`, `GetThemeState`, `ApplyThemeState`, `ExportTheme`, `ImportTheme`, `SaveThemePreset`, `ApplyThemePreset`, `DeleteThemePreset`, `ListThemePresets`, `ExportProfile`, `ImportProfile`, named profile helpers |
+| `Window` | `CreateTab`, `CreateTabSection`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `FocusSearch`, `Resize`, `SetSize`, `GetSize`, `SetPosition`, `GetPosition`, `GetFlag`, `SetFlag`, `GetFlags`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor` |
 | `Window` options | `SidebarFilter = true` always shows the tab filter; `SearchShortcut = false` disables `Ctrl+F` |
 | `TabSection` | `Show`, `Hide`, `Destroy` (`Name`, `Hidden`) |
 | `Window` overlays | `SetTooltip`, `ShowContextMenu`, `CloseContextMenu`, `Dialog`, `Confirm`, `LoadingOverlay`, `RegisterCommand`, `UnregisterCommand`, `OpenCommandPalette`, `CloseCommandPalette`, `ToggleCommandPalette`, `IsCommandPaletteOpen`, `SetKeybindOverlay`, `ToggleKeybindOverlay`, `RefreshKeybindOverlay`, `SetWatermark` |

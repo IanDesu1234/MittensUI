@@ -51,6 +51,9 @@ function Library:CreateWindow(options: WindowOptions?)
         _root = nil,
         _maid = winMaid,
         _elements = {},
+        -- Stage 5C: per-window flag state (see Library:_setFlag).
+        _flags = {},
+        _elementsByFlag = {},
         _orders = {},
         _allTabs = {},
         _tabs = {},
@@ -159,11 +162,18 @@ function Library:CreateWindow(options: WindowOptions?)
 
     function win:_notifyChanged()
         if not lib._loadingConfig then
-            lib:_scheduleSave()
+            lib:_scheduleSave(win)
         end
     end
 
     table.insert(lib._windows, win)
+    -- Primary window keeps the legacy Library.Flags alias; extra windows get
+    -- their own flag table so equal flag names never collide (Stage 5C, R9).
+    if lib:_isPrimaryWindow(win) then
+        win.Flags = lib.Flags
+    else
+        win.Flags = win._flags
+    end
 
     local theme = lib._theme
     local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
@@ -1010,6 +1020,14 @@ function Library:CreateWindow(options: WindowOptions?)
         end
         root.Position = UDim2.fromOffset(px, py)
         win:_applyResponsive()
+        -- R13: resizing or a viewport change re-clamps every open floating panel.
+        if type(win._panels) == "table" then
+            for _, p in pairs(win._panels) do
+                if p and not p._destroyed and type(p.ClampToViewport) == "function" then
+                    p:ClampToViewport(false)
+                end
+            end
+        end
     end
 
     win:_applyResponsive()
