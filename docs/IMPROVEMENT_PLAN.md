@@ -413,3 +413,9 @@ existing public API; new options are additive and default to current behavior.
   export/import, Config JSON export/import buttons, fixed `ImportProfile` dot-call crash;
   compile gate clean; live harness `MittensStage4DTest.luau` **44 pass / 0 fail**; covered in
   `docs/ARCHITECTURE.md` §8.3 and §9.
+- **Stage 4E:** Floating panels v2 — resize grip (220–560 px clamp), screen-margin + sibling
+  snapping with `EASE_SNAP` tween, Z-layer focus and renumbering, single viewport listener
+  re-clamping every panel, `{X, Y, W}` persistence in `_floatingPos` and config snapshots,
+  `FloatingPanel` public API (`GetWidth/SetWidth/GetPosition/SetPosition/GetSize/Snap/ClampToViewport/Focus/Destroy`),
+  `Window:GetFloatingPanels()`, public `Destroy()` docks its card; compile gate clean; live
+  harness `MittensStage4ETest.luau` **40 pass / 0 fail**; covered in `docs/ARCHITECTURE.md` §5, §8.4 and §9.

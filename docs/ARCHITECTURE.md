@@ -219,14 +219,31 @@ A draggable HUD panel that hosts a detached `ModuleCard`:
   ScreenGui, not inside the main window. `Window:Hide()`, `Minimize()`, and
   `Restore()` only touch `_root`/minibar, so floating panels remain visible
   while the main window is closed or minimized.
-- Dimensions: `FLOAT_WIDTH = 288`, `FLOAT_HEADER_HEIGHT = 32`,
-  `FLOAT_PAD = 6`. Height follows the card body:
-  `32 + 6 + bodyHeight + 6`, clamped to the viewport bottom; animated with
-  `EASE_COLLAPSE`.
+- Dimensions (Stage 4E): default `FLOAT_WIDTH = 288`, resizable between
+  `FLOAT_MIN_WIDTH = 220` and `FLOAT_MAX_WIDTH = 560` via the bottom-right
+  14 px grip, `FLOAT_HEADER_HEIGHT = 32`, `FLOAT_PAD = 6`. Height follows the
+  card body: `32 + 6 + bodyHeight + 6`, clamped to the viewport bottom;
+  animated with `EASE_COLLAPSE`.
 - Header: card title + dock button. Drag on the header moves the panel;
   pointer delta is applied to the offset position and clamped to the
-  viewport. `Focus()` raises the panel's ZIndex above other panels
-  (`win._floatZ` starts at 200 and increments).
+  viewport. On release the panel snaps (within `FLOAT_SNAP_DIST = 14`) to
+  screen margins (`FLOAT_EDGE = 8`), sibling panel edges, or flush positions
+  beside a sibling, tweened with `EASE_SNAP` (`MOTION.Snap`, Quart Out).
+- Layer management: `Focus()` raises the panel above siblings (`win._floatZ`
+  starts at 200 and increments on any press); when `_floatZ` passes 4000 the
+  whole stack is renumbered to 201..N so ZIndex stays bounded.
+- Viewport changes: the first panel binds a single `Camera.ViewportSize`
+  listener on the window maid that calls `ClampToViewport` on every open
+  panel (width clamped to the viewport, position pulled back on screen).
+- Public API: `GetWidth`, `SetWidth(width, animate?)`, `GetPosition`,
+  `SetPosition(x, y, animate?)`, `GetSize`, `Snap(animate?)`,
+  `ClampToViewport(animate?)`, `Focus()`, `Destroy()`. `Window:GetFloatingPanels()`
+  returns live panels keyed by card ID. `FloatingPanel:Destroy()` (non-silent)
+  docks its card first; `ModuleCard:SetFloating(false)` nulls `_panel` before
+  the silent teardown so no recursion occurs.
+- Persistence: `win._floatingPos[card.ID]` stores `{ X, Y, W }`; snapshots
+  carry `W` too and `Window:_applySnapshotLayout` restores position and width
+  (or re-spawns the panel with `SetFloating(true, { X, Y, W })`).
 - The detached card hides its own header (`_header.Visible = false`), pins
   its body to the top of the card frame, makes the card frame transparent
   with its stroke disabled, and sizes the frame to the body only. The home
@@ -507,6 +524,26 @@ uses Quint/Quart Out between 0.14 s and 0.22 s.
   call, crashing on import because `self` was nil inside the method; changed to
   `self:_writeConfigFile()`.
 
+### 8.4 Floating panels v2 (Stage 4E)
+
+- Constants in `src/01a_services_themes.luau`: `FLOAT_MIN_WIDTH = 220`,
+  `FLOAT_MAX_WIDTH = 560`, `FLOAT_GRIP = 14`, `FLOAT_SNAP_DIST = 14`,
+  `FLOAT_EDGE = 8`.
+- `src/03_layout.luau`: FloatingPanel section rewritten around a `_width`
+  field; added resize grip (drag changes width, height re-syncs), header drag
+  with release snap (`_snapTarget` checks screen margins, sibling edges,
+  flush-beside and abutting positions on both axes), `_setZ` + stack
+  renumbering in `Focus()`, viewport listener (`win._floatViewportBound`
+  once per window), and the public panel API listed in §5.
+- `src/06_api.luau`: `_snapshotFloating` includes `W`;
+  `_applySnapshotLayout` applies `W` via `SetWidth(w, false)` /
+  `SetPosition(x, y, false)` or re-spawns with `W`; added
+  `Window:GetFloatingPanels()`.
+- `src/03_layout.luau` (`ModuleCard:SetFloating(false)`): takes the panel
+  reference and clears `self._panel` before silent destruction;
+  `FloatingPanel:Destroy()` without `silent` routes through
+  `card:SetFloating(false)` so calling Destroy on a panel docks its card.
+
 ---
 
 ## 9. Verification log
@@ -574,6 +611,21 @@ Stage 4D live harness (`MittensStage4DTest.luau`, 44 pass / 0 fail):
 | Settings UI | reset-channel dropdown and theme/config JSON inputs created; dropdown `Set("Border")` updates `win._themeResetChannel` and resets that channel |
 | Config JSON | save → export → delete → import as new name → load restores flag; deleted source absent and imported profile listed; malformed config JSON rejected |
 | Destroy cleanup | `Library:Destroy` sets both `Destroyed` flags and leaves no stale GUI |
+
+Stage 4E live harness (`MittensStage4ETest.luau`, 40 pass / 0 fail):
+
+| Area | Result |
+|---|---|
+| Panel creation | `PopOut` creates and registers a FloatingPanel, card frame reparented into panel body, resize grip present, viewport listener bound, default width 288 |
+| Width API | below-min clamps to 220, above-max clamps to 560, width applies to panel Size, persisted in `_floatingPos.W`, `GetSize` reports it |
+| Position API | negative clamps to 0,0; right edge clamps to viewport − width; bottom clamps to header-visible line; `Snap` magnetises to right margin; far position unchanged |
+| Sibling snap | second panel snaps flush beside sibling and aligns top edges |
+| Z layers | `Focus` raises z above sibling and keeps header/title/grip chrome consistent; renumber after `_floatZ = 4000` resets the stack below 250 with the focused panel on top |
+| Viewport clamp | panel moved off-screen is pulled back on screen |
+| Snapshot | snapshot carries X/Y/W; Dock restores header/layout; `_applySnapshotLayout` respawns panel at stored X/Y/W and resizes/moves an existing floating panel |
+| Collapse sync | collapsing a floating card shrinks the panel height and expanding restores it |
+| Independent destroy | `panel:Destroy()` docks its card, clears `_panel`, removes it from `_win._panels` and `GetFloatingPanels` |
+| Destroy cleanup | `Library:Destroy` sets both Destroyed flags and leaves no stale GUI |
 
 Not yet re-verified after the final rebuild: full drag gesture with real mouse
 input (drop target geometry and move path are verified programmatically); the

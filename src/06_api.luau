@@ -877,6 +877,17 @@ end
 -- Layout / state snapshots (read by ConfigManager via Library:_takeSnapshot)
 --==================================================================================
 
+-- Returns live FloatingPanel handles keyed by card ID (Stage 4E).
+function Window:GetFloatingPanels(): { [string]: any }
+    local out = {}
+    for id, panel in pairs(self._panels) do
+        if panel and not panel._destroyed then
+            out[id] = panel
+        end
+    end
+    return out
+end
+
 function Window:_snapshotLayout(): { [string]: any }
     local out = {}
     for subId, sub in pairs(self._subsById) do
@@ -911,7 +922,12 @@ function Window:_snapshotFloating(): { [string]: any }
                 end
             end
             if type(pos) == "table" then
-                out[card.ID] = { X = tonumber(pos.X) or 0, Y = tonumber(pos.Y) or 0 }
+                local panel = card._panel
+                out[card.ID] = {
+                    X = tonumber(pos.X) or 0,
+                    Y = tonumber(pos.Y) or 0,
+                    W = tonumber(pos.W) or (panel and panel._width) or FLOAT_WIDTH,
+                }
             end
         end
     end
@@ -1005,14 +1021,14 @@ function Window:_applySnapshotLayout(snapshot: any)
                 if type(pos) == "table" then
                     local x = tonumber(pos.X) or 0
                     local y = tonumber(pos.Y) or 0
+                    local w = tonumber(pos.W)
                     if card._floating and card._panel and not card._panel._destroyed then
-                        local panelObj = card._panel._panel
-                        if panelObj then
-                            panelObj.Position = UDim2.fromOffset(x, y)
+                        if w then
+                            card._panel:SetWidth(w, false)
                         end
-                        self._floatingPos[card.ID] = { X = x, Y = y }
+                        card._panel:SetPosition(x, y, false)
                     else
-                        card:SetFloating(true, { X = x, Y = y })
+                        card:SetFloating(true, { X = x, Y = y, W = w })
                     end
                 elseif card._floating then
                     card:SetFloating(false)

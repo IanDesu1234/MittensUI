@@ -1048,9 +1048,10 @@ function ModuleCard:SetFloating(state: boolean, storedPos: any?): ()
         win:_notifyChanged()
     else
         local homeSub = self._sub
-        if self._panel then
-            self._panel:Destroy(false)
-            self._panel = nil
+        local panel = self._panel
+        self._panel = nil
+        if panel then
+            panel:Destroy(true)
         end
         self._floating = false
         self._viewLayout = self._layout
@@ -1708,12 +1709,24 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     win._floatZ = (win._floatZ or 200) + 1
     local z = win._floatZ
 
+    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local initW = FLOAT_WIDTH
+    local storedW = type(storedPos) == "table" and tonumber(storedPos.W) or nil
+    if not storedW and type(win._floatingPos[card.ID]) == "table" then
+        storedW = tonumber(win._floatingPos[card.ID].W)
+    end
+    if storedW then
+        initW = math.clamp(storedW, FLOAT_MIN_WIDTH, FLOAT_MAX_WIDTH)
+    end
+    initW = math.clamp(initW, math.min(FLOAT_MIN_WIDTH, math.max(120, viewport.X - FLOAT_EDGE * 2)), FLOAT_MAX_WIDTH)
+
     local panel = win:_new("Frame", {
         Name = "Float_" .. card.ID,
-        Size = UDim2.fromOffset(FLOAT_WIDTH, 120),
+        Size = UDim2.fromOffset(initW, 120),
         BackgroundColor3 = theme.Surface,
         BackgroundTransparency = 0,
         BorderSizePixel = 0,
+        Active = true,
         ZIndex = z,
         Visible = true,
     }, win._floatLayer)
@@ -1752,6 +1765,16 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     }, header)
     win:_bind(titleLabel, "TextColor3", "Text")
 
+    local hairline = win:_new("Frame", {
+        Position = UDim2.new(0, 10, 0, FLOAT_HEADER_HEIGHT - 1),
+        Size = UDim2.new(1, -20, 0, 1),
+        BackgroundColor3 = theme.Stroke,
+        BackgroundTransparency = 0.9,
+        BorderSizePixel = 0,
+        ZIndex = z + 2,
+    }, header)
+    win:_bind(hairline, "BackgroundColor3", "Stroke")
+
     local dockBtn = win:_new("TextButton", {
         Position = UDim2.new(1, -32, 0, 5),
         Size = UDim2.fromOffset(24, 22),
@@ -1778,6 +1801,30 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         dockBtn.BackgroundTransparency = 1
     end)
 
+    -- Resize grip: bottom-right corner, drag to change panel width ---------------
+    local grip = win:_new("TextButton", {
+        Name = "ResizeGrip",
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, 0, 1, 0),
+        Size = UDim2.fromOffset(FLOAT_GRIP, FLOAT_GRIP),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = z + 3,
+    }, panel)
+    local gripIcon, gripIsText = createIcon(win, grip, "chevron-down", 10, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.55, 0.55),
+        ZIndex = z + 4,
+    })
+    if gripIcon then
+        pcall(function()
+            gripIcon.Rotation = -45
+        end)
+    end
+    paintIcon(gripIcon, gripIsText, theme.SubText)
+
     local body = win:_new("Frame", {
         Name = "Body",
         Position = UDim2.fromOffset(FLOAT_PAD, FLOAT_HEADER_HEIGHT + FLOAT_PAD),
@@ -1798,12 +1845,15 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         _dockBtn = dockBtn,
         _body = body,
         _stroke = stroke,
+        _grip = grip,
         _z = z,
+        _width = initW,
+        _posTween = nil,
+        _sizeTween = nil,
         _destroyed = false,
     }, FloatingPanel)
 
     -- Position: stored config wins, else a cascaded spot near the top-right.
-    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
     local px, py
     if type(storedPos) == "table" and tonumber(storedPos.X) and tonumber(storedPos.Y) then
         px, py = tonumber(storedPos.X), tonumber(storedPos.Y)
@@ -1814,56 +1864,124 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         for _ in pairs(win._floatingPos) do
             count += 1
         end
-        px = math.max(8, viewport.X - FLOAT_WIDTH - 24 - (count % 5) * 18)
+        px = math.max(FLOAT_EDGE, viewport.X - initW - 24 - (count % 5) * 18)
         py = 64 + (count % 6) * 22
     end
-    px = math.clamp(px, 0, math.max(0, viewport.X - FLOAT_WIDTH))
+    px = math.clamp(px, 0, math.max(0, viewport.X - initW))
     py = math.clamp(py, 0, math.max(0, viewport.Y - 60))
     panel.Position = UDim2.fromOffset(px, py)
 
+    win._floatingPos[card.ID] = { X = px, Y = py, W = initW }
+    win._panels[card.ID] = self
+
     -- Pop-in scale animation.
     local scale = win:_new("UIScale", { Scale = 0.92 }, panel)
-    local scaleTween = TweenService:Create(scale, TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
-    scaleTween:Play()
+    TweenService:Create(scale, TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+
+    -- Any press raises the panel in the float layer stack.
+    panel.InputBegan:Connect(function(input)
+        if self._destroyed then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            self:Focus()
+        end
+    end)
 
     -- Drag by header ---------------------------------------------------------------
     local dragging = false
     local dragStartPos = Vector2.new(0, 0)
     local dragStartPanel = Vector2.new(0, 0)
+    local resizing = false
+    local resizeStartPos = Vector2.new(0, 0)
+    local resizeStartW = initW
+
+    local function refreshViewport()
+        viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or viewport
+    end
 
     header.InputBegan:Connect(function(input)
         if self._destroyed then
             return
         end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if self._posTween then
+                pcall(function() self._posTween:Cancel() end)
+                self._posTween = nil
+            end
             dragging = true
             self:Focus()
             dragStartPos = Vector2.new(input.Position.X, input.Position.Y)
             dragStartPanel = Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset)
-            -- refresh viewport each drag so resolution changes are respected
-            viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or viewport
+            refreshViewport()
         end
     end)
-    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
-        if self._destroyed or not dragging then
-            return
-        end
-        local isMove = input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch
-        if not isMove then
-            return
-        end
-        local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStartPos
-        local nx = math.clamp(dragStartPanel.X + delta.X, 0, math.max(0, viewport.X - panel.AbsoluteSize.X))
-        local ny = math.clamp(dragStartPanel.Y + delta.Y, 0, math.max(0, viewport.Y - FLOAT_HEADER_HEIGHT))
-        panel.Position = UDim2.fromOffset(nx, ny)
-    end))
-    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
-        if self._destroyed or not dragging then
+
+    grip.InputBegan:Connect(function(input)
+        if self._destroyed then
             return
         end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            resizing = true
+            self:Focus()
+            resizeStartPos = Vector2.new(input.Position.X, input.Position.Y)
+            resizeStartW = self._width
+            refreshViewport()
+        end
+    end)
+
+    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+        if self._destroyed then
+            return
+        end
+        if not dragging and not resizing then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        if dragging then
+            local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStartPos
+            local nx = math.clamp(dragStartPanel.X + delta.X, 0, math.max(0, viewport.X - self._width))
+            local ny = math.clamp(dragStartPanel.Y + delta.Y, 0, math.max(0, viewport.Y - FLOAT_HEADER_HEIGHT))
+            panel.Position = UDim2.fromOffset(nx, ny)
+        elseif resizing then
+            local startX = panel.Position.X.Offset
+            local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X - FLOAT_EDGE - startX))
+            local minW = math.min(FLOAT_MIN_WIDTH, maxW)
+            local nw = math.clamp(resizeStartW + (input.Position.X - resizeStartPos.X), minW, maxW)
+            if math.abs(nw - self._width) > 0.25 then
+                self._width = nw
+                self:_syncSize(false)
+            end
+        end
+    end))
+
+    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+        if self._destroyed then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        if dragging then
             dragging = false
-            win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset }
+            local cx = panel.Position.X.Offset
+            local cy = panel.Position.Y.Offset
+            local tx, ty = self:_snapTarget(cx, cy)
+            if tx ~= cx or ty ~= cy then
+                if self._posTween then
+                    pcall(function() self._posTween:Cancel() end)
+                end
+                self._posTween = TweenService:Create(panel, EASE_SNAP, { Position = UDim2.fromOffset(tx, ty) })
+                self._posTween:Play()
+            end
+            win._floatingPos[card.ID] = { X = tx, Y = ty, W = self._width }
+            win:_notifyChanged()
+        end
+        if resizing then
+            resizing = false
+            win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset, W = self._width }
             win:_notifyChanged()
         end
     end))
@@ -1872,24 +1990,36 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         if self._destroyed then
             return
         end
-        win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset }
+        win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset, W = self._width }
         card:SetFloating(false)
     end))
 
-    win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset }
-    win._panels[card.ID] = self
+    -- Clamp every open panel when the viewport changes (resolution / mobile rotate).
+    if not win._floatViewportBound then
+        win._floatViewportBound = true
+        local cam = workspace.CurrentCamera
+        if cam then
+            win._maid:Add(cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                if win.Destroyed then
+                    return
+                end
+                for _, p in pairs(win._panels) do
+                    if not p._destroyed then
+                        p:ClampToViewport(true)
+                    end
+                end
+            end))
+        end
+    end
 
     return self
 end
 
-function FloatingPanel:Focus(): ()
-    if self._destroyed then
+function FloatingPanel:_setZ(z: number): ()
+    self._z = z
+    if not self._panel then
         return
     end
-    local win = self._win
-    win._floatZ = (win._floatZ or 200) + 1
-    local z = win._floatZ
-    self._z = z
     self._panel.ZIndex = z
     self._header.ZIndex = z + 1
     self._titleLabel.ZIndex = z + 2
@@ -1900,10 +2030,111 @@ function FloatingPanel:Focus(): ()
             child.ZIndex = z + 4
         end
     end
+    if self._grip then
+        self._grip.ZIndex = z + 3
+        for _, child in ipairs(self._grip:GetChildren()) do
+            if child:IsA("GuiObject") then
+                child.ZIndex = z + 4
+            end
+        end
+    end
+end
+
+function FloatingPanel:Focus(): ()
+    if self._destroyed then
+        return
+    end
+    local win = self._win
+    win._floatZ = (win._floatZ or 200) + 1
+    if win._floatZ > 4000 then
+        -- Renumber the stack so a long session never runs ZIndex off the rails.
+        local list = {}
+        for _, p in pairs(win._panels) do
+            if not p._destroyed then
+                list[#list + 1] = p
+            end
+        end
+        table.sort(list, function(a, b)
+            return a._z < b._z
+        end)
+        local base = 200
+        for _, p in ipairs(list) do
+            base += 1
+            p:_setZ(base)
+        end
+        win._floatZ = base + 1
+    end
+    self:_setZ(win._floatZ)
+end
+
+function FloatingPanel:_snapTarget(x: number, y: number): (number, number)
+    local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local w = self._width
+    local h = (self._panel and self._panel.AbsoluteSize.Y) or 0
+    if h <= 0 then
+        h = FLOAT_HEADER_HEIGHT + FLOAT_PAD * 2
+    end
+    local bestX, bestY = x, y
+    local bestDX, bestDY = FLOAT_SNAP_DIST + 1, FLOAT_SNAP_DIST + 1
+
+    local function considerX(candidate: number)
+        local d = math.abs(candidate - x)
+        if d <= FLOAT_SNAP_DIST and d < bestDX then
+            bestDX = d
+            bestX = candidate
+        end
+    end
+    local function considerY(candidate: number)
+        local d = math.abs(candidate - y)
+        if d <= FLOAT_SNAP_DIST and d < bestDY then
+            bestDY = d
+            bestY = candidate
+        end
+    end
+
+    -- Screen edges + margins.
+    considerX(FLOAT_EDGE)
+    considerX(vp.X - w - FLOAT_EDGE)
+    considerX(vp.X - w)
+    considerY(FLOAT_EDGE)
+    considerY(vp.Y - h - FLOAT_EDGE)
+
+    -- Sibling panels: align edges, or park flush beside a neighbour.
+    for _, other in pairs(self._win._panels) do
+        if other ~= self and not other._destroyed and other._panel then
+            local ox = other._panel.Position.X.Offset
+            local oy = other._panel.Position.Y.Offset
+            local ow = other._width or FLOAT_WIDTH
+            local oh = other._panel.AbsoluteSize.Y
+            considerX(ox)
+            considerX(ox + ow - w)
+            considerX(ox + ow + FLOAT_EDGE)
+            considerX(ox - w - FLOAT_EDGE)
+            considerY(oy)
+            considerY(oy + oh - h)
+            considerY(oy + oh + FLOAT_EDGE)
+            considerY(oy - h - FLOAT_EDGE)
+        end
+    end
+
+    bestX = math.clamp(bestX, 0, math.max(0, vp.X - w))
+    bestY = math.clamp(bestY, 0, math.max(0, vp.Y - math.min(h, vp.Y)))
+    return bestX, bestY
+end
+
+function FloatingPanel:_storePos(): ()
+    if self._destroyed or not self._panel then
+        return
+    end
+    self._win._floatingPos[self._card.ID] = {
+        X = self._panel.Position.X.Offset,
+        Y = self._panel.Position.Y.Offset,
+        W = self._width,
+    }
 end
 
 function FloatingPanel:_syncSize(animate: boolean): number
-    if self._destroyed then
+    if self._destroyed or not self._panel then
         return 0
     end
     local card = self._card
@@ -1911,35 +2142,156 @@ function FloatingPanel:_syncSize(animate: boolean): number
     card.frame.Size = UDim2.new(1, 0, 0, bodyH)
     local targetH = FLOAT_HEADER_HEIGHT + FLOAT_PAD + bodyH + FLOAT_PAD
     local panel = self._panel
-    local target = UDim2.fromOffset(FLOAT_WIDTH, targetH)
-    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local w = math.min(self._width, math.max(120, viewport.X))
+    local target = UDim2.fromOffset(w, targetH)
     local x = panel.Position.X.Offset
     local y = panel.Position.Y.Offset
-    local maxY = math.max(0, viewport.Y - targetH)
+    local maxX = math.max(0, viewport.X - w)
+    if x > maxX then
+        x = maxX
+    end
+    local maxY = math.max(0, viewport.Y - math.min(targetH, viewport.Y))
     if y > maxY then
         y = maxY
+    end
+    if x ~= panel.Position.X.Offset or y ~= panel.Position.Y.Offset then
         panel.Position = UDim2.fromOffset(x, y)
+        self:_storePos()
     end
     if animate then
-        TweenService:Create(panel, EASE_COLLAPSE, { Size = target }):Play()
+        if self._sizeTween then
+            pcall(function() self._sizeTween:Cancel() end)
+        end
+        self._sizeTween = TweenService:Create(panel, EASE_COLLAPSE, { Size = target })
+        self._sizeTween:Play()
     else
+        if self._sizeTween then
+            pcall(function() self._sizeTween:Cancel() end)
+            self._sizeTween = nil
+        end
         panel.Size = target
     end
     return targetH
 end
 
-function FloatingPanel:Destroy(silent: boolean): ()
+function FloatingPanel:GetWidth(): number
+    return self._width
+end
+
+function FloatingPanel:SetWidth(width: number, animate: boolean?): number
+    if self._destroyed or not self._panel then
+        return 0
+    end
+    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X - FLOAT_EDGE * 2))
+    local minW = math.min(FLOAT_MIN_WIDTH, maxW)
+    local w = math.clamp(tonumber(width) or self._width, minW, maxW)
+    self._width = w
+    local panel = self._panel
+    local x = panel.Position.X.Offset
+    local maxX = math.max(0, viewport.X - w)
+    if x > maxX then
+        panel.Position = UDim2.fromOffset(maxX, panel.Position.Y.Offset)
+    end
+    self:_syncSize(animate == true)
+    self:_storePos()
+    return w
+end
+
+function FloatingPanel:GetPosition(): Vector2
+    if self._destroyed or not self._panel then
+        return Vector2.zero
+    end
+    return Vector2.new(self._panel.Position.X.Offset, self._panel.Position.Y.Offset)
+end
+
+function FloatingPanel:GetSize(): Vector2
+    if self._destroyed or not self._panel then
+        return Vector2.zero
+    end
+    return Vector2.new(self._width, self._panel.AbsoluteSize.Y)
+end
+
+function FloatingPanel:SetPosition(x: number?, y: number?, animate: boolean?): Vector2
+    if self._destroyed or not self._panel then
+        return Vector2.zero
+    end
+    local panel = self._panel
+    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local w = self._width
+    local h = panel.AbsoluteSize.Y
+    if h <= 0 then
+        h = FLOAT_HEADER_HEIGHT + FLOAT_PAD * 2
+    end
+    local nx = math.clamp(tonumber(x) or panel.Position.X.Offset, 0, math.max(0, viewport.X - w))
+    local ny = math.clamp(tonumber(y) or panel.Position.Y.Offset, 0, math.max(0, viewport.Y - math.min(h, 40)))
+    if self._posTween then
+        pcall(function() self._posTween:Cancel() end)
+        self._posTween = nil
+    end
+    if animate then
+        self._posTween = TweenService:Create(panel, EASE_SNAP, { Position = UDim2.fromOffset(nx, ny) })
+        self._posTween:Play()
+    else
+        panel.Position = UDim2.fromOffset(nx, ny)
+    end
+    self._win._floatingPos[self._card.ID] = { X = nx, Y = ny, W = w }
+    return Vector2.new(nx, ny)
+end
+
+function FloatingPanel:Snap(animate: boolean?): Vector2
+    if self._destroyed or not self._panel then
+        return Vector2.zero
+    end
+    local panel = self._panel
+    local tx, ty = self:_snapTarget(panel.Position.X.Offset, panel.Position.Y.Offset)
+    return self:SetPosition(tx, ty, animate ~= false)
+end
+
+function FloatingPanel:ClampToViewport(animate: boolean?): ()
+    if self._destroyed or not self._panel then
+        return
+    end
+    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X))
+    local w = math.clamp(self._width, math.min(FLOAT_MIN_WIDTH, maxW), maxW)
+    local widthChanged = math.abs(w - self._width) > 0.25
+    self._width = w
+    local panel = self._panel
+    local nx = math.clamp(panel.Position.X.Offset, 0, math.max(0, viewport.X - w))
+    local ny = math.clamp(panel.Position.Y.Offset, 0, math.max(0, viewport.Y - 40))
+    if widthChanged then
+        self:_syncSize(animate == true)
+    end
+    self:SetPosition(nx, ny, animate == true)
+end
+
+function FloatingPanel:Destroy(silent: boolean?): ()
     if self._destroyed then
         return
     end
-    self._destroyed = true
     local win = self._win
-    if win._panels[self._card.ID] == self then
-        win._panels[self._card.ID] = nil
+    local card = self._card
+    -- A public Destroy() docks the card first so it never floats over a dead panel.
+    if not silent and card and not card._destroyed and card._panel == self then
+        card:SetFloating(false)
+        return
+    end
+    self._destroyed = true
+    if self._posTween then
+        pcall(function() self._posTween:Cancel() end)
+        self._posTween = nil
+    end
+    if self._sizeTween then
+        pcall(function() self._sizeTween:Cancel() end)
+        self._sizeTween = nil
+    end
+    if card and win._panels[card.ID] == self then
+        win._panels[card.ID] = nil
     end
     -- Reparent the card out before destroying the panel: Destroy() locks the
     -- Parent of every descendant, which would make the card undockable.
-    local card = self._card
     if card and card.frame and self._panel and card.frame.Parent == self._body then
         card.frame.Parent = win._floatLayer
     end
