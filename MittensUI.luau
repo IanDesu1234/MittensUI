@@ -4400,6 +4400,12 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
 
     win._cardsById[id] = card
     win._cards[#win._cards + 1] = card
+    -- Favorited cards created with opts.Favorited must enter the window
+    -- registry up front, otherwise Favorites persistence misses them.
+    if card._favorite and card._isUserTab then
+        win._favoriteSet[id] = true
+        win._favorites[#win._favorites + 1] = id
+    end
     if type(win._invalidateSearchIndex) == "function" then
         win:_invalidateSearchIndex()
     end
@@ -5061,7 +5067,9 @@ function SubTab.new(win: any, tab: any, name: string, icon: any?)
         _cards = {},
         _page = page,
         _layout = ColumnLayout.new(win, page),
-        _defaultCard = nil,
+        -- Named separately from the `_defaultCard` method: a field with the
+        -- method's name would resolve through the metatable before assignment.
+        _implicitCard = nil,
         _pill = nil,
     }, SubTab)
     win._subsById[id] = self
@@ -5084,10 +5092,10 @@ function SubTab:CreateCard(title: string, opts: any?): any
 end
 
 function SubTab:_defaultCard(): any
-    if self._defaultCard == nil or self._defaultCard._destroyed then
-        self._defaultCard = self:CreateCard("General", { Collapsible = true })
+    if self._implicitCard == nil or self._implicitCard._destroyed then
+        self._implicitCard = self:CreateCard("General", { Collapsible = true })
     end
-    return self._defaultCard
+    return self._implicitCard
 end
 
 function SubTab:_cardForElements(): any
@@ -5597,12 +5605,28 @@ end
 -- FloatingPanel — draggable HUD panel holding a detached ModuleCard
 --==================================================================================
 
+-- Panels clamp against the same viewport the window uses, so a stubbed or
+-- overridden win:_viewportSize() moves panels with the rest of the layout.
+local function panelViewport(win: any): Vector2
+    if win and type(win._viewportSize) == "function" then
+        local ok, result = pcall(win._viewportSize, win)
+        if ok and typeof(result) == "Vector2" and result.X > 0 and result.Y > 0 then
+            return result
+        end
+    end
+    local cam = workspace.CurrentCamera
+    if cam and cam.ViewportSize.X > 0 and cam.ViewportSize.Y > 0 then
+        return cam.ViewportSize
+    end
+    return Vector2.new(1280, 720)
+end
+
 function FloatingPanel.new(win: any, card: any, storedPos: any?)
     local theme = Library._theme
     win._floatZ = (win._floatZ or 200) + 1
     local z = win._floatZ
 
-    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local viewport = panelViewport(win)
     local initW = FLOAT_WIDTH
     local storedW = type(storedPos) == "table" and tonumber(storedPos.W) or nil
     if not storedW and type(win._floatingPos[card.ID]) == "table" then
@@ -5795,7 +5819,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     local resizeStartW = initW
 
     local function refreshViewport()
-        viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or viewport
+        viewport = panelViewport(win)
     end
 
     local function onPanelPointer(input: InputObject)
@@ -5973,7 +5997,7 @@ function FloatingPanel:Focus(): ()
 end
 
 function FloatingPanel:_snapTarget(x: number, y: number): (number, number)
-    local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local vp = panelViewport(self._win)
     local w = self._width
     local h = (self._panel and self._panel.AbsoluteSize.Y) or 0
     if h <= 0 then
@@ -6047,7 +6071,7 @@ function FloatingPanel:_syncSize(animate: boolean): number
     card.frame.Size = UDim2.new(1, 0, 0, bodyH)
     local targetH = FLOAT_HEADER_HEIGHT + FLOAT_PAD + bodyH + FLOAT_PAD
     local panel = self._panel
-    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local viewport = panelViewport(self._win)
     local w = math.min(self._width, math.max(120, viewport.X))
     local target = UDim2.fromOffset(w, targetH)
     local x = panel.Position.X.Offset
@@ -6088,7 +6112,7 @@ function FloatingPanel:SetWidth(width: number, animate: boolean?): number
     if self._destroyed or not self._panel then
         return 0
     end
-    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local viewport = panelViewport(self._win)
     local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X - FLOAT_EDGE * 2))
     local minW = math.min(FLOAT_MIN_WIDTH, maxW)
     local w = math.clamp(tonumber(width) or self._width, minW, maxW)
@@ -6123,7 +6147,7 @@ function FloatingPanel:SetPosition(x: number?, y: number?, animate: boolean?): V
         return Vector2.zero
     end
     local panel = self._panel
-    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local viewport = panelViewport(self._win)
     local w = self._width
     local h = panel.AbsoluteSize.Y
     if h <= 0 then
@@ -6158,7 +6182,7 @@ function FloatingPanel:ClampToViewport(animate: boolean?): ()
     if self._destroyed or not self._panel then
         return
     end
-    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local viewport = panelViewport(self._win)
     local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X))
     local w = math.clamp(self._width, math.min(FLOAT_MIN_WIDTH, maxW), maxW)
     local widthChanged = math.abs(w - self._width) > 0.25

@@ -1,0 +1,93 @@
+# MittensUI — Testing
+
+Runtime verification for MittensUI happens inside a live Roblox client through Real's
+execution tools. Every harness is a standalone Luau file in `tests/`; the library under test
+is always the built `MittensUI.luau` at the repository root, loaded from disk, never a copy
+typed into the harness.
+
+## How to run
+
+1. Build and compile-check the library:
+
+   ```bash
+   python tools/build_lib.py
+   lune run tools/compile_check.luau -- MittensUI.luau Example.luau
+   ```
+
+2. Copy `MittensUI.luau` and `Example.luau` into Real's workspace folder
+   (`%LOCALAPPDATA%\Real\workspace\`), together with the harness you want to run.
+3. Execute the harness inside an injected Roblox client:
+
+   ```lua
+   local src = readfile("C:/Users/<user>/AppData/Local/Real/workspace/MittensStage6Test.luau")
+   local fn, err = loadstring(src, "@MittensStage6Test")
+   if not fn then
+       warn("COMPILE ERROR: " .. tostring(err))
+       return
+   end
+   fn()
+   ```
+
+4. Read the console for `PASS` / `FAIL` lines and the final `STAGE<N> RESULT pass=<p> fail=<f>` line.
+
+Harnesses clean up after themselves (windows destroyed, `RayfieldConfigs` test files removed)
+and stub `win._viewportSize` where a fixed viewport is needed.
+
+## Coverage matrix
+
+| Stage | Harness | Checks | Focus |
+|---|---|---|---|
+| 2 | `MittensStage2Test.luau` | 61 / 0 | Design tokens, palette contrast, theme engine, validation/clamping, theme state import/export primitives |
+| 3 | `MittensStage3Test.luau` | 84 / 0 | Shared element lifecycle (`SetVisible`, `SetDisabled`, `SetDescription`, `OnChanged`, `SetValue`/`GetValue`, `Destroy`), keybind combos, dropdown filter, slider editor, input validation, color picker hex, console levels |
+| 4A | `MittensStage4ATest.luau` | 75 / 0 | Checkbox, RangeSlider, Segmented, ButtonRow, Group nesting, Image, Code; config snapshot round-trips |
+| 4B | `MittensStage4BTest.luau` | 89 / 0 | Overlay layer, tooltips, context menus, dialogs/confirms, loading overlay, command palette, keybind overlay, watermark, notifications v2 |
+| 4C | `MittensStage4CTest.luau` | 79 / 0 | Sub-tab pills, sidebar indicator, tab filter, tab sections, search index + highlights + restore, `Ctrl+F`/`Esc` |
+| 4D | `MittensStage4DTest.luau` | 44 / 0 | Theme channel reset, theme JSON export/import, config profile export/import |
+| 4E | `MittensStage4ETest.luau` | 40 / 0 | Floating panels v2: resize clamp, snapping, Z focus, viewport clamp, position/size persistence, panel API |
+| 5A | `MittensStage5ATest.luau` | 55 / 0 | Shared pointer controller, touch scroll locks, panel-scoped maid |
+| 5B | `MittensStage5BTest.luau` | 83 / 0 | Responsive chrome, resize grips, 320×280 minimum, window size/position API |
+| 5C | `MittensStage5CTest.luau` | 89 / 0 | Multi-window flag scoping, `Destroy(full)`/`Reset`, snapshot sanitization, tween manager, panel clamp on fit |
+| 6 | `MittensStage6Test.luau` | 138 / 0 | Public API contract, full element interaction sweep, viewport matrix, timing, config/theme/floating panel, multi-window, `Example.luau` smoke, lifecycle cycles |
+
+## Stage 6 harness detail
+
+`tests/MittensStage6Test.luau` is the acceptance suite for the finished framework.
+
+1. **API contract** — method presence on `Library`, `Window`, `Window.Config`, `Window.ThemeEditor`,
+   `Tab`, `SubTab`, `ModuleCard`, and the element base surface.
+2. **Element sweep** — every element type created and driven through `Set`/`Get`/`SetValue`/`SetDisabled`/
+   `SetVisible`/`SetDescription`/`OnChanged`/`Destroy`; legacy `Tab:CreateToggle` without a card.
+3. **Viewport matrix** — `win._viewportSize` stubbed to `1280×720`, `960×540`, `800×420`, `667×375`,
+   `360×640`: expected window size, centering/clamping, compact sidebar state, column count, search
+   reachability; plus `1100 px → 3 columns` and `540 px → 1 column`.
+4. **Scale timing** — 20 controls build, 5 consecutive searches; both measured with `os.clock()` and
+   asserted under 2 seconds.
+5. **Config / theme / floating panel** — save/load/list/rename/delete a profile, `ThemeEditor`
+   `SetColor`/`Reset` against `GetThemeOverrides()`, card favorite/collapse, pop-out, panel width and
+   position API, dock-back.
+6. **Multi-window** — two live windows, per-window flag isolation, `Library.Flags` mirror, destroying
+   the secondary window.
+7. **`Example.luau` smoke** — compiles with an injected library, runs to completion, window ready,
+   tabs/settings present, four favourited cards, Favorites view, search across subtabs and clear,
+   tab switching, card pop-out/dock, config round-trip, ThemeEditor live change/reset.
+8. **Lifecycle** — three create/build/destroy cycles with zero leftover Rayfield screens,
+   `Destroy(true)` wiping profiles, autoload, presets and overrides, `Destroy()` re-arm, `Reset()`.
+
+### Stage 6 fixes found by the harness
+
+- `SubTab._defaultCard` field collided with the `SubTab:_defaultCard()` method when legacy
+  `Tab:CreateToggle` ran; field renamed `_implicitCard`.
+- `ModuleCard.new` with `Favorited = true` now registers the card in the window's favorite set at
+  construction (`Window._favoriteSet` / `_favorites`), so favorites persist and count before any
+  star click.
+- `FloatingPanel` now resolves its viewport through `win:_viewportSize()` (same source as the
+  window fit and responsive logic) with camera fallback, so resize/snap/clamp follow viewport
+  overrides and screen changes consistently.
+
+## Latest live run
+
+- `STAGE6 RESULT pass=138 fail=0`
+- Regressions after Stage 6 library fixes: Stage 5C `89/0`, Stage 5B `83/0`, Stage 5A `55/0`,
+  Stage 4E `40/0`.
+- Compile gate: `MittensUI.luau` and `Example.luau` compile clean with
+  `lune run tools/compile_check.luau`.

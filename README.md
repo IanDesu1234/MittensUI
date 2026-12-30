@@ -107,8 +107,11 @@ src/                  source fragments (source of truth)
   06_api.luau
 tools/build_lib.py    concatenates src/*.luau -> MittensUI.luau
 tools/compile_check.luau  Lune compile gate
+tests/                live Roblox harnesses per stage (Stage 2 – Stage 6)
 docs/DESIGN.md        visual spec (colour, type, spacing, components)
 docs/ARCHITECTURE.md  module-card architecture breakdown
+docs/TESTING.md       live harness coverage and how to run them
+docs/IMPROVEMENT_PLAN.md  audit, roadmap and verification log
 Assets/               optional icon/plate pack
 ```
 
@@ -125,6 +128,8 @@ lune run tools/compile_check.luau -- MittensUI.luau Example.luau
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — `ModuleCard`, `ColumnLayout`, `SubTab`, Favorites/Search adoption, `FloatingPanel`, `ThemeEditor`, `ConfigManager`.
 - [`docs/DESIGN.md`](docs/DESIGN.md) — Sapphire Edition design spec.
+- [`docs/TESTING.md`](docs/TESTING.md) — live harness coverage matrix, Stage 6 acceptance detail, and how to run tests.
+- [`docs/IMPROVEMENT_PLAN.md`](docs/IMPROVEMENT_PLAN.md) — Stage 1 audit, roadmap, and verification log.
 
 ## Credits
 

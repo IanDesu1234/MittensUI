@@ -24,6 +24,11 @@ log in `docs/ARCHITECTURE.md` (theme editor sync, config round-trip, favorites, 
   lifecycle (`Set`/`Get`/`_silentSet`/`OnChanged`/`SetDisabled`/`SetVisible`/`SetDescription`/
   `Destroy`). Live harness (`MittensStage4ATest.luau`): **75 pass / 0 fail**, including config
   snapshot round-trip of table/bool/string flags and group collapse/expand + child cleanup.
+- **Stage 6 — done** (this commit): `tests/` harnesses for Stages 2–6, new
+  `MittensStage6Test.luau` (138 checks, 0 fail), `docs/TESTING.md`. Harness-driven fixes:
+  `SubTab._implicitCard` field collision with the legacy-card method, `Favorited = true` cards
+  registered in the window favorite set at construction, `FloatingPanel` viewport resolved through
+  `win:_viewportSize()`. Regressions green: 5C 89/0, 5B 83/0, 5A 55/0, 4E 40/0.
 - **Stage 3 — done** (`51489a6`): shared element lifecycle (`SetVisible`, `SetDisabled`,
   `SetDescription`, `OnChanged`, `SetValue`/`GetValue`, `Destroy`, creation options `Visible`,
   `Disabled`, `Description`, `OnChanged`), disabled veil, description sub-rows with per-element
@@ -429,3 +434,12 @@ existing public API; new options are additive and default to current behavior.
   fit (R13); compile gate clean; live harness `MittensStage5CTest.luau` **89 pass / 0 fail**;
   regressions Stage 5B 83/0, Stage 5A 55/0, Stage 4E 40/0; covered in `docs/ARCHITECTURE.md`
   §8.5 and §9.
+- **Stage 6:** full API contract, element interaction sweep, viewport matrix (1280×720, 960×540,
+  800×420, 667×375, 360×640, plus 1100 px → 3 columns and 540 px → 1 column), build/search timing,
+  config/theme/floating panel integration, multi-window isolation, `Example.luau` smoke, and three
+  create/destroy cycles; compile gate clean; live harness `MittensStage6Test.luau`
+  **138 pass / 0 fail**. Harness also exposed and fixed: `SubTab._implicitCard` field/method
+  collision breaking legacy `Tab:CreateToggle`, `Favorited = true` cards not entering the window
+  favorite registry, and `FloatingPanel` bypassing `win:_viewportSize()`. Regressions re-run after
+  the fixes: Stage 5C 89/0, Stage 5B 83/0, Stage 5A 55/0, Stage 4E 40/0. Harness usage and
+  coverage matrix documented in `docs/TESTING.md`.
