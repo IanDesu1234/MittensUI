@@ -492,7 +492,8 @@ uses Quint/Quart Out between 0.14 s and 0.22 s.
   (`_layoutSidebarList`) places the list at y=0 with height `(1,0,1,-94)` for the
   94 px sidebar bottom block (Settings slot + user card), shifts it to y=40 with
   height `(1,0,1,-134)` while the filter is visible, and hides the filter in
-  compact mode (list at y=4, height `(1,0,1,-98)`). `_applySidebarFilter` hides non-matching tab buttons
+  compact mode (list at y=34, height `(1,0,1,-118)`), so `SidebarFilter = true`
+  only takes effect on non-compact sidebars. `_applySidebarFilter` hides non-matching tab buttons
   (case-insensitive, tab + sub-tab names) and section captions, with the
   Settings tab always visible. `Window:CreateTabSection(name)` returns a handle
   with `Show`/`Hide`/`Destroy`; tabs created after it carry `tab._section`.

@@ -14,6 +14,19 @@ def main() -> int:
     parts = sorted(SRC.glob("*.luau"))
     if not parts:
         raise SystemExit("no fragments in src/")
+    # Guard: every fragment needs a unique numeric prefix and the header/api
+    # bookends must exist, so a misnamed file cannot silently reorder the build.
+    seen_prefixes = {}
+    for part in parts:
+        prefix = part.name.split("_", 1)[0]
+        if not prefix[:1].isdigit():
+            raise SystemExit(f"fragment without numeric prefix: {part.name}")
+        if prefix in seen_prefixes:
+            raise SystemExit(f"duplicate fragment prefix {prefix}: {seen_prefixes[prefix]} and {part.name}")
+        seen_prefixes[prefix] = part.name
+    for required in ("00_header.luau", "06_api.luau"):
+        if required not in {part.name for part in parts}:
+            raise SystemExit(f"missing required fragment: {required}")
     chunks = []
     for part in parts:
         text = part.read_text(encoding="utf-8")

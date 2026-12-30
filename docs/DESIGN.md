@@ -403,7 +403,8 @@ Banned: `Back`, `Elastic`, `Bounce` easing; loops, pulses, shimmer, floating, an
 | `docs/ARCHITECTURE.md` | module-card architecture: ModuleCard, ColumnLayout, SubTab, Favorites, FloatingPanel, ThemeEditor, ConfigManager |
 | `src/` + `tools/build_lib.py` | source fragments and single-file builder (`python tools/build_lib.py` → `MittensUI.luau`) |
 | `tools/compile_check.luau` | Lune syntax gate |
-| `tools/verify_ui.py` | legacy Bench Edition harness (kept for reference; paths/expectations predate Sapphire Edition) |
+| `tools/verify_ui.py` | legacy Bench Edition harness (dead: targets retired `Rayfield.luau`; not part of the gate) |
+| `tools/slice_window.py`, `tools/extract_fragments.py` | stale one-off scripts that can overwrite fragments; do not run |
 | `Assets/` | optional plate/icon pack and build script |
 
 Gate for any change:

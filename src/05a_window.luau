@@ -3,6 +3,47 @@
 -- floating layer, mini bar, settings shell. Key gate + settings UI follow.
 --==================================================================================
 
+export type WindowConfigurationOptions = {
+    Enabled: boolean?,
+    FolderName: string?,
+    FileName: string?,
+}
+
+export type WindowDiscordOptions = {
+    Enabled: boolean?,
+    Invite: string?,
+    RememberJoins: boolean?,
+}
+
+export type KeySettings = {
+    Key: (string | { string })?,
+    Title: string?,
+    Subtitle: string?,
+    Note: string?,
+    SaveKey: boolean?,
+    FileName: string?,
+    GrabKeyFromSite: boolean?,
+    HttpGet: { [string]: any }?,
+}
+
+export type WindowOptions = {
+    Name: string?,
+    Icon: string?,
+    LoadingTitle: string?,
+    LoadingSubtitle: string?,
+    Subtitle: string?,
+    ToggleKeybind: EnumItem?,
+    SecureMode: boolean?,
+    Theme: (string | { [string]: any })?,
+    SidebarFilter: boolean?,
+    SearchShortcut: boolean?,
+    SettingsTab: boolean?,
+    KeySystem: boolean?,
+    KeySettings: KeySettings?,
+    Discord: WindowDiscordOptions?,
+    ConfigurationSaving: WindowConfigurationOptions?,
+}
+
 function Library:CreateWindow(options: WindowOptions?)
     options = options or {}
     local lib = self

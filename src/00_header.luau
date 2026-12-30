@@ -18,20 +18,25 @@
 
     New modular surface (OasisUI-inspired architecture):
       Tab:CreateSubTab(name, icon)         -> SubTab (own card grid + pill strip)
+      Tab:SelectSubTab(subOrName, silent?) -> show a sub-tab by handle/name/index
       Tab:CreateCard(title, opts)          -> ModuleCard (also SubTab:CreateCard)
       Tab:SetDefaultSubTabTitle(title)     -> names the tab-level card grid
       ModuleCard:Create<Element>(options)  -> Element      (same builders as Tab)
-      ModuleCard:SetTitle / SetCollapsed / SetFavorite / PopOut / Dock / Destroy
+      ModuleCard:SetTitle / SetCollapsed / SetFavorite / SetSourceCaption / PopOut / Dock / Destroy
+      Tab:Destroy / SubTab:Destroy         -> unregister from window, sidebar, search
       Window:SelectTab / SelectFavorites / SelectSettings / SetSearch / Resize
       Window.Config                        -> ConfigManager (named profiles)
       Window.ThemeEditor                   -> live theme editor state
+      Element:GetValue / SetValue / SetVisible / SetDisabled / SetDescription
+              / OnChanged / Destroy        -> uniform element surface (Stage 3)
 
     Architecture:
       ModuleCard      self-contained card: header (title, collapse, star, pop-out)
                       + body of element cards; draggable by header.
-      ColumnLayout    responsive 2/3-column masonry per page; card heights are
-                      measured from live body size; drag/drop reorders with a
-                      hairline drop indicator and tweened snap.
+      ColumnLayout    responsive 2-column masonry per page (1 column below
+                      300 px page width); card heights are measured from live
+                      body size; drag/drop reorders with a hairline drop
+                      indicator and tweened snap.
       SubTab          named pill-strip page inside a Tab, each with its own grid.
       Favorites       sidebar view that adopts every starred card (live controls).
       FloatingPanel   draggable HUD panel on the shared GUI layer that holds a

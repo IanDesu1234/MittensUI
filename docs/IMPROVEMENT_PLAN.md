@@ -15,6 +15,46 @@ log in `docs/ARCHITECTURE.md` (theme editor sync, config round-trip, favorites, 
 
 ## Status log
 
+- **Stage 9 / V4 — reliability and lifecycle pass (this commit)**: audit + implementation over
+  `src/*.luau`, docs, and tooling. Confirmed bugs fixed:
+  - Per-element connections, tweens and tooltips all landed in `win._maid`, so creating and
+    destroying elements grew the window Maid forever (`Maid:Add` now forwards into
+    `baseMaid._capture`; `runScopedElementBuild` in `03_layout.luau` wraps every element and
+    group factory in a private scope Maid owned by the element).
+  - `Destroy()` released the container but not its scope, tooltip, or flag/theme registry entries
+    (`04_elements.luau` base `Destroy` now destroys `_scopeMaid`, deactivates the tooltip, clears
+    list membership; `06_api.luau` window teardown also releases per-element scopes and tooltips).
+  - `_refreshTheme` left dead `_themeBindings`/`_themeListeners` entries behind after repeated
+    theme overrides (`01b_library_core.luau` now compacts dead entries on refresh; stress test
+    measured 852 -> 72 entries).
+  - `SubTab:Destroy` left the pill, cards, `_subsById`, `tab._subs`, `_activeSub`/`_defaultSub`
+    stale; `Tab:Destroy` left `win._tabs`/`_allTabs`/`_tabById`/`_firstTab` and the active page
+    pointing at destroyed tabs. Both now unregister fully, promote the next surviving tab/sub-tab,
+    and refresh sidebar/filter/search/change notifications.
+  - Destroyed elements could still fire callbacks; interaction entry points now guard `_destroyed`.
+  - Public API gaps: `Tab:SelectSubTab(target, silent?)` (handle, name, or 1-based index),
+    `Code:GetCode()`, exported `WindowOptions` type in `05a_window.luau`, header surface updated.
+    `Example.luau` no longer calls private `_selectSub` (uses `SelectSubTab("Overview", true)`).
+  - Docs drift fixed: README claimed 3 columns at >=820 px and one column "on small screens";
+    actual layout is Oasis two-column parity (one column below 300 px page width). README also
+    now documents window options + legacy defaults (`Name = "Rayfield"`, `LoadingSubtitle =
+    "OllieUI"`, `FolderName = "RayfieldConfigs"`), `SidebarFilter` being hidden on compact
+    sidebars, the profile/theme APIs, and uniform element methods. `TESTING.md` Stage 5B count
+    corrected 83 -> 84, viewport matrix wording corrected, V4 harness row added;
+    `ARCHITECTURE.md` sidebar-filter compact geometry corrected; `DESIGN.md` tool notes updated.
+  - New live harness `tests/MittensV4Test.luau` (75 checks): scope Maid capture, tooltip teardown,
+    60-cycle create/destroy with no window Maid/theme-listener/flag growth, theme pruning, destroyed
+    callback guards, `Code:GetCode`, `Tab:SelectSubTab` by handle/name/index/silent/unknown,
+    SubTab/Tab destroy + repromotion, full tab teardown + recreation, `Library:Destroy()` and fresh
+    library reload.
+  - Build/verification: `python tools/build_lib.py` (18 fragments); compile gate clean on
+    `MittensUI.luau`, `Example.luau`, `tests/MittensV4Test.luau`; full live suite re-run:
+    Stage 2 61/0, 3 84/0, 4A 75/0, 4B 89/0, 4C 79/0, 4D 44/0, 4E 40/0, 5A 55/0, 5B 84/0,
+    5C 89/0, 6 138/0, V4 75/0 — **913 pass / 0 fail**.
+  - Tooling audit (not run; documented only): `tools/verify_ui.py` targets the retired
+    `Rayfield.luau` path and is dead; `tools/slice_window.py` and
+    `tools/extract_fragments.py` are stale one-off scripts that can overwrite fragments; only
+    `tools/build_lib.py` and `tools/compile_check.luau` are part of the build gate.
 - **Stage 8 — OasisUI parity pass (uncommitted → parity commit)**: full visual + interaction
   parity rebuild against `docs/OASIS_PARITY.md` §1–§6 — Oasis tokens/fonts/geometry/motion,
   780×520 window shell, 50 px topbar, 164 px sidebar with pinned 94 px bottom block

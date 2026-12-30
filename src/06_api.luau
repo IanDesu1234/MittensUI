@@ -1631,6 +1631,14 @@ function Library:_destroyWindow(win: any)
         if el._listeners then
             table.clear(el._listeners)
         end
+        if el._tooltip and type(el._tooltip.Remove) == "function" then
+            pcall(el._tooltip.Remove, el._tooltip)
+        end
+        el._tooltip = nil
+        if el._scopeMaid then
+            pcall(el._scopeMaid.Destroy, el._scopeMaid)
+            el._scopeMaid = nil
+        end
     end
     table.clear(win._elements)
     table.clear(win._cards)

@@ -45,9 +45,10 @@ and stub `win._viewportSize` where a fixed viewport is needed.
 | 4D | `MittensStage4DTest.luau` | 44 / 0 | Theme channel reset, theme JSON export/import, config profile export/import |
 | 4E | `MittensStage4ETest.luau` | 40 / 0 | Floating panels v2: resize clamp, snapping, Z focus, viewport clamp, position/size persistence, panel API |
 | 5A | `MittensStage5ATest.luau` | 55 / 0 | Shared pointer controller, touch scroll locks, panel-scoped maid |
-| 5B | `MittensStage5BTest.luau` | 83 / 0 | Responsive chrome, resize grips, 320×280 minimum, window size/position API |
+| 5B | `MittensStage5BTest.luau` | 84 / 0 | Responsive chrome, resize grips, 320×280 minimum, window size/position API |
 | 5C | `MittensStage5CTest.luau` | 89 / 0 | Multi-window flag scoping, `Destroy(full)`/`Reset`, snapshot sanitization, tween manager, panel clamp on fit |
 | 6 | `MittensStage6Test.luau` | 138 / 0 | Public API contract, full element interaction sweep, viewport matrix, timing, config/theme/floating panel, multi-window, `Example.luau` smoke, lifecycle cycles |
+| V4 | `MittensV4Test.luau` | 75 / 0 | Per-element maid scope, tooltip teardown, registry/theme-listener no-growth over 60 create/destroy cycles, destroyed-element callback guards, `Code:GetCode`, `Tab:SelectSubTab`, SubTab/Tab destroy + repromotion, tab teardown/recreate, library destroy/reload |
 
 ## Stage 6 harness detail
 
@@ -59,7 +60,8 @@ and stub `win._viewportSize` where a fixed viewport is needed.
    `SetVisible`/`SetDescription`/`OnChanged`/`Destroy`; legacy `Tab:CreateToggle` without a card.
 3. **Viewport matrix** — `win._viewportSize` stubbed to `1280×720`, `960×540`, `800×420`, `667×375`,
    `360×640`: expected window size, centering/clamping, compact sidebar state, column count, search
-   reachability; plus `1100 px → 3 columns` and `540 px → 1 column`.
+   reachability. Column count is 2 at 1100/1000/700/540 px (Oasis two-column parity) and drops to
+   1 only below 300 px page width (Stage 5B asserts both).
 4. **Scale timing** — 20 controls build, 5 consecutive searches; both measured with `os.clock()` and
    asserted under 2 seconds.
 5. **Config / theme / floating panel** — save/load/list/rename/delete a profile, `ThemeEditor`
@@ -130,8 +132,36 @@ review confirmed Dashboard, Controls (Webhook URL placeholder now visible),
 Extras, Settings, compact 640×440 rail, and the command palette in the live
 client.
 
+## Stage 9 / V4 lifecycle pass
+
+`tests/MittensV4Test.luau` was added and the full suite re-run after the V4 changes
+(per-element scope Maid, element/tab/sub-tab teardown, theme registry pruning,
+`Tab:SelectSubTab`, `Code:GetCode`):
+
+| Harness | Result |
+|---|---|
+| Stage 2 | 61 / 0 |
+| Stage 3 | 84 / 0 |
+| Stage 4A | 75 / 0 |
+| Stage 4B | 89 / 0 |
+| Stage 4C | 79 / 0 |
+| Stage 4D | 44 / 0 |
+| Stage 4E | 40 / 0 |
+| Stage 5A | 55 / 0 |
+| Stage 5B | 84 / 0 |
+| Stage 5C | 89 / 0 |
+| Stage 6 | 138 / 0 |
+| V4 | 75 / 0 |
+
+Total: **913 pass / 0 fail**. The V4 harness waits 2 s after window creation before
+sampling Maid baselines so the window's own async startup work (loading fade tween,
+avatar thumbnail) is not counted as element growth.
+
 ## Latest live run
 
-- Stage 8 parity acceptance: `STAGE6 RESULT pass=138 fail=0` (all 11 green, 838/0).
-- Compile gate: `MittensUI.luau` and `Example.luau` compile clean with
-  `lune run tools/compile_check.luau`.
+- Stage 9 / V4 acceptance: all 12 harnesses green, **913 pass / 0 fail** (`V4_RESULT pass=75 fail=0`).
+- Compile gate: `MittensUI.luau`, `Example.luau`, and `tests/MittensV4Test.luau` compile clean
+  with `lune run tools/compile_check.luau`.
+- Tooling note: `tools/verify_ui.py`, `tools/slice_window.py`, and `tools/extract_fragments.py`
+  are legacy/unsafe one-off scripts; the active gate is `tools/build_lib.py` +
+  `tools/compile_check.luau`.

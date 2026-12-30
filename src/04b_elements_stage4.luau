@@ -1439,7 +1439,7 @@ function attachGroupFactories(el: any)
                 if type(builder) ~= "function" then
                     return nil
                 end
-                return builder(self._win, self._ctx, ...)
+                return runScopedElementBuild(self._win, builder, self._win, self._ctx, ...)
             end
         end
     end
@@ -1949,6 +1949,9 @@ function Elements.Code(win, tab, opts: any)
             setCode(raw, true)
         end,
         Get = function(self)
+            return current
+        end,
+        GetCode = function(self)
             return current
         end,
         _onDisabledChanged = function(disabled: boolean)

@@ -1759,12 +1759,60 @@ function SubTab:_cardForElements(): any
 end
 
 function SubTab:Destroy(): ()
+    if self._destroyed then
+        return
+    end
+    self._destroyed = true
+    local win = self._win
+    local tab = self._tab
     for i = #self._cards, 1, -1 do
         local card = self._cards[i]
         self._cards[i] = nil
-        card:Destroy()
+        if card and type(card.Destroy) == "function" then
+            card:Destroy()
+        end
     end
-    self._page:Destroy()
+    if self._pill then
+        self._pill:Destroy()
+        self._pill = nil
+    end
+    if win and type(win._subsById) == "table" then
+        win._subsById[self.ID] = nil
+    end
+    if tab then
+        for i = #tab._subs, 1, -1 do
+            if tab._subs[i] == self then
+                table.remove(tab._subs, i)
+            end
+        end
+        if tab._activeSub == self then
+            tab._activeSub = nil
+        end
+        if tab._defaultSub == self then
+            tab._defaultSub = nil
+        end
+        if tab._implicitCard ~= nil and tab._implicitCard._destroyed then
+            tab._implicitCard = nil
+        end
+        if not tab._destroyed then
+            if tab._activeSub == nil and #tab._subs > 0 then
+                tab:_selectSub(tab._subs[1], true)
+            end
+            tab:_refreshStrip()
+            if win then
+                if win.ActiveTab == tab then
+                    win:_updateHeader()
+                    if type(win._updateTabCaption) == "function" then
+                        win:_updateTabCaption()
+                    end
+                end
+            end
+        end
+    end
+    if self._page then
+        self._page:Destroy()
+        self._page = nil
+    end
 end
 
 --==================================================================================
@@ -2245,6 +2293,39 @@ function Tab:CreateSubTab(name: string, icon: any?): any
     return sub
 end
 
+-- Public sub-tab selection (Stage V4): accepts a SubTab handle, its display
+-- name, or a 1-based index. Returns the Tab for chaining; unknown targets are
+-- ignored so stale handles cannot switch a destroyed page.
+function Tab:SelectSubTab(target: any, silent: boolean?): any
+    if self._destroyed or self._win.Destroyed then
+        return self
+    end
+    local found: any = nil
+    if type(target) == "table" then
+        for _, sub in ipairs(self._subs) do
+            if sub == target then
+                found = sub
+                break
+            end
+        end
+    elseif type(target) == "number" then
+        found = self._subs[target]
+    elseif type(target) == "string" then
+        local wanted = target:lower()
+        for _, sub in ipairs(self._subs) do
+            if tostring(sub.Name or ""):lower() == wanted then
+                found = sub
+                break
+            end
+        end
+    end
+    if found == nil or found._destroyed then
+        return self
+    end
+    self:_selectSub(found, silent == true)
+    return self
+end
+
 function Tab:CreateCard(title: string, opts: any?): any
     local sub = self:_ensureSub()
     return sub:CreateCard(title, opts)
@@ -2259,26 +2340,102 @@ function Tab:_cardForElements(): any
     return self:_defaultCard()
 end
 
+local function removeTableRef(list: any, item: any)
+    if type(list) ~= "table" then
+        return
+    end
+    for i = #list, 1, -1 do
+        if list[i] == item then
+            table.remove(list, i)
+        end
+    end
+end
+
 function Tab:Destroy(): ()
     if self._destroyed then
         return
     end
     self._destroyed = true
-    for i = #self._subs, 1, -1 do
-        local sub = self._subs[i]
-        self._subs[i] = nil
-        sub:Destroy()
+    local win = self._win
+    local subs = self._subs
+    self._subs = {}
+    for i = #subs, 1, -1 do
+        local sub = subs[i]
+        if sub then
+            sub:Destroy()
+        end
     end
     if self._sidebarButton then
         self._sidebarButton:Destroy()
+        self._sidebarButton = nil
     end
-    self._page:Destroy()
-    if self._win and not self._win.Destroyed then
-        if type(self._win._applySidebarFilter) == "function" then
-            self._win:_applySidebarFilter(self._win._tabsFilter or "")
+    if self._page then
+        self._page:Destroy()
+        self._page = nil
+    end
+    if win then
+        removeTableRef(win._tabs, self)
+        removeTableRef(win._allTabs, self)
+        removeTableRef(win.Tabs, self)
+        if type(win._tabById) == "table" then
+            win._tabById[self.ID] = nil
         end
-        if type(self._win._updateNavIndicator) == "function" then
-            self._win:_updateNavIndicator(true)
+        if win._firstTab == self then
+            win._firstTab = nil
+            for _, candidate in ipairs(win._tabs) do
+                if candidate._isUserTab and not candidate._destroyed then
+                    win._firstTab = candidate
+                    break
+                end
+            end
+        end
+        if win._settingsTab == self then
+            win._settingsTab = nil
+        end
+        if not win.Destroyed then
+            if win.ActiveTab == self then
+                local replacement = nil
+                for _, candidate in ipairs(win._tabs) do
+                    if not candidate._destroyed and candidate._isUserTab then
+                        replacement = candidate
+                        break
+                    end
+                end
+                if replacement == nil then
+                    for _, candidate in ipairs(win._tabs) do
+                        if not candidate._destroyed then
+                            replacement = candidate
+                            break
+                        end
+                    end
+                end
+                win.ActiveTab = nil
+                if replacement ~= nil and type(win._showTab) == "function" then
+                    win:_showTab(replacement)
+                else
+                    if type(win._updateHeader) == "function" then
+                        win:_updateHeader()
+                    end
+                    if type(win._updateTabCaption) == "function" then
+                        win:_updateTabCaption()
+                    end
+                end
+            end
+            if type(win._refreshSidebarFilter) == "function" then
+                win:_refreshSidebarFilter()
+            end
+            if type(win._applySidebarFilter) == "function" then
+                win:_applySidebarFilter(win._tabsFilter or "")
+            end
+            if type(win._updateNavIndicator) == "function" then
+                win:_updateNavIndicator(true)
+            end
+            if type(win._invalidateSearchIndex) == "function" then
+                win:_invalidateSearchIndex()
+            end
+            if not win._loadingConfig and type(win._notifyChanged) == "function" then
+                win:_notifyChanged()
+            end
         end
     end
 end
@@ -3075,6 +3232,36 @@ local ELEMENT_KINDS = {
 }
 Library._elementKinds = ELEMENT_KINDS
 
+-- Runs an element builder with win._maid forwarding into a private scope maid.
+-- The returned element owns that scope and destroys it on element Destroy()
+-- (Stage 9 / V4 P0): connections, theme bindings, theme listeners and tooltip
+-- hooks no longer pile up in win._maid for the lifetime of the window.
+function runScopedElementBuild(win: any, builder: any, ...: any): any
+    local baseMaid = type(win) == "table" and win._maid or nil
+    if baseMaid == nil then
+        return builder(...)
+    end
+    local prev = baseMaid._capture
+    local scope = Maid.new()
+    baseMaid._capture = scope
+    local ok, result = pcall(builder, ...)
+    baseMaid._capture = prev
+    if not ok then
+        scope:Destroy()
+        error(result, 0)
+    end
+    if type(result) == "table" then
+        if result._scopeMaid == nil then
+            result._scopeMaid = scope
+        else
+            scope:Destroy()
+        end
+    else
+        scope:Destroy()
+    end
+    return result
+end
+
 local function attachElementFactories(cls: any)
     for _, kind in ipairs(ELEMENT_KINDS) do
         cls["Create" .. kind] = function(self: any, ...: any)
@@ -3086,7 +3273,7 @@ local function attachElementFactories(cls: any)
                 return nil
             end
             local win = self._win or card._win
-            return Elements[kind](win, card, ...)
+            return runScopedElementBuild(win, Elements[kind], win, card, ...)
         end
     end
 end

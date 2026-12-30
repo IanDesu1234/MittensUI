@@ -84,7 +84,7 @@ local overview = dashboard:CreateSubTab("Overview", "home")
 local liveTools = dashboard:CreateSubTab("Live Tools", "sliders")
 
 -- Make Overview the visible page on first open even though Live Tools was created second.
-dashboard:_selectSub(overview, true)
+dashboard:SelectSubTab("Overview", true)
 
 --------------------------------------------------------------------
 -- Overview / Session card (starred by default so Favorites has content)

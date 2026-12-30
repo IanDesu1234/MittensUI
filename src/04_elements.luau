@@ -257,7 +257,20 @@ local function initElement(el: any, win: any, tab: any, searchable: boolean?, op
         self._destroyed = true
         removeFromList(win._elements, self)
         removeFromList(tab._elements, self)
+        if self.Container then
+            removeFromList(tab._decor, self.Container)
+        end
         Library:_unregisterFlag(win, self.Flag, self)
+        if self._tooltip and type(self._tooltip.Remove) == "function" then
+            pcall(self._tooltip.Remove, self._tooltip)
+        end
+        self._tooltip = nil
+        -- Per-element scope maid (Stage 9): disconnect input listeners and
+        -- release theme bindings/listeners at element teardown, not window close.
+        if self._scopeMaid then
+            self._scopeMaid:Destroy()
+            self._scopeMaid = nil
+        end
         if self.Container and self.Container.Parent then
             self.Container:Destroy()
         end

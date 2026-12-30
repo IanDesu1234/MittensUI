@@ -443,6 +443,13 @@ function Maid:Add(item: any)
     if item == nil then
         return item
     end
+    -- While an element builder is running its window maid forwards every add
+    -- into a per-element scope, so Destroy() can release connections, theme
+    -- bindings and listeners without waiting for the whole window to close.
+    local capture = self._capture
+    if capture ~= nil then
+        return capture:Add(item)
+    end
     if self._destroyed then
         -- Late additions to a dead owner are released immediately.
         self:_release(item)
