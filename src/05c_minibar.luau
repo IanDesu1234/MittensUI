@@ -161,6 +161,104 @@
     win._sbDrag = sbDrag
 
     --==================================================================
+    -- Window resize handles (Stage 5B): right, bottom, corner. Ride the
+    -- shared pointer controller; clamped to viewport, min 320x280.
+    --==================================================================
+    local function bindResize(handle: GuiObject)
+        local state = { active = false, startW = 0, startH = 0, originX = 0, originY = 0 }
+        local function changed(input: InputObject)
+            if not state.active then
+                return
+            end
+            if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+            local scale = win._rootScale.Scale
+            if scale <= 0 then
+                scale = 1
+            end
+            local vp = win:_viewportSize()
+            local rx = root.Position.X.Offset
+            local ry = root.Position.Y.Offset
+            local maxW = math.max(WINDOW_FIT_MIN_WIDTH, math.min(2400, vp.X - rx - WINDOW_MARGIN))
+            local maxH = math.max(WINDOW_FIT_MIN_HEIGHT, math.min(1600, vp.Y - ry - WINDOW_MARGIN))
+            local nw = math.clamp(state.startW + (input.Position.X - state.originX) / scale, WINDOW_FIT_MIN_WIDTH, maxW)
+            local nh = math.clamp(state.startH + (input.Position.Y - state.originY) / scale, WINDOW_FIT_MIN_HEIGHT, maxH)
+            root.Size = UDim2.fromOffset(math.floor(nw + 0.5), math.floor(nh + 0.5))
+        end
+        local function ended(input: InputObject)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                if state.active then
+                    state.active = false
+                    win._pointer:End(handle)
+                    win._userSized = true
+                    win:_applyResponsive()
+                end
+            end
+        end
+        winMaid:Add(handle.InputBegan:Connect(function(input)
+            if win.State ~= "regular" or not root.Visible then
+                return
+            end
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+            state.active = true
+            state.startW = root.Size.X.Offset
+            state.startH = root.Size.Y.Offset
+            state.originX = input.Position.X
+            state.originY = input.Position.Y
+            win._pointer:Begin(handle, { Changed = changed, Ended = ended, Scroll = false })
+        end))
+    end
+
+    local rightGrip = win:_new("Frame", {
+        Name = "ResizeRight",
+        Position = UDim2.new(1, -WINDOW_RESIZE_GRIP, 0, TOPBAR_HEIGHT),
+        Size = UDim2.new(0, WINDOW_RESIZE_GRIP, 1, -(TOPBAR_HEIGHT + WINDOW_RESIZE_GRIP)),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 9,
+    }, panel)
+    bindResize(rightGrip)
+
+    local bottomGrip = win:_new("Frame", {
+        Name = "ResizeBottom",
+        Position = UDim2.new(0, 0, 1, -WINDOW_RESIZE_GRIP),
+        Size = UDim2.new(1, -WINDOW_RESIZE_GRIP, 0, WINDOW_RESIZE_GRIP),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 9,
+    }, panel)
+    bindResize(bottomGrip)
+
+    local cornerGrip = win:_new("TextButton", {
+        Name = "ResizeCorner",
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, 0, 1, 0),
+        Size = UDim2.fromOffset(WINDOW_RESIZE_GRIP, WINDOW_RESIZE_GRIP),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, panel)
+    local cornerIcon, cornerIsText, cornerTintKey = createIcon(lib, cornerGrip, "chevron-down", 10, {
+        Position = UDim2.fromScale(0.5, 0.5),
+        Rotation = -45,
+        ZIndex = 11,
+    })
+    if cornerIsText then
+        win:_bind(cornerIcon, "TextColor3", "SubText")
+    elseif cornerTintKey ~= nil then
+        win:_bind(cornerIcon, "ImageColor3", "SubText")
+    end
+    bindResize(cornerGrip)
+    win._resizeGrips = { right = rightGrip, bottom = bottomGrip, corner = cornerGrip }
+
+    --==================================================================
     -- Global UI toggle keybind
     --==================================================================
     winMaid:Add(UserInputService.InputBegan:Connect(function(input, processed)

@@ -1356,6 +1356,12 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
     tab._sidebarIcon = iconObj
     tab._sidebarIconIsText = iconIsText
     tab._sidebarLabel = label
+    -- Tabs can be created after the window already switched to the compact rail.
+    if win._compactSidebar == true then
+        label.Visible = false
+        btn.Size = UDim2.new(1, 0, 0, 40)
+        iconObj.Position = UDim2.fromOffset(20, 20)
+    end
 
     tab._paintSidebar = function(hovered: boolean?)
         if tab._destroyed or not btn.Parent then

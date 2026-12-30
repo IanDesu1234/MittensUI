@@ -4764,6 +4764,12 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
     tab._sidebarIcon = iconObj
     tab._sidebarIconIsText = iconIsText
     tab._sidebarLabel = label
+    -- Tabs can be created after the window already switched to the compact rail.
+    if win._compactSidebar == true then
+        label.Visible = false
+        btn.Size = UDim2.new(1, 0, 0, 40)
+        iconObj.Position = UDim2.fromOffset(20, 20)
+    end
 
     tab._paintSidebar = function(hovered: boolean?)
         if tab._destroyed or not btn.Parent then
@@ -14141,8 +14147,12 @@ function Library:CreateWindow(options: WindowOptions?)
 
     local theme = lib._theme
     local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
-    local startX = math.max(0, math.floor((viewport.X - WINDOW_WIDTH) / 2))
-    local startY = math.max(0, math.floor((viewport.Y - WINDOW_HEIGHT) / 2))
+    local availW = math.max(160, viewport.X - WINDOW_MARGIN * 2)
+    local availH = math.max(160, viewport.Y - WINDOW_MARGIN * 2)
+    local startW = math.min(WINDOW_WIDTH, availW)
+    local startH = math.min(WINDOW_HEIGHT, availH)
+    local startX = math.max(0, math.floor((viewport.X - startW) / 2))
+    local startY = math.max(0, math.floor((viewport.Y - startH) / 2))
 
     local loading = win:_new("Frame", {
         Size = UDim2.fromScale(1, 1),
@@ -14263,7 +14273,7 @@ function Library:CreateWindow(options: WindowOptions?)
     --==================================================================
     root = win:_new("Frame", {
         Name = name,
-        Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Size = UDim2.fromOffset(startW, startH),
         Position = UDim2.fromOffset(startX, startY),
         AnchorPoint = Vector2.new(0, 0),
         BackgroundTransparency = 1,
@@ -14835,6 +14845,180 @@ function Library:CreateWindow(options: WindowOptions?)
     win._pagesHolder = pagesHolder
 
     --==================================================================
+    -- Responsive chrome (Stage 5B): compact sidebar rail under COMPACT_WIDTH,
+    -- compact topbar on narrow windows, plus viewport fit / position clamp.
+    --==================================================================
+    win._sidebarWidth = SIDEBAR_WIDTH
+    win._compactSidebar = false
+    win._compactTopbar = false
+    win._userSized = false
+
+    function win:_viewportSize(): Vector2
+        local cam = workspace.CurrentCamera
+        if cam then
+            return cam.ViewportSize
+        end
+        return Vector2.new(1920, 1080)
+    end
+
+    function win:_applyResponsive()
+        if win.Destroyed or not root then
+            return
+        end
+        local w = root.Size.X.Offset
+        if w <= 0 then
+            w = WINDOW_WIDTH
+        end
+        local compact = w < COMPACT_WIDTH
+        local sw = compact and SIDEBAR_COMPACT_WIDTH or SIDEBAR_WIDTH
+        win._compactSidebar = compact
+        win._sidebarWidth = sw
+
+        sidebar.Size = UDim2.new(0, sw, 1, -TOPBAR_HEIGHT)
+        sidebarEdge.Position = UDim2.new(0, sw, 0, TOPBAR_HEIGHT + 12)
+        sbGroupLabel.Visible = not compact
+        profileName.Visible = not compact
+        profileHandle.Visible = not compact
+        avatar.Position = UDim2.fromOffset(12, compact and 10 or 24)
+        if win._settingsGear then
+            local gear = win._settingsGear.button
+            if compact then
+                gear.AnchorPoint = Vector2.new(0.5, 0.5)
+                gear.Position = UDim2.new(0.5, 0, 0, 62)
+            else
+                gear.AnchorPoint = Vector2.new(1, 0.5)
+                gear.Position = UDim2.new(1, -8, 0, 40)
+            end
+        end
+
+        local contentX = sw + 20
+        local contentW = -(contentX + 20)
+        tabTitle.Position = UDim2.fromOffset(contentX, TOPBAR_HEIGHT + 10)
+        tabTitle.Size = UDim2.new(1, contentW, 0, 22)
+        tabCaption.Position = UDim2.fromOffset(contentX, TOPBAR_HEIGHT + 31)
+        tabCaption.Size = UDim2.new(1, contentW, 0, 14)
+        pageLine.Position = UDim2.fromOffset(contentX, TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT - 1)
+        pageLine.Size = UDim2.new(1, contentW, 0, 1)
+        pagesHolder.Position = UDim2.fromOffset(sw, TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT)
+        pagesHolder.Size = UDim2.new(1, -sw, 1, -(TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT))
+
+        local rowH = compact and 40 or METRICS.SidebarRow
+        local iconY = compact and 20 or 17
+        for _, tab in ipairs(win._tabs) do
+            local btn = tab._sidebarButton
+            if btn and btn.Parent then
+                btn.Size = UDim2.new(1, 0, 0, rowH)
+                if tab._sidebarIcon then
+                    tab._sidebarIcon.Position = UDim2.fromOffset(20, iconY)
+                end
+                if tab._sidebarLabel then
+                    tab._sidebarLabel.Visible = not compact
+                end
+            end
+        end
+        if win._favButton then
+            win._favButton.Size = UDim2.new(1, 0, 0, rowH)
+            if win._favIcon then
+                win._favIcon.Position = UDim2.fromOffset(20, iconY)
+            end
+        end
+        if win._favLabel then
+            win._favLabel.Visible = not compact
+        end
+
+        local compactTop = w < 460
+        win._compactTopbar = compactTop
+        logoIcon.Visible = not compactTop
+        nameLabel.Visible = not compactTop
+        subtitleLabel.Visible = not compactTop
+        if compactTop then
+            searchBox.Position = UDim2.fromOffset(12, 12)
+            searchBox.Size = UDim2.new(1, -96, 0, METRICS.SearchHeight)
+            searchIcon.Position = UDim2.fromOffset(27, 26)
+            clearSearch.Position = UDim2.new(1, -106, 0, 17)
+        else
+            searchBox.Position = UDim2.new(1, -284, 0, 12)
+            searchBox.Size = UDim2.fromOffset(METRICS.SearchWidth, METRICS.SearchHeight)
+            searchIcon.Position = UDim2.new(1, -269, 0, 26)
+            clearSearch.Position = UDim2.new(1, -118, 0, 17)
+        end
+        if win._tbDrag then
+            local dragW = compactTop and 0 or math.max(0, w - 284 - 12)
+            win._tbDrag.Size = UDim2.new(0, dragW, 0, TOPBAR_HEIGHT)
+        end
+
+        if type(win._refreshSidebarFilter) == "function" then
+            win:_refreshSidebarFilter()
+        end
+        if type(win._relayoutHome) == "function" then
+            win:_relayoutHome()
+        end
+        if type(win._updateNavIndicator) == "function" then
+            win:_updateNavIndicator(true)
+        end
+    end
+
+    function win:_fitToViewport(center: boolean?)
+        if win.Destroyed or not root then
+            return
+        end
+        local vp = win:_viewportSize()
+        local maxW = math.max(160, vp.X - WINDOW_MARGIN * 2)
+        local maxH = math.max(160, vp.Y - WINDOW_MARGIN * 2)
+        local minW = math.min(WINDOW_FIT_MIN_WIDTH, maxW)
+        local minH = math.min(WINDOW_FIT_MIN_HEIGHT, maxH)
+        local w, h
+        if win._userSized and not center then
+            local cur = root.Size
+            w = math.clamp(cur.X.Offset, minW, math.min(2400, maxW))
+            h = math.clamp(cur.Y.Offset, minH, math.min(1600, maxH))
+        else
+            w = math.clamp(math.min(WINDOW_WIDTH, maxW), minW, math.min(2400, maxW))
+            h = math.clamp(math.min(WINDOW_HEIGHT, maxH), minH, math.min(1600, maxH))
+        end
+        root.Size = UDim2.fromOffset(w, h)
+        local limX = math.max(0, vp.X - w)
+        local limY = math.max(0, vp.Y - h)
+        local px = root.Position.X.Offset
+        local py = root.Position.Y.Offset
+        if center then
+            px = math.floor(limX / 2)
+            py = math.floor(limY / 2)
+        else
+            px = math.clamp(px, 0, limX)
+            py = math.clamp(py, 0, limY)
+        end
+        root.Position = UDim2.fromOffset(px, py)
+        win:_applyResponsive()
+    end
+
+    win:_applyResponsive()
+
+    local function bindViewportSize(cam)
+        if win._viewportConn then
+            pcall(function()
+                win._viewportConn:Disconnect()
+            end)
+            win._viewportConn = nil
+        end
+        if cam then
+            win._viewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                if not win.Destroyed then
+                    win:_fitToViewport(false)
+                end
+            end)
+            winMaid:Add(win._viewportConn)
+        end
+    end
+    bindViewportSize(workspace.CurrentCamera)
+    winMaid:Add(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        bindViewportSize(workspace.CurrentCamera)
+        if not win.Destroyed then
+            win:_fitToViewport(false)
+        end
+    end))
+
+    --==================================================================
     -- Favorites sidebar entry + view
     --==================================================================
     local favBtn = win:_new("TextButton", {
@@ -14868,6 +15052,8 @@ function Library:CreateWindow(options: WindowOptions?)
         ZIndex = 5,
     }, favBtn)
     win._favButton = favBtn
+    win._favIcon = favIcon
+    win._favLabel = favLabel
     win._favHovered = false
     win._paintFavoritesButton = function()
         if win.Destroyed then
@@ -15152,6 +15338,104 @@ function Library:CreateWindow(options: WindowOptions?)
     }, sbHeader)
     bindDrag(sbDrag)
     win._sbDrag = sbDrag
+
+    --==================================================================
+    -- Window resize handles (Stage 5B): right, bottom, corner. Ride the
+    -- shared pointer controller; clamped to viewport, min 320x280.
+    --==================================================================
+    local function bindResize(handle: GuiObject)
+        local state = { active = false, startW = 0, startH = 0, originX = 0, originY = 0 }
+        local function changed(input: InputObject)
+            if not state.active then
+                return
+            end
+            if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+            local scale = win._rootScale.Scale
+            if scale <= 0 then
+                scale = 1
+            end
+            local vp = win:_viewportSize()
+            local rx = root.Position.X.Offset
+            local ry = root.Position.Y.Offset
+            local maxW = math.max(WINDOW_FIT_MIN_WIDTH, math.min(2400, vp.X - rx - WINDOW_MARGIN))
+            local maxH = math.max(WINDOW_FIT_MIN_HEIGHT, math.min(1600, vp.Y - ry - WINDOW_MARGIN))
+            local nw = math.clamp(state.startW + (input.Position.X - state.originX) / scale, WINDOW_FIT_MIN_WIDTH, maxW)
+            local nh = math.clamp(state.startH + (input.Position.Y - state.originY) / scale, WINDOW_FIT_MIN_HEIGHT, maxH)
+            root.Size = UDim2.fromOffset(math.floor(nw + 0.5), math.floor(nh + 0.5))
+        end
+        local function ended(input: InputObject)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                if state.active then
+                    state.active = false
+                    win._pointer:End(handle)
+                    win._userSized = true
+                    win:_applyResponsive()
+                end
+            end
+        end
+        winMaid:Add(handle.InputBegan:Connect(function(input)
+            if win.State ~= "regular" or not root.Visible then
+                return
+            end
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+            state.active = true
+            state.startW = root.Size.X.Offset
+            state.startH = root.Size.Y.Offset
+            state.originX = input.Position.X
+            state.originY = input.Position.Y
+            win._pointer:Begin(handle, { Changed = changed, Ended = ended, Scroll = false })
+        end))
+    end
+
+    local rightGrip = win:_new("Frame", {
+        Name = "ResizeRight",
+        Position = UDim2.new(1, -WINDOW_RESIZE_GRIP, 0, TOPBAR_HEIGHT),
+        Size = UDim2.new(0, WINDOW_RESIZE_GRIP, 1, -(TOPBAR_HEIGHT + WINDOW_RESIZE_GRIP)),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 9,
+    }, panel)
+    bindResize(rightGrip)
+
+    local bottomGrip = win:_new("Frame", {
+        Name = "ResizeBottom",
+        Position = UDim2.new(0, 0, 1, -WINDOW_RESIZE_GRIP),
+        Size = UDim2.new(1, -WINDOW_RESIZE_GRIP, 0, WINDOW_RESIZE_GRIP),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 9,
+    }, panel)
+    bindResize(bottomGrip)
+
+    local cornerGrip = win:_new("TextButton", {
+        Name = "ResizeCorner",
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, 0, 1, 0),
+        Size = UDim2.fromOffset(WINDOW_RESIZE_GRIP, WINDOW_RESIZE_GRIP),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 10,
+    }, panel)
+    local cornerIcon, cornerIsText, cornerTintKey = createIcon(lib, cornerGrip, "chevron-down", 10, {
+        Position = UDim2.fromScale(0.5, 0.5),
+        Rotation = -45,
+        ZIndex = 11,
+    })
+    if cornerIsText then
+        win:_bind(cornerIcon, "TextColor3", "SubText")
+    elseif cornerTintKey ~= nil then
+        win:_bind(cornerIcon, "ImageColor3", "SubText")
+    end
+    bindResize(cornerGrip)
+    win._resizeGrips = { right = rightGrip, bottom = bottomGrip, corner = cornerGrip }
 
     --==================================================================
     -- Global UI toggle keybind
@@ -16226,6 +16510,8 @@ function Library:CreateWindow(options: WindowOptions?)
     end
     win:_syncThemeUI()
     win:_syncConfigUI()
+    win._userSized = false
+    win:_fitToViewport(true)
 
     if win.ActiveTab == nil then
         win:_showTab(win._firstTab or win._settingsTab)
@@ -17477,6 +17763,15 @@ function Window:_refreshSidebarFilter()
             userCount += 1
         end
     end
+    if self._compactSidebar then
+        self._tabsFilterBox.Visible = false
+        local scrollCompact = self._tabsScroll
+        if scrollCompact then
+            scrollCompact.Position = UDim2.fromOffset(8, 34)
+            scrollCompact.Size = UDim2.new(1, -16, 1, -118)
+        end
+        return
+    end
     local show = self._sidebarFilterOpt == true or userCount > 6
     self._tabsFilterBox.Visible = show
     local scroll = self._tabsScroll
@@ -17635,15 +17930,50 @@ function Window:_ensurePillDrag()
 end
 
 function Window:Resize(width: number?, height: number?)
-    if self.Destroyed then
+    if self.Destroyed or not self._root then
         return
     end
-    local w = math.clamp(tonumber(width) or WINDOW_WIDTH, WINDOW_MIN_WIDTH, 2400)
-    local h = math.clamp(tonumber(height) or WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, 1600)
-    if self._root then
-        self._root.Size = UDim2.fromOffset(w, h)
+    local w = math.clamp(tonumber(width) or WINDOW_WIDTH, WINDOW_FIT_MIN_WIDTH, 2400)
+    local h = math.clamp(tonumber(height) or WINDOW_HEIGHT, WINDOW_FIT_MIN_HEIGHT, 1600)
+    self._root.Size = UDim2.fromOffset(w, h)
+    self._userSized = true
+    if type(self._fitToViewport) == "function" then
+        -- Clamps to the viewport and runs the responsive chrome pass (Stage 5B).
+        self:_fitToViewport(false)
+    else
+        self:_relayoutHome()
     end
-    self:_relayoutHome()
+end
+
+function Window:SetSize(width: number?, height: number?)
+    self:Resize(width, height)
+end
+
+function Window:GetSize(): Vector2
+    if self.Destroyed or not self._root then
+        return Vector2.zero
+    end
+    return Vector2.new(self._root.Size.X.Offset, self._root.Size.Y.Offset)
+end
+
+function Window:GetPosition(): Vector2
+    if self.Destroyed or not self._root then
+        return Vector2.zero
+    end
+    return Vector2.new(self._root.Position.X.Offset, self._root.Position.Y.Offset)
+end
+
+function Window:SetPosition(x: number?, y: number?): Vector2
+    if self.Destroyed or not self._root then
+        return Vector2.zero
+    end
+    local vp = type(self._viewportSize) == "function" and self:_viewportSize() or Vector2.new(1920, 1080)
+    local w = self._root.Size.X.Offset
+    local h = self._root.Size.Y.Offset
+    local px = math.clamp(tonumber(x) or 0, 0, math.max(0, vp.X - w))
+    local py = math.clamp(tonumber(y) or 0, 0, math.max(0, vp.Y - h))
+    self._root.Position = UDim2.fromOffset(px, py)
+    return Vector2.new(px, py)
 end
 
 function Window:Show()

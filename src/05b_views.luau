@@ -32,6 +32,8 @@
         ZIndex = 5,
     }, favBtn)
     win._favButton = favBtn
+    win._favIcon = favIcon
+    win._favLabel = favLabel
     win._favHovered = false
     win._paintFavoritesButton = function()
         if win.Destroyed then

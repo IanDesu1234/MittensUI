@@ -167,8 +167,12 @@ function Library:CreateWindow(options: WindowOptions?)
 
     local theme = lib._theme
     local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
-    local startX = math.max(0, math.floor((viewport.X - WINDOW_WIDTH) / 2))
-    local startY = math.max(0, math.floor((viewport.Y - WINDOW_HEIGHT) / 2))
+    local availW = math.max(160, viewport.X - WINDOW_MARGIN * 2)
+    local availH = math.max(160, viewport.Y - WINDOW_MARGIN * 2)
+    local startW = math.min(WINDOW_WIDTH, availW)
+    local startH = math.min(WINDOW_HEIGHT, availH)
+    local startX = math.max(0, math.floor((viewport.X - startW) / 2))
+    local startY = math.max(0, math.floor((viewport.Y - startH) / 2))
 
     local loading = win:_new("Frame", {
         Size = UDim2.fromScale(1, 1),
@@ -289,7 +293,7 @@ function Library:CreateWindow(options: WindowOptions?)
     --==================================================================
     root = win:_new("Frame", {
         Name = name,
-        Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT),
+        Size = UDim2.fromOffset(startW, startH),
         Position = UDim2.fromOffset(startX, startY),
         AnchorPoint = Vector2.new(0, 0),
         BackgroundTransparency = 1,
@@ -859,3 +863,177 @@ function Library:CreateWindow(options: WindowOptions?)
         ZIndex = 4,
     }, panel)
     win._pagesHolder = pagesHolder
+
+    --==================================================================
+    -- Responsive chrome (Stage 5B): compact sidebar rail under COMPACT_WIDTH,
+    -- compact topbar on narrow windows, plus viewport fit / position clamp.
+    --==================================================================
+    win._sidebarWidth = SIDEBAR_WIDTH
+    win._compactSidebar = false
+    win._compactTopbar = false
+    win._userSized = false
+
+    function win:_viewportSize(): Vector2
+        local cam = workspace.CurrentCamera
+        if cam then
+            return cam.ViewportSize
+        end
+        return Vector2.new(1920, 1080)
+    end
+
+    function win:_applyResponsive()
+        if win.Destroyed or not root then
+            return
+        end
+        local w = root.Size.X.Offset
+        if w <= 0 then
+            w = WINDOW_WIDTH
+        end
+        local compact = w < COMPACT_WIDTH
+        local sw = compact and SIDEBAR_COMPACT_WIDTH or SIDEBAR_WIDTH
+        win._compactSidebar = compact
+        win._sidebarWidth = sw
+
+        sidebar.Size = UDim2.new(0, sw, 1, -TOPBAR_HEIGHT)
+        sidebarEdge.Position = UDim2.new(0, sw, 0, TOPBAR_HEIGHT + 12)
+        sbGroupLabel.Visible = not compact
+        profileName.Visible = not compact
+        profileHandle.Visible = not compact
+        avatar.Position = UDim2.fromOffset(12, compact and 10 or 24)
+        if win._settingsGear then
+            local gear = win._settingsGear.button
+            if compact then
+                gear.AnchorPoint = Vector2.new(0.5, 0.5)
+                gear.Position = UDim2.new(0.5, 0, 0, 62)
+            else
+                gear.AnchorPoint = Vector2.new(1, 0.5)
+                gear.Position = UDim2.new(1, -8, 0, 40)
+            end
+        end
+
+        local contentX = sw + 20
+        local contentW = -(contentX + 20)
+        tabTitle.Position = UDim2.fromOffset(contentX, TOPBAR_HEIGHT + 10)
+        tabTitle.Size = UDim2.new(1, contentW, 0, 22)
+        tabCaption.Position = UDim2.fromOffset(contentX, TOPBAR_HEIGHT + 31)
+        tabCaption.Size = UDim2.new(1, contentW, 0, 14)
+        pageLine.Position = UDim2.fromOffset(contentX, TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT - 1)
+        pageLine.Size = UDim2.new(1, contentW, 0, 1)
+        pagesHolder.Position = UDim2.fromOffset(sw, TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT)
+        pagesHolder.Size = UDim2.new(1, -sw, 1, -(TOPBAR_HEIGHT + PAGE_HEADER_HEIGHT))
+
+        local rowH = compact and 40 or METRICS.SidebarRow
+        local iconY = compact and 20 or 17
+        for _, tab in ipairs(win._tabs) do
+            local btn = tab._sidebarButton
+            if btn and btn.Parent then
+                btn.Size = UDim2.new(1, 0, 0, rowH)
+                if tab._sidebarIcon then
+                    tab._sidebarIcon.Position = UDim2.fromOffset(20, iconY)
+                end
+                if tab._sidebarLabel then
+                    tab._sidebarLabel.Visible = not compact
+                end
+            end
+        end
+        if win._favButton then
+            win._favButton.Size = UDim2.new(1, 0, 0, rowH)
+            if win._favIcon then
+                win._favIcon.Position = UDim2.fromOffset(20, iconY)
+            end
+        end
+        if win._favLabel then
+            win._favLabel.Visible = not compact
+        end
+
+        local compactTop = w < 460
+        win._compactTopbar = compactTop
+        logoIcon.Visible = not compactTop
+        nameLabel.Visible = not compactTop
+        subtitleLabel.Visible = not compactTop
+        if compactTop then
+            searchBox.Position = UDim2.fromOffset(12, 12)
+            searchBox.Size = UDim2.new(1, -96, 0, METRICS.SearchHeight)
+            searchIcon.Position = UDim2.fromOffset(27, 26)
+            clearSearch.Position = UDim2.new(1, -106, 0, 17)
+        else
+            searchBox.Position = UDim2.new(1, -284, 0, 12)
+            searchBox.Size = UDim2.fromOffset(METRICS.SearchWidth, METRICS.SearchHeight)
+            searchIcon.Position = UDim2.new(1, -269, 0, 26)
+            clearSearch.Position = UDim2.new(1, -118, 0, 17)
+        end
+        if win._tbDrag then
+            local dragW = compactTop and 0 or math.max(0, w - 284 - 12)
+            win._tbDrag.Size = UDim2.new(0, dragW, 0, TOPBAR_HEIGHT)
+        end
+
+        if type(win._refreshSidebarFilter) == "function" then
+            win:_refreshSidebarFilter()
+        end
+        if type(win._relayoutHome) == "function" then
+            win:_relayoutHome()
+        end
+        if type(win._updateNavIndicator) == "function" then
+            win:_updateNavIndicator(true)
+        end
+    end
+
+    function win:_fitToViewport(center: boolean?)
+        if win.Destroyed or not root then
+            return
+        end
+        local vp = win:_viewportSize()
+        local maxW = math.max(160, vp.X - WINDOW_MARGIN * 2)
+        local maxH = math.max(160, vp.Y - WINDOW_MARGIN * 2)
+        local minW = math.min(WINDOW_FIT_MIN_WIDTH, maxW)
+        local minH = math.min(WINDOW_FIT_MIN_HEIGHT, maxH)
+        local w, h
+        if win._userSized and not center then
+            local cur = root.Size
+            w = math.clamp(cur.X.Offset, minW, math.min(2400, maxW))
+            h = math.clamp(cur.Y.Offset, minH, math.min(1600, maxH))
+        else
+            w = math.clamp(math.min(WINDOW_WIDTH, maxW), minW, math.min(2400, maxW))
+            h = math.clamp(math.min(WINDOW_HEIGHT, maxH), minH, math.min(1600, maxH))
+        end
+        root.Size = UDim2.fromOffset(w, h)
+        local limX = math.max(0, vp.X - w)
+        local limY = math.max(0, vp.Y - h)
+        local px = root.Position.X.Offset
+        local py = root.Position.Y.Offset
+        if center then
+            px = math.floor(limX / 2)
+            py = math.floor(limY / 2)
+        else
+            px = math.clamp(px, 0, limX)
+            py = math.clamp(py, 0, limY)
+        end
+        root.Position = UDim2.fromOffset(px, py)
+        win:_applyResponsive()
+    end
+
+    win:_applyResponsive()
+
+    local function bindViewportSize(cam)
+        if win._viewportConn then
+            pcall(function()
+                win._viewportConn:Disconnect()
+            end)
+            win._viewportConn = nil
+        end
+        if cam then
+            win._viewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                if not win.Destroyed then
+                    win:_fitToViewport(false)
+                end
+            end)
+            winMaid:Add(win._viewportConn)
+        end
+    end
+    bindViewportSize(workspace.CurrentCamera)
+    winMaid:Add(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        bindViewportSize(workspace.CurrentCamera)
+        if not win.Destroyed then
+            win:_fitToViewport(false)
+        end
+    end))

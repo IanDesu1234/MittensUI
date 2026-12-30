@@ -1238,6 +1238,15 @@ function Window:_refreshSidebarFilter()
             userCount += 1
         end
     end
+    if self._compactSidebar then
+        self._tabsFilterBox.Visible = false
+        local scrollCompact = self._tabsScroll
+        if scrollCompact then
+            scrollCompact.Position = UDim2.fromOffset(8, 34)
+            scrollCompact.Size = UDim2.new(1, -16, 1, -118)
+        end
+        return
+    end
     local show = self._sidebarFilterOpt == true or userCount > 6
     self._tabsFilterBox.Visible = show
     local scroll = self._tabsScroll
@@ -1396,15 +1405,50 @@ function Window:_ensurePillDrag()
 end
 
 function Window:Resize(width: number?, height: number?)
-    if self.Destroyed then
+    if self.Destroyed or not self._root then
         return
     end
-    local w = math.clamp(tonumber(width) or WINDOW_WIDTH, WINDOW_MIN_WIDTH, 2400)
-    local h = math.clamp(tonumber(height) or WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, 1600)
-    if self._root then
-        self._root.Size = UDim2.fromOffset(w, h)
+    local w = math.clamp(tonumber(width) or WINDOW_WIDTH, WINDOW_FIT_MIN_WIDTH, 2400)
+    local h = math.clamp(tonumber(height) or WINDOW_HEIGHT, WINDOW_FIT_MIN_HEIGHT, 1600)
+    self._root.Size = UDim2.fromOffset(w, h)
+    self._userSized = true
+    if type(self._fitToViewport) == "function" then
+        -- Clamps to the viewport and runs the responsive chrome pass (Stage 5B).
+        self:_fitToViewport(false)
+    else
+        self:_relayoutHome()
     end
-    self:_relayoutHome()
+end
+
+function Window:SetSize(width: number?, height: number?)
+    self:Resize(width, height)
+end
+
+function Window:GetSize(): Vector2
+    if self.Destroyed or not self._root then
+        return Vector2.zero
+    end
+    return Vector2.new(self._root.Size.X.Offset, self._root.Size.Y.Offset)
+end
+
+function Window:GetPosition(): Vector2
+    if self.Destroyed or not self._root then
+        return Vector2.zero
+    end
+    return Vector2.new(self._root.Position.X.Offset, self._root.Position.Y.Offset)
+end
+
+function Window:SetPosition(x: number?, y: number?): Vector2
+    if self.Destroyed or not self._root then
+        return Vector2.zero
+    end
+    local vp = type(self._viewportSize) == "function" and self:_viewportSize() or Vector2.new(1920, 1080)
+    local w = self._root.Size.X.Offset
+    local h = self._root.Size.Y.Offset
+    local px = math.clamp(tonumber(x) or 0, 0, math.max(0, vp.X - w))
+    local py = math.clamp(tonumber(y) or 0, 0, math.max(0, vp.Y - h))
+    self._root.Position = UDim2.fromOffset(px, py)
+    return Vector2.new(px, py)
 end
 
 function Window:Show()

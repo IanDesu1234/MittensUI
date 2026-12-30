@@ -17,6 +17,8 @@
     end
     win:_syncThemeUI()
     win:_syncConfigUI()
+    win._userSized = false
+    win:_fitToViewport(true)
 
     if win.ActiveTab == nil then
         win:_showTab(win._firstTab or win._settingsTab)
