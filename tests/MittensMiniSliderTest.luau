@@ -267,5 +267,74 @@ check("toggle from hidden returns minimized state", win.State == "minimized" and
 assertCenteredTop("mini bar centered after toggle", win:_viewportSize())
 win:Restore()
 
+-- Toggle keybind hides/shows the main panel only; minimized mini bar stays.
+local uis = game:GetService("UserInputService")
+local function pressToggleKey(): number
+    local synthetic = {
+        KeyCode = win.ToggleKey,
+        UserInputType = Enum.UserInputType.Keyboard,
+        Position = Vector3.new(0, 0, 0),
+    }
+    local fired = 0
+    for _, c in ipairs(getconnections(uis.InputBegan)) do
+        if type(c.Function) == "function" then
+            local ok = pcall(c.Function, synthetic, false)
+            if ok then
+                fired += 1
+            end
+        end
+    end
+    return fired
+end
+
+local keyFired = pressToggleKey()
+check("toggle keybind handler fires", keyFired >= 1, keyFired)
+check(
+    "keybind hides main window in regular state",
+    win.State == "hidden" and win._root.Visible == false and mini.Visible == false,
+    win.State
+)
+pressToggleKey()
+check(
+    "keybind restores main window in regular state",
+    win.State == "regular" and win._root.Visible == true and mini.Visible == false,
+    win.State
+)
+
+win:Minimize()
+check(
+    "keybind scenario starts minimized",
+    win.State == "minimized" and mini.Visible == true and win._root.Visible == false,
+    win.State
+)
+pressToggleKey()
+check(
+    "keybind leaves minimized gui visible",
+    win.State == "minimized" and mini.Visible == true and win._root.Visible == false,
+    win.State
+)
+pressToggleKey()
+check(
+    "keybind second press still leaves minimized gui visible",
+    win.State == "minimized" and mini.Visible == true and win._root.Visible == false,
+    win.State
+)
+
+win:Minimize()
+local okMiniCloseKey = pcall(function()
+    for _, c in ipairs(getconnections(win._miniClose.MouseButton1Click)) do
+        if type(c.Function) == "function" then
+            c.Function()
+        end
+    end
+end)
+check("mini close fires before keybind restore", okMiniCloseKey and win.State == "hidden" and mini.Visible == false)
+pressToggleKey()
+check(
+    "keybind from mini-closed hidden shows main window",
+    win.State == "regular" and win._root.Visible == true and mini.Visible == false,
+    win.State
+)
+
 print("MINISLIDER_RESULT", "pass=" .. Results.pass, "fail=" .. Results.fail)
 getgenv().MiniSliderResults = Results

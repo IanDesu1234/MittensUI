@@ -1603,6 +1603,22 @@ function Window:Toggle()
     end
 end
 
+-- Toggle keybind hides/shows the main panel only. A minimized window keeps
+-- its top-centre mini bar; only the mini bar's own close tile hides that.
+function Window:_toggleKeybindMain()
+    if self.Destroyed or self._sequence ~= "ready" then
+        return
+    end
+    if self.State == "minimized" then
+        return
+    end
+    if self._root and self._root.Visible then
+        self:Hide()
+    else
+        self:Restore()
+    end
+end
+
 function Window:ChangeTheme(themeNameOrTable: any): boolean
     return Library:ChangeTheme(themeNameOrTable)
 end

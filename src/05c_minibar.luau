@@ -363,7 +363,7 @@
             return
         end
         if input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode == win.ToggleKey then
-            win:Toggle()
+            win:_toggleKeybindMain()
         end
     end))
 
