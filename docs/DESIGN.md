@@ -32,12 +32,12 @@ Unchanged contracts:
 | `Library:CreateWindow(options)` | `Name, Icon, LoadingTitle, LoadingSubtitle, ToggleKeybind, Theme, SettingsTab, SecureMode, KeySystem, KeySettings, Discord, ConfigurationSaving` honoured; `Subtitle` added as an optional string |
 | `Library:Notify(options)` | v2: `Title, Content, Duration` (nil → 5 s, `<= 0` persistent), `Type` (`info`/`success`/`warning`/`error`), `Icon`, `Image`, `Progress` (`0..1` or `true` indeterminate), `Id` (update in place), `Actions`, `OnDismiss`. Returns handle with `Holder`, `Card`, `Id`, `Type`, `Dismiss`, `Close`, `SetTitle`, `SetContent`, `SetProgress`, `SetType`. Active cap 5 with FIFO queue; hover pauses timer. `Library:GetNotificationHistory()` (newest-first, cap 50), `ClearNotificationHistory()`, `DismissAllNotifications()` |
 | `Window` overlays | `SetTooltip(target, text\|fn, delay?)` → `{Remove}`; `ShowContextMenu(items, position?)` / `CloseContextMenu()`; `Dialog(options)` / `Confirm(options)` → handle `{Frame, Closed, Result, Close, SetTitle, SetContent, SetValue, GetValue}`; `LoadingOverlay(options)` → `{Frame, Closed, Close, SetTitle, SetText, SetProgress(n\|true\|nil)}`; `RegisterCommand(options)` / `UnregisterCommand(name)` / `OpenCommandPalette(query?)` / `CloseCommandPalette()` / `ToggleCommandPalette()` / `IsCommandPaletteOpen()`; `SetKeybindOverlay(bool)` / `ToggleKeybindOverlay()` / `RefreshKeybindOverlay()`; `SetWatermark(options\|string\|false)` → `{Frame, Closed, Close, SetText, SetSubtext}` |
-| `Library:ChangeTheme(name\|table)` | built-in names `Default`, `Slate`, `Light`; custom tables merge onto `Themes.Default`; returns `boolean` |
+| `Library:ChangeTheme(name\|table)` | built-in names `Default`, `Slate`, `Light`, `Amethyst`, `Ember`, `Emerald`, `Crimson`, `Nord`, `Mocha`, `Sunset`, `Cream`; custom tables merge onto `Themes.Default`; returns `boolean` |
 | `Library:GetTheme()` | active theme name |
 | `Library:SaveConfiguration(silent?)`, `Library:LoadConfiguration(silent?)` | schema version `3`; named profiles with flags, theme, layout, favorites, floating panels (see `docs/ARCHITECTURE.md`) |
 | `Library:Destroy()` | full teardown of windows, elements, notifications, listeners, tweens, and the ScreenGui |
 | `Library.Flags` | live map of flagged element values |
-| `Library.Themes.Default / .Slate / .Light` | built-ins carry the full semantic set: 17 colour keys (§4.1), `StrokeTransparency`, `WindowTransparency`, `Radius`, `Name`; optional fields are filled by `normalizeTheme` |
+| `Library.Themes.Default / .Slate / .Light / .Amethyst / .Ember / .Emerald / .Crimson / .Nord / .Mocha / .Sunset / .Cream` | built-ins carry the full semantic set: 17 colour keys (§4.1), `StrokeTransparency`, `WindowTransparency`, `Radius`, `Name`; optional fields are filled by `normalizeTheme` |
 | `Window` | `CreateTab`, `ChangeTheme`, `Minimize`, `Restore`, `Toggle`, `Notify`, `Destroy`; fields `Destroyed`, `ActiveTab`, `Tabs`, `Elements`, `Flags`, `State` |
 | `Tab` | `CreateSection`, `CreateDivider`, `CreateLabel`, `CreateParagraph`, `CreateStat`, `CreateProgressBar`, `CreateConsole`, `CreateButton`, `CreateToggle`, `CreateSlider`, `CreateRangeSlider`, `CreateDropdown`, `CreateInput`, `CreateKeybind`, `CreateColorPicker`, `CreateCheckbox`, `CreateSegmented`, `CreateButtonRow`, `CreateGroup`, `CreateImage`, `CreateCode` |
 | Elements | return `Container`, `Name`, `Flag`, `Callback` where applicable; `Get` / `Set` on Toggle, Slider, Dropdown, Input, Keybind, ColorPicker, ProgressBar, Stat, Console, Label, Paragraph; every element also carries the uniform lifecycle surface below |
@@ -91,7 +91,7 @@ Short, technical, sentence case for controls, uppercase for group captions. No e
 
 ### 4.1 Built-in palettes
 
-Hex values are exact; RGB triplets in parentheses. All three palettes carry the same 17 colour tokens; `Shadow` is `#000000` everywhere and `StrokeTransparency` is the resting hairline value.
+Hex values are exact; RGB triplets in parentheses. All eleven palettes carry the same 17 colour tokens; `Shadow` is `#000000` everywhere and `StrokeTransparency` is 0.55 on every shipped preset. Style tokens are filled or clamped by `normalizeTheme`.
 
 **Default — "Sapphire" (deep navy-black + royal blue)**
 
@@ -142,13 +142,26 @@ Hex values are exact; RGB triplets in parentheses. All three palettes carry the 
 | Text | `#181A22` (24,26,34) | Danger | `#BD3434` (189,52,52) |
 | Success / Warning | `#147644` (20,118,68) / `#8A5A00` (138,90,0) | Shadow | `#000000` |
 
+**Additional presets (Stage 9.1)** — RGB triplets; every preset clears Text/Surface ≥ 7, SubText/Surface ≥ 4.5, Accent/Elevated ≥ 3, OnAccent/Accent ≥ 3, and all three status colours on Elevated ≥ 4.5, verified live by `tests/MittensThemesTest.luau`.
+
+| Preset | Surface | Elevated | Text | Accent | Danger / Success / Warning |
+|---|---|---|---|---|---|
+| Amethyst | (15,12,24) | (27,22,42) | (234,230,246) | (154,110,255) | (240,92,118) / (72,200,146) / (246,190,84) |
+| Ember | (20,14,12) | (34,24,20) | (244,232,224) | (255,122,54) | (240,86,86) / (94,200,124) / (250,192,76) |
+| Emerald | (11,19,16) | (20,34,28) | (226,242,234) | (44,196,124) | (238,94,94) / (92,214,142) / (242,190,80) |
+| Crimson | (17,11,14) | (29,19,24) | (244,228,232) | (236,74,106) | (246,96,96) / (76,198,140) / (246,186,86) |
+| Nord | (18,23,29) | (30,38,47) | (230,238,246) | (102,196,226) | (236,96,112) / (88,204,154) / (240,192,92) |
+| Mocha | (19,15,12) | (32,25,20) | (242,232,220) | (216,164,96) | (238,92,88) / (90,196,132) / (240,190,86) |
+| Sunset | (17,12,23) | (29,20,38) | (242,230,246) | (246,104,176) | (244,94,104) / (80,200,146) / (246,190,90) |
+| Cream | (255,250,242) | (238,230,218) | (38,32,26) | (148,78,20) | (178,46,44) / (20,116,66) / (132,86,6) |
+
 ### 4.2 Usage rules
 
 - `Accent` is used for: logo glyph, active tab icon + left indicator, toggle ON track, slider fill, progress fill, input focus stroke, section marker dot, keybind listening chip, selected dropdown row tick/text, key-gate primary button, danger close hover, link-style notifications.
 - Card rest fill is `Elevated`; card hover is the card shifting to `Elevated`/lighter step (`Surface` → `Elevated`, or `Interactive` where the builder reads better). Track/chip rest is `Elevated`; hover is `Interactive`.
 - A thin top wash (`BackgroundAlt`, 170 px tall, 74% → 100% transparent) sits over the panel background. Do not stack washes or gradients elsewhere.
 - `Danger` only on negative `Stat` trend, close-button hover, danger-styled buttons, and error/danger notification accents. `Success` and `Warning` are status accents only (positive trends, success/warning notices, validation states); never used as decoration.
-- `OnAccent` is always chosen from `Accent` luminance (`readableInk`): Sapphire's royal blue and Slate's silver take dark ink `#0C0C0E`; Light's cobalt takes white. Never hand-set `OnAccent` in a custom theme — `normalizeTheme` recomputes it.
+- `OnAccent` is always chosen from `Accent` luminance: white wins whenever it clears 3:1 (Sapphire, Light, Amethyst, Ember, Crimson, Sunset, Cream); genuinely light accents fall back to dark ink (Slate, Emerald, Nord, Mocha). Never hand-set `OnAccent` in a custom theme — `normalizeTheme` recomputes it.
 - Light themes get lighter shadow transparency (0.84) than dark themes (0.66).
 
 ### 4.3 Measured contrast (WCAG 2.1 relative luminance)
@@ -284,12 +297,12 @@ Every interactive control has a hover state, a press state where it is a button/
 
 ### 7.2 Notifications (toasts)
 
-- Card width 300 (`NOTIFY_WIDTH`), `R_CARD`, `Elevated` at 0.04 transparency; stack gap 8 px, right/top edge 14 px. Type accent layers: a diagonal type-coloured gradient wash fading into the surface, a 2 px top hairline gradient fading at both ends, a 4 px vertical gradient side rail inset 9 px, and a 1 px border tinted 65% toward the type colour (hover brightens it to 0.05 transparency and pauses the timer).
+- Card width 300 (`NOTIFY_WIDTH`), `R_CARD`, `Elevated` at 0.04 transparency; stack gap 8 px, right/top edge 14 px. Type accent layers: a diagonal type-coloured gradient wash fading into the surface, a 2 px top hairline gradient fading at both ends, and a 1 px border tinted 65% toward the type colour (hover brightens it to 0.05 transparency and pauses the timer). No left side rail — the card keeps a clean left edge around the tinted icon chip.
 - Top-right of screen, above the UI; stacking order newest on top; slide-in from right `Quart Out 0.45 s`, slide-out `Quart In 0.35 s`.
 - Left icon sits in a 30×30 type-tinted chip (`R_CHIP`, 0.82 transparency) with a matching tinted stroke; title at x 52, 13 px bold `Text`; content 12 px `SubText` wrapped, clamped height; toasts without content drop the content block and shrink to title + actions + padding; close tile 22×22 top-right with `R_CHIP` hover wash.
 - `Actions`: row of 24 px chips, `R_CHIP`, rest `Interactive`, hover tuned by surface lightness (light themes darken, dark themes lift to `Elevated`), 11 px `FONT_MED` label, padding 10; click runs callback and dismisses.
 - `Duration > 0` auto-dismisses (default 5 s); `Duration <= 0` persists until closed/action. Hovering the card pauses the countdown.
-- `Type` maps to a semantic accent color and default glyph: `info` → `Accent`/`info`, `success` → `Success`/`check`, `warning` → `Warning`/`warning`, `error` → `Danger`/`alert`. The rail, wash, hairline, icon chip, border, progress track/fill, and glyph all follow the type color and repaint on theme changes and live `SetType`.
+- `Type` maps to a semantic accent color and default glyph: `info` → `Accent`/`info`, `success` → `Success`/`check`, `warning` → `Warning`/`warning`, `error` → `Danger`/`alert`. The wash, hairline, icon chip, border, progress track/fill, and glyph all follow the type color and repaint on theme changes and live `SetType`.
 - `Progress`: `0..1` renders a 3 px determinate bar in the reserved bottom strip with a type-coloured gradient fill over a 0.72-transparency tinted track; `true` renders an indeterminate looping fill; `nil`/`false` hides the strip. `SetProgress` updates live.
 - `Id`: re-calling `Notify` with the same `Id` updates the existing toast and history entry in place instead of spawning a duplicate. At most 5 toasts are active; further notifications queue FIFO and mount when a slot frees. Prompt dismissal slides out and pumps the queue.
 

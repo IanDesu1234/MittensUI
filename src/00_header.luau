@@ -14,7 +14,8 @@
       Library:LoadConfiguration()          -> boolean
       Library:Destroy()
       Library.Flags[flag]
-      Library.Themes.Default / .Slate / .Light
+      Library.Themes.Default / .Slate / .Light / .Amethyst / .Ember / .Emerald
+        / .Crimson / .Nord / .Mocha / .Sunset / .Cream
 
     New modular surface (OasisUI-inspired architecture):
       Tab:CreateSubTab(name, icon)         -> SubTab (own card grid + pill strip)

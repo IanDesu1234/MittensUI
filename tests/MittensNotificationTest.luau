@@ -56,10 +56,15 @@ local t = lib._theme
 local success = t.Success
 
 check("notify mounted", n ~= nil and n.Card ~= nil and n._colorKey == "Success")
-check("accent bar exists", n._accentBar ~= nil and n._accentBar.Parent == n.Card)
-check("accent bar is 4px wide", n._accentBar.Size.X.Offset == 4, tostring(n._accentBar.Size))
-check("accent bar is success color", colorsClose(n._accentBar.BackgroundColor3, success), tostring(n._accentBar.BackgroundColor3))
-check("accent bar gradient present", n._accentBar:FindFirstChildOfClass("UIGradient") ~= nil)
+local function hasLeftRail(card: any): boolean
+    for _, d in ipairs(card:GetDescendants()) do
+        if d:IsA("Frame") and d.Size == UDim2.new(0, 4, 1, -18) and d.Position == UDim2.fromOffset(9, 9) then
+            return true
+        end
+    end
+    return false
+end
+check("left rail removed", n._accentBar == nil and not hasLeftRail(n.Card))
 
 check("type wash exists", n._wash ~= nil and n._wash.Parent == n.Card)
 check("type wash is success color", colorsClose(n._wash.BackgroundColor3, success), tostring(n._wash.BackgroundColor3))
@@ -92,7 +97,7 @@ check("close button has corner", n._closeBtn ~= nil and n._closeBtn:FindFirstChi
 -- Live type switch recolours every accent surface.
 n:SetType("error")
 local danger = t.Danger
-check("SetType updates accent bar", colorsClose(n._accentBar.BackgroundColor3, danger), tostring(n._accentBar.BackgroundColor3))
+check("SetType updates top accent strip", colorsClose(n._topStrip.BackgroundColor3, danger) and topGrad.Color.Keypoints[1].Value == danger, tostring(n._topStrip.BackgroundColor3))
 check("SetType updates wash", colorsClose(n._wash.BackgroundColor3, danger))
 check("SetType updates icon chip", colorsClose(n._iconChip.BackgroundColor3, danger) and colorsClose(n._chipStroke.Color, danger))
 check("SetType updates card stroke", colorsClose(n._cardStroke.Color, danger:Lerp(t.Stroke, 0.35)), tostring(n._cardStroke.Color))
@@ -123,12 +128,12 @@ check("leave restores stroke", math.abs(n._cardStroke.Transparency - 0.30) < 0.0
 lib:ChangeTheme("Slate")
 task.wait(0.1)
 local slateDanger = lib._theme.Danger
-check("theme switch updates accent bar", colorsClose(n._accentBar.BackgroundColor3, slateDanger), tostring(n._accentBar.BackgroundColor3))
+check("theme switch updates top strip", colorsClose(n._topStrip.BackgroundColor3, slateDanger) and topGrad.Color.Keypoints[1].Value == slateDanger, tostring(n._topStrip.BackgroundColor3))
 check("theme switch updates icon chip", colorsClose(n._iconChip.BackgroundColor3, slateDanger))
 check("theme switch updates card stroke", colorsClose(n._cardStroke.Color, slateDanger:Lerp(lib._theme.Stroke, 0.35)))
 lib:ChangeTheme("Default")
 task.wait(0.1)
-check("theme restore updates accent bar", colorsClose(n._accentBar.BackgroundColor3, lib._theme.Danger))
+check("theme restore updates top strip", colorsClose(n._topStrip.BackgroundColor3, lib._theme.Danger) and topGrad.Color.Keypoints[1].Value == lib._theme.Danger)
 
 lib:DismissAllNotifications()
 task.wait(0.2)

@@ -444,20 +444,6 @@ function Library:_notifMount(rec: any)
         }),
     }, topStrip)
 
-    local accentBar = lib:_new("Frame", {
-        Size = UDim2.new(0, 4, 1, -18),
-        Position = UDim2.fromOffset(9, 9),
-        BackgroundColor3 = typeColor,
-        BorderSizePixel = 0,
-        ZIndex = 404,
-    }, card)
-    lib:_new("UICorner", { CornerRadius = UDim.new(0, 2) }, accentBar)
-    local accentGrad = lib:_new("UIGradient", {
-        Rotation = 90,
-        Color = ColorSequence.new(typeColor, typeColor:Lerp(Color3.new(1, 1, 1), 0.35)),
-    }, accentBar)
-    rec._accentBar = accentBar
-
     -- Icon sits inside a type-tinted chip so the accent carries the status.
     local iconChip = lib:_new("Frame", {
         Position = UDim2.fromOffset(14, 11),
@@ -558,8 +544,6 @@ function Library:_notifMount(rec: any)
         local c = t[rec._colorKey] or t.Accent
         local light = c:Lerp(Color3.new(1, 1, 1), 0.35)
         local seq = ColorSequence.new(c, light)
-        accentBar.BackgroundColor3 = c
-        accentGrad.Color = seq
         wash.BackgroundColor3 = c
         topStrip.BackgroundColor3 = c
         topGrad.Color = seq
