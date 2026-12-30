@@ -113,6 +113,9 @@ function Library:CreateWindow(options: WindowOptions?)
         _paintFavoritesButton = function() end,
     }
     win = setmetatable(winObj, Window)
+    -- One shared pointer dispatcher per window (Stage 5A): drag surfaces register
+    -- only while a pointer is down, so idle cost is zero global listeners.
+    win._pointer = createPointerController(win)
 
     function win:_new(className: string, props: { [string]: any }?, parent: Instance?)
         return lib:_new(className, props, parent)

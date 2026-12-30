@@ -1716,6 +1716,7 @@ function Elements.Slider(win, tab, opts: any)
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _hit = hit,
         _titleLabel = nameLabel,
         _onDisabledChanged = function(value: boolean)
             if value then
@@ -1758,6 +1759,29 @@ function Elements.Slider(win, tab, opts: any)
         setValue(clampToStep(minValue + (maxValue - minValue) * percent), false)
     end
 
+    local function onSliderPointer(input: InputObject)
+        if el._destroyed or el.Disabled then
+            win._pointer:End(el)
+            return
+        end
+        if not dragging then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            updateFromInput(input)
+        end
+    end
+
+    local function onSliderPointerEnded(input: InputObject)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if dragging then
+                dragging = false
+                paint(false)
+            end
+            win._pointer:End(el)
+        end
+    end
+
     win._maid:Add(hit.InputBegan:Connect(function(input)
         if el.Disabled then
             return
@@ -1766,22 +1790,7 @@ function Elements.Slider(win, tab, opts: any)
             dragging = true
             paint(false)
             updateFromInput(input)
-        end
-    end))
-    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
-        if not dragging or el._destroyed or el.Disabled then
-            return
-        end
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            updateFromInput(input)
-        end
-    end))
-    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if dragging then
-                dragging = false
-                paint(false)
-            end
+            win._pointer:Begin(el, { Changed = onSliderPointer, Ended = onSliderPointerEnded, Origin = hit })
         end
     end))
     win._maid:Add(hit.MouseEnter:Connect(function()
@@ -3642,6 +3651,8 @@ function Elements.ColorPicker(win, tab, opts: any)
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _svHit = svHit,
+        _hueHit = hueHit,
         _titleLabel = nameLabel,
         _onDescription = function(hasDesc: boolean)
             descExtra = hasDesc and DESCRIPTION_EXTRA or 0
@@ -3788,6 +3799,29 @@ function Elements.ColorPicker(win, tab, opts: any)
         commit(true)
     end
 
+    local function onColorPointer(input: InputObject)
+        if el._destroyed or el.Disabled then
+            win._pointer:End(el)
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        if dragSV then
+            updateSV(input)
+        elseif dragHue then
+            updateHue(input)
+        end
+    end
+
+    local function onColorPointerEnded(input: InputObject)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragSV = false
+            dragHue = false
+            win._pointer:End(el)
+        end
+    end
+
     win._maid:Add(svHit.InputBegan:Connect(function(input)
         if el._destroyed or el.Disabled then
             return
@@ -3795,6 +3829,7 @@ function Elements.ColorPicker(win, tab, opts: any)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragSV = true
             updateSV(input)
+            win._pointer:Begin(el, { Changed = onColorPointer, Ended = onColorPointerEnded, Origin = svHit })
         end
     end))
     win._maid:Add(hueHit.InputBegan:Connect(function(input)
@@ -3804,22 +3839,7 @@ function Elements.ColorPicker(win, tab, opts: any)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragHue = true
             updateHue(input)
-        end
-    end))
-    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
-        if el._destroyed or el.Disabled then
-            return
-        end
-        if dragSV and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            updateSV(input)
-        elseif dragHue and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            updateHue(input)
-        end
-    end))
-    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragSV = false
-            dragHue = false
+            win._pointer:Begin(el, { Changed = onColorPointer, Ended = onColorPointerEnded, Origin = hueHit })
         end
     end))
 

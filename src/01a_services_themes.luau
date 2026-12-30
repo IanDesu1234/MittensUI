@@ -146,6 +146,15 @@ local FLOAT_EDGE = 8
 local FLOAT_HEADER_HEIGHT = 32
 local FLOAT_PAD = 6
 local COLUMN_3_MIN_WIDTH = 820
+-- Stage 5B responsive thresholds: single-column content, compact sidebar rail,
+-- and the minimum window size used by fit-to-viewport and resize handles.
+local COLUMN_1_MAX_WIDTH = 520
+local COMPACT_WIDTH = 760
+local SIDEBAR_COMPACT_WIDTH = 56
+local WINDOW_MARGIN = 12
+local WINDOW_FIT_MIN_WIDTH = 320
+local WINDOW_FIT_MIN_HEIGHT = 280
+local WINDOW_RESIZE_GRIP = 8
 local SUBTAB_HEIGHT = 44
 local SEARCH_DEBOUNCE = 0.05
 

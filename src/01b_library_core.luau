@@ -162,6 +162,155 @@ local Library = {
     _discordRemembered = false,
 }
 
+--==================================================================================
+-- Pointer controller (Stage 5A) — one InputChanged/InputEnded pair per window.
+-- Drag surfaces register only while a pointer is down, so pointer-move cost is
+-- O(active drags) instead of O(cards + sliders + panels). On touch, the nearest
+-- ancestor ScrollingFrame is locked while the drag is active so the page does
+-- not scroll under the control (R1/R2/R3/R4).
+--==================================================================================
+
+local PointerController = {}
+PointerController.__index = PointerController
+
+local function findScroller(instance: any): any
+    local node = instance
+    for _ = 1, 10 do
+        if typeof(node) ~= "Instance" then
+            break
+        end
+        if node:IsA("ScrollingFrame") then
+            return node
+        end
+        node = node.Parent
+    end
+    return nil
+end
+
+function createPointerController(win: any): any
+    local active: { [any]: any } = {}
+    -- Ref-counted scroll locks: two active drags over the same ScrollingFrame
+    -- must not let the first End unlock it while the second is still live.
+    local locks: { [any]: { count: number, wasScrollable: boolean } } = {}
+
+    -- ScrollingFrame's toggle is ScrollingEnabled (Scrollable was retired).
+    local function lockScroll(scroller: any)
+        local lock = locks[scroller]
+        if lock then
+            lock.count += 1
+            return
+        end
+        locks[scroller] = { count = 1, wasScrollable = scroller.ScrollingEnabled }
+        scroller.ScrollingEnabled = false
+    end
+
+    local function unlockScroll(scroller: any)
+        local lock = locks[scroller]
+        if not lock then
+            return
+        end
+        lock.count -= 1
+        if lock.count > 0 then
+            return
+        end
+        locks[scroller] = nil
+        scroller.ScrollingEnabled = lock.wasScrollable
+    end
+
+    local controller = setmetatable({
+        _win = win,
+        _active = active,
+        _locks = locks,
+        _connected = false,
+    }, PointerController)
+
+    function controller:_connect()
+        if self._connected then
+            return
+        end
+        self._connected = true
+        win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+            for _, entry in pairs(active) do
+                if entry.changed then
+                    entry.changed(input)
+                end
+            end
+        end))
+        win._maid:Add(UserInputService.InputEnded:Connect(function(input)
+            for _, entry in pairs(active) do
+                if entry.ended then
+                    entry.ended(input)
+                end
+            end
+        end))
+    end
+
+    function controller:Begin(owner: any, handlers: any): boolean
+        if owner == nil or type(handlers) ~= "table" then
+            return false
+        end
+        local scroll = handlers.Scroll
+        if scroll == true then
+            scroll = findScroller(owner)
+        elseif scroll == nil and handlers.Origin ~= nil then
+            scroll = findScroller(handlers.Origin)
+        end
+        local previous = active[owner]
+        if previous and previous.locked and previous.scroll then
+            unlockScroll(previous.scroll)
+        end
+        local entry: any = {
+            changed = handlers.Changed,
+            ended = handlers.Ended,
+            scroll = scroll,
+            locked = false,
+        }
+        if scroll then
+            lockScroll(scroll)
+            entry.locked = true
+        end
+        active[owner] = entry
+        self:_connect()
+        return true
+    end
+
+    function controller:End(owner: any): ()
+        local entry = active[owner]
+        if not entry then
+            return
+        end
+        active[owner] = nil
+        if entry.locked and entry.scroll then
+            unlockScroll(entry.scroll)
+            entry.locked = false
+        end
+    end
+
+    function controller:IsActive(owner: any): boolean
+        return active[owner] ~= nil
+    end
+
+    function controller:Count(): number
+        local count = 0
+        for _ in pairs(active) do
+            count += 1
+        end
+        return count
+    end
+
+    function controller:ReleaseAll(): ()
+        for _, entry in pairs(active) do
+            if entry.locked and entry.scroll then
+                unlockScroll(entry.scroll)
+                entry.locked = false
+            end
+        end
+        table.clear(active)
+    end
+
+    return controller
+end
+
 Library.Themes = Themes
 -- Design tokens exposed for developers writing custom controls against the skin.
 Library.Tokens = {

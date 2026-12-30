@@ -103,7 +103,14 @@ function ColumnLayout:_metrics(): (number, number, number, number)
         width = 716
     end
     local inner = width - 36
-    local wanted = inner >= COLUMN_3_MIN_WIDTH and 3 or 2
+    local wanted
+    if inner < COLUMN_1_MAX_WIDTH then
+        wanted = 1
+    elseif inner >= COLUMN_3_MIN_WIDTH then
+        wanted = 3
+    else
+        wanted = 2
+    end
     if wanted ~= self.colCount then
         self:_rebalance(wanted)
     end
@@ -715,7 +722,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         if not layout then
             return
         end
-        local localPos = input.Position - layout.layer.AbsolutePosition - grabOffset
+        local localPos = Vector2.new(input.Position.X, input.Position.Y) - layout.layer.AbsolutePosition - grabOffset
         card.frame.Position = UDim2.fromOffset(localPos.X, localPos.Y)
         layout:ShowIndicator(localPos.X + grabOffset.X, localPos.Y + card.frame.AbsoluteSize.Y / 2)
     end
@@ -777,36 +784,10 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
 
     if card._isUserTab then
         local touchHoldToken = 0
-        header.InputBegan:Connect(function(input)
-            if card._destroyed or card._floating then
-                return
-            end
-            if input.UserInputType == Enum.UserInputType.MouseButton2 then
-                if type(win._showCardContextMenu) == "function" then
-                    win:_showCardContextMenu(card, Vector2.new(input.Position.X, input.Position.Y))
-                end
-                return
-            end
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                pendingPos = Vector2.new(input.Position.X, input.Position.Y)
-                pendingInput = input
-                if input.UserInputType == Enum.UserInputType.Touch then
-                    touchHoldToken += 1
-                    local token = touchHoldToken
-                    task.delay(0.55, function()
-                        if token == touchHoldToken and not card._destroyed and pendingInput == input and not card._dragging then
-                            pendingInput = nil
-                            pendingPos = nil
-                            if type(win._showCardContextMenu) == "function" then
-                                win:_showCardContextMenu(card, Vector2.new(input.Position.X, input.Position.Y))
-                            end
-                        end
-                    end)
-                end
-            end
-        end)
-        win._maid:Add(UserInputService.InputChanged:Connect(function(input)
+
+        local function onCardPointer(input: InputObject)
             if card._destroyed then
+                win._pointer:End(card)
                 return
             end
             if pendingInput ~= nil and pendingPos ~= nil then
@@ -825,32 +806,67 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
                     updateDrag(input)
                 end
             end
-        end))
-        win._maid:Add(UserInputService.InputEnded:Connect(function(input)
-            if card._destroyed then
+        end
+
+        local function onCardPointerEnded(input: InputObject)
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
                 return
             end
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                touchHoldToken += 1
-                pendingPos = nil
-                pendingInput = nil
-                if card._dragging then
-                    dragInput = nil
-                    -- Accept the drop only when the pointer is inside the grid.
-                    local layout = card._layout
-                    if layout then
-                        local rel = input.Position - layout.layer.AbsolutePosition
-                        if rel.X >= 0 and rel.Y >= 0 and rel.X <= layout.layer.AbsoluteSize.X and rel.Y <= math.max(layout.scroll.AbsoluteSize.Y, layout.scroll.CanvasSize.Y.Offset) then
-                            finishDrag()
-                        else
-                            cancelDrag()
-                        end
+            touchHoldToken += 1
+            pendingPos = nil
+            pendingInput = nil
+            if card._destroyed then
+                win._pointer:End(card)
+                return
+            end
+            if card._dragging then
+                dragInput = nil
+                -- Accept the drop only when the pointer is inside the grid.
+                local layout = card._layout
+                if layout then
+                    local rel = Vector2.new(input.Position.X, input.Position.Y) - layout.layer.AbsolutePosition
+                    if rel.X >= 0 and rel.Y >= 0 and rel.X <= layout.layer.AbsoluteSize.X and rel.Y <= math.max(layout.scroll.AbsoluteSize.Y, layout.scroll.CanvasSize.Y.Offset) then
+                        finishDrag()
                     else
                         cancelDrag()
                     end
+                else
+                    cancelDrag()
                 end
             end
-        end))
+            win._pointer:End(card)
+        end
+
+        header.InputBegan:Connect(function(input)
+            if card._destroyed or card._floating then
+                return
+            end
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                if type(win._showCardContextMenu) == "function" then
+                    win:_showCardContextMenu(card, Vector2.new(input.Position.X, input.Position.Y))
+                end
+                return
+            end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                pendingPos = Vector2.new(input.Position.X, input.Position.Y)
+                pendingInput = input
+                win._pointer:Begin(card, { Changed = onCardPointer, Ended = onCardPointerEnded, Origin = header })
+                if input.UserInputType == Enum.UserInputType.Touch then
+                    touchHoldToken += 1
+                    local token = touchHoldToken
+                    task.delay(0.55, function()
+                        if token == touchHoldToken and not card._destroyed and pendingInput == input and not card._dragging then
+                            pendingInput = nil
+                            pendingPos = nil
+                            win._pointer:End(card)
+                            if type(win._showCardContextMenu) == "function" then
+                                win:_showCardContextMenu(card, Vector2.new(input.Position.X, input.Position.Y))
+                            end
+                        end
+                    end)
+                end
+            end
+        end)
     end
 
     frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
@@ -1096,6 +1112,9 @@ function ModuleCard:Destroy(): ()
     end
     self._destroyed = true
     local win = self._win
+    if win._pointer then
+        win._pointer:End(self)
+    end
     if self._panel then
         self._panel:Destroy(true)
         self._panel = nil
@@ -1720,6 +1739,9 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     end
     initW = math.clamp(initW, math.min(FLOAT_MIN_WIDTH, math.max(120, viewport.X - FLOAT_EDGE * 2)), FLOAT_MAX_WIDTH)
 
+    -- Panel-scoped maid: theme bindings on a floating panel die with the panel,
+    -- not with the window, so pop-out/dock cycles leave no tasks in win._maid.
+    local panelMaid = Maid.new()
     local panel = win:_new("Frame", {
         Name = "Float_" .. card.ID,
         Size = UDim2.fromOffset(initW, 120),
@@ -1731,15 +1753,15 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         Visible = true,
     }, win._floatLayer)
     win:_corner(panel, R_CARD)
-    win:_bind(panel, "BackgroundColor3", "Surface")
-    win:_bind(panel, "BackgroundTransparency", "WindowTransparency")
+    Library:_bindTheme(panel, "BackgroundColor3", "Surface", panelMaid)
+    Library:_bindTheme(panel, "BackgroundTransparency", "WindowTransparency", panelMaid)
     local stroke = win:_new("UIStroke", {
         Thickness = 1,
         Color = theme.Stroke,
         Transparency = 0.82,
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     }, panel)
-    win:_bind(stroke, "Color", "Stroke")
+    Library:_bindTheme(stroke, "Color", "Stroke", panelMaid)
 
     local header = win:_new("Frame", {
         Name = "Header",
@@ -1763,7 +1785,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = z + 2,
     }, header)
-    win:_bind(titleLabel, "TextColor3", "Text")
+    Library:_bindTheme(titleLabel, "TextColor3", "Text", panelMaid)
 
     local hairline = win:_new("Frame", {
         Position = UDim2.new(0, 10, 0, FLOAT_HEADER_HEIGHT - 1),
@@ -1773,7 +1795,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         BorderSizePixel = 0,
         ZIndex = z + 2,
     }, header)
-    win:_bind(hairline, "BackgroundColor3", "Stroke")
+    Library:_bindTheme(hairline, "BackgroundColor3", "Stroke", panelMaid)
 
     local dockBtn = win:_new("TextButton", {
         Position = UDim2.new(1, -32, 0, 5),
@@ -1851,6 +1873,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         _posTween = nil,
         _sizeTween = nil,
         _destroyed = false,
+        _maid = panelMaid,
     }, FloatingPanel)
 
     -- Position: stored config wins, else a cascaded spot near the top-right.
@@ -1879,16 +1902,17 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     TweenService:Create(scale, TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 
     -- Any press raises the panel in the float layer stack.
-    panel.InputBegan:Connect(function(input)
+    self._maid:Add(panel.InputBegan:Connect(function(input)
         if self._destroyed then
             return
         end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             self:Focus()
         end
-    end)
+    end))
 
-    -- Drag by header ---------------------------------------------------------------
+    -- Drag by header; resize by grip. Both ride the window pointer controller
+    -- (Stage 5A) and only hold a slot while the pointer is down.
     local dragging = false
     local dragStartPos = Vector2.new(0, 0)
     local dragStartPanel = Vector2.new(0, 0)
@@ -1900,41 +1924,10 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or viewport
     end
 
-    header.InputBegan:Connect(function(input)
+    local function onPanelPointer(input: InputObject)
         if self._destroyed then
-            return
-        end
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if self._posTween then
-                pcall(function() self._posTween:Cancel() end)
-                self._posTween = nil
-            end
-            dragging = true
-            self:Focus()
-            dragStartPos = Vector2.new(input.Position.X, input.Position.Y)
-            dragStartPanel = Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset)
-            refreshViewport()
-        end
-    end)
-
-    grip.InputBegan:Connect(function(input)
-        if self._destroyed then
-            return
-        end
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            resizing = true
-            self:Focus()
-            resizeStartPos = Vector2.new(input.Position.X, input.Position.Y)
-            resizeStartW = self._width
-            refreshViewport()
-        end
-    end)
-
-    win._maid:Add(UserInputService.InputChanged:Connect(function(input)
-        if self._destroyed then
-            return
-        end
-        if not dragging and not resizing then
+            win._pointer:End(self)
+            win._pointer:End(grip)
             return
         end
         if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
@@ -1955,13 +1948,15 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
                 self:_syncSize(false)
             end
         end
-    end))
+    end
 
-    win._maid:Add(UserInputService.InputEnded:Connect(function(input)
-        if self._destroyed then
+    local function onPanelPointerEnded(input: InputObject)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
             return
         end
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+        if self._destroyed then
+            win._pointer:End(self)
+            win._pointer:End(grip)
             return
         end
         if dragging then
@@ -1978,15 +1973,51 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
             end
             win._floatingPos[card.ID] = { X = tx, Y = ty, W = self._width }
             win:_notifyChanged()
+            win._pointer:End(self)
         end
         if resizing then
             resizing = false
             win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset, W = self._width }
             win:_notifyChanged()
+            win._pointer:End(grip)
+        end
+    end
+
+    self._maid:Add(header.InputBegan:Connect(function(input)
+        if self._destroyed then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if self._posTween then
+                pcall(function() self._posTween:Cancel() end)
+                self._posTween = nil
+            end
+            dragging = true
+            self:Focus()
+            dragStartPos = Vector2.new(input.Position.X, input.Position.Y)
+            dragStartPanel = Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset)
+            refreshViewport()
+            win._pointer:Begin(self, { Changed = onPanelPointer, Ended = onPanelPointerEnded, Origin = header })
         end
     end))
 
-    win._maid:Add(dockBtn.MouseButton1Click:Connect(function()
+    self._maid:Add(grip.InputBegan:Connect(function(input)
+        if self._destroyed then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            resizing = true
+            self:Focus()
+            resizeStartPos = Vector2.new(input.Position.X, input.Position.Y)
+            resizeStartW = self._width
+            refreshViewport()
+            win._pointer:Begin(grip, { Changed = onPanelPointer, Ended = onPanelPointerEnded, Origin = grip })
+        end
+    end))
+
+    -- Panel-scoped connection: lives and dies with the panel, not the window,
+    -- so pop-out/dock cycles never accumulate listeners in win._maid.
+    self._maid:Add(dockBtn.MouseButton1Click:Connect(function()
         if self._destroyed then
             return
         end
@@ -2279,6 +2310,12 @@ function FloatingPanel:Destroy(silent: boolean?): ()
         return
     end
     self._destroyed = true
+    if win and win._pointer then
+        win._pointer:End(self)
+        if self._grip then
+            win._pointer:End(self._grip)
+        end
+    end
     if self._posTween then
         pcall(function() self._posTween:Cancel() end)
         self._posTween = nil
@@ -2286,6 +2323,10 @@ function FloatingPanel:Destroy(silent: boolean?): ()
     if self._sizeTween then
         pcall(function() self._sizeTween:Cancel() end)
         self._sizeTween = nil
+    end
+    if self._maid then
+        self._maid:Destroy()
+        self._maid = nil
     end
     if card and win._panels[card.ID] == self then
         win._panels[card.ID] = nil

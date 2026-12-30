@@ -90,43 +90,7 @@
     --==================================================================
     local dragState = { active = false, start = Vector2.zero, origin = Vector2.zero }
 
-    local function beginDrag(input: InputObject)
-        if win.State ~= "regular" or not root.Visible then
-            return
-        end
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-        dragState.active = true
-        local abs = root.AbsolutePosition
-        dragState.start = Vector2.new(abs.X, abs.Y)
-        dragState.origin = Vector2.new(input.Position.X, input.Position.Y)
-        root.Position = UDim2.fromOffset(abs.X, abs.Y)
-    end
-
-    local function bindDrag(handle: Frame)
-        winMaid:Add(handle.InputBegan:Connect(beginDrag))
-    end
-
-    local tbDrag = win:_new("Frame", {
-        Position = UDim2.fromOffset(0, 0),
-        Size = UDim2.fromOffset(300, TOPBAR_HEIGHT),
-        BackgroundTransparency = 1,
-        Active = true,
-        ZIndex = 7,
-    }, topbar)
-    bindDrag(tbDrag)
-
-    local sbDrag = win:_new("Frame", {
-        -- Header-height only; any taller and it swallows clicks on the first tab.
-        Size = UDim2.new(1, 0, 1, 0),
-        BackgroundTransparency = 1,
-        Active = true,
-        ZIndex = 7,
-    }, sbHeader)
-    bindDrag(sbDrag)
-
-    winMaid:Add(UserInputService.InputChanged:Connect(function(input)
+    local function onWindowDrag(input: InputObject)
         if not dragState.active then
             return
         end
@@ -139,18 +103,62 @@
         end
         local dx = (input.Position.X - dragState.origin.X) / scale
         local dy = (input.Position.Y - dragState.origin.Y) / scale
-        local w = math.max(root.AbsoluteSize.X, WINDOW_MIN_WIDTH)
-        local h = math.max(root.AbsoluteSize.Y, WINDOW_MIN_HEIGHT)
+        local w = math.max(root.AbsoluteSize.X, 120)
         local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1920, 1080)
-        local newX = math.clamp(dragState.start.X + dx, -w + 80, vp.X - 80)
+        local newX = math.clamp(dragState.start.X + dx, -w + 80, math.max(-w + 80, vp.X - 80))
         local newY = math.clamp(dragState.start.Y + dy, 0, math.max(0, vp.Y - 44))
         root.Position = UDim2.fromOffset(newX, newY)
-    end))
-    winMaid:Add(UserInputService.InputEnded:Connect(function(input)
+    end
+
+    local function onWindowDragEnded(input: InputObject, handle: Frame)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragState.active = false
+            win._pointer:End(handle)
         end
-    end))
+    end
+
+    local function bindDrag(handle: Frame)
+        winMaid:Add(handle.InputBegan:Connect(function(input)
+            if win.State ~= "regular" or not root.Visible then
+                return
+            end
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+            dragState.active = true
+            local abs = root.AbsolutePosition
+            dragState.start = Vector2.new(abs.X, abs.Y)
+            dragState.origin = Vector2.new(input.Position.X, input.Position.Y)
+            root.Position = UDim2.fromOffset(abs.X, abs.Y)
+            win._pointer:Begin(handle, {
+                Changed = onWindowDrag,
+                Ended = function(ipt: InputObject)
+                    onWindowDragEnded(ipt, handle)
+                end,
+                Scroll = false,
+            })
+        end))
+    end
+
+    local tbDrag = win:_new("Frame", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.fromOffset(300, TOPBAR_HEIGHT),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 7,
+    }, topbar)
+    bindDrag(tbDrag)
+    win._tbDrag = tbDrag
+
+    local sbDrag = win:_new("Frame", {
+        -- Header-height only; any taller and it swallows clicks on the first tab.
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 7,
+    }, sbHeader)
+    bindDrag(sbDrag)
+    win._sbDrag = sbDrag
 
     --==================================================================
     -- Global UI toggle keybind

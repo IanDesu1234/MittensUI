@@ -364,6 +364,7 @@ function Elements.RangeSlider(win, tab, opts: any)
         Name = title,
         Flag = flag,
         Callback = opts.Callback,
+        _hit = hit,
         _titleLabel = nameLabel,
         Set = function(self, a: any, b: any)
             if self._destroyed then
@@ -409,6 +410,34 @@ function Elements.RangeSlider(win, tab, opts: any)
         hovered = false
         paintHover()
     end))
+    local function onRangePointer(input: any)
+        if el._destroyed then
+            win._pointer:End(el)
+            return
+        end
+        if dragging == nil then
+            return
+        end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        updateFromPointer(input, dragging)
+    end
+
+    local function onRangePointerEnded(input: any)
+        if dragging == nil then
+            return
+        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = nil
+            paint(false)
+            if not el.Disabled and flag ~= nil then
+                win:_notifyChanged()
+            end
+            win._pointer:End(el)
+        end
+    end
+
     win._maid:Add(hit.InputBegan:Connect(function(input: any)
         if el._destroyed or el.Disabled then
             return
@@ -432,27 +461,7 @@ function Elements.RangeSlider(win, tab, opts: any)
         dragging = pick
         paint(false)
         updateFromPointer(input, pick)
-    end))
-    win._maid:Add(UserInputService.InputChanged:Connect(function(input: any)
-        if dragging == nil or el._destroyed then
-            return
-        end
-        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-        updateFromPointer(input, dragging)
-    end))
-    win._maid:Add(UserInputService.InputEnded:Connect(function(input: any)
-        if dragging == nil then
-            return
-        end
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = nil
-            paint(false)
-            if not el.Disabled and flag ~= nil then
-                win:_notifyChanged()
-            end
-        end
+        win._pointer:Begin(el, { Changed = onRangePointer, Ended = onRangePointerEnded, Origin = hit })
     end))
 
     initElement(el, win, tab, true, opts)
