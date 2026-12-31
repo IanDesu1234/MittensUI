@@ -1,61 +1,11 @@
+    -- Loading + optional access stage run through the loading controller built
+    -- with the card in 05a. startLoading is called once (no key gate, gate
+    -- skipped/warned, or key accepted) and guards against duplicate starts.
     local function startLoading()
-        if win.Destroyed then
+        if win.Destroyed or loadingController == nil then
             return
         end
-        win._sequence = "loading"
-        loadingGroup.GroupTransparency = 0
-        loadCardScale.Scale = 0.96
-        loadFill.Size = UDim2.new(0, 0, 1, 0)
-        loading.Visible = true
-
-        task.defer(function()
-            if win.Destroyed then
-                return
-            end
-            local popIn = TweenService:Create(
-                loadCardScale,
-                TweenInfo.new(MOTION.Show, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                { Scale = 1 }
-            )
-            local barTween = TweenService:Create(
-                loadFill,
-                TweenInfo.new(1.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-                { Size = UDim2.new(1, 0, 1, 0) }
-            )
-            winMaid:Add(popIn)
-            winMaid:Add(barTween)
-            popIn:Play()
-            barTween:Play()
-            task.delay(1.45, function()
-                if win.Destroyed then
-                    return
-                end
-                local fadeGroup = TweenService:Create(
-                    loadingGroup,
-                    TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                    { GroupTransparency = 1 }
-                )
-                winMaid:Add(fadeGroup)
-                fadeGroup:Play()
-                task.delay(0.36, function()
-                    if win.Destroyed then
-                        return
-                    end
-                    loading.Visible = false
-                    win.State = "regular"
-                    root.Visible = true
-                    local popTween = TweenService:Create(
-                        win._rootScale,
-                        TweenInfo.new(MOTION.Show, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                        { Scale = 1 }
-                    )
-                    winMaid:Add(popTween)
-                    popTween:Play()
-                    win._sequence = "ready"
-                    win:_maybeShowDiscord()
-                end)
-            end)
-        end)
+        loadingController:Start()
     end
 
     local keySettings: KeySettings = type(options.KeySettings) == "table" and options.KeySettings or {}

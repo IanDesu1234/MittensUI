@@ -1655,6 +1655,25 @@ function Library:_destroyWindow(win: any)
     win.Destroyed = true
     win._destroyed = true
     win._sequence = "destroyed"
+    -- Stop the loading controller before its frame goes away: pending stage
+    -- timers and provider callbacks check the token / Destroyed flag and bail.
+    local loadingController = win._loadingController
+    if type(loadingController) == "table" then
+        loadingController.state = "done"
+        loadingController.completed = true
+        loadingController.token = (tonumber(loadingController.token) or 0) + 1
+        loadingController.finishing = nil
+        for _, key in ipairs({ "slideTween", "progressTween", "fadeTween" }) do
+            local tween = loadingController[key]
+            loadingController[key] = nil
+            if tween then
+                pcall(function()
+                    tween:Cancel()
+                end)
+            end
+        end
+    end
+    win._loadingController = nil
     win._openDropdown = nil
     win._capturingKeybind = nil
     win._keybindHovered = nil

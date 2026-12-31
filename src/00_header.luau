@@ -30,6 +30,11 @@
       Window.ThemeEditor                   -> live theme editor state
       Element:GetValue / SetValue / SetVisible / SetDisabled / SetDescription
               / OnChanged / Destroy        -> uniform element surface (Stage 3)
+      Window:SetLoadingStatus(status, opts) / SetLoadingProgress(0..1 | nil)
+      Window:GetLoadingState() / GetAccessState() / CompleteLoading()
+      Window:FailLoading(message, opts) / RetryLoading()
+      Window options: LoadingTitle, LoadingSubtitle, AccessConfig = { Enabled = false, Provider = nil }
+        (access verification is opt-in and disabled by default; no backend ships here)
 
     Architecture:
       ModuleCard      self-contained card: header (title, collapse, star, pop-out)

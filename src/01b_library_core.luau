@@ -124,6 +124,9 @@ end
 local Library = {
     Flags = {},
     Themes = Themes,
+    -- Optional future access-verification hook. Disabled by default: every user
+    -- loads normally. A future integration sets Enabled = true and Provider.
+    AccessConfig = { Enabled = false, Provider = nil },
     Assets = {},
     AssetOverrides = {},
     AssetFolder = nil,
