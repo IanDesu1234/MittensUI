@@ -17161,7 +17161,6 @@ function MittensLoading.applyTone(ui: any, theme: any)
     local colors = ColorSequence.new(base, alt)
     ui.TileGradient.Color = colors
     ui.FillGradient.Color = colors
-    ui.Glow.BackgroundColor3 = base
     ui.Hairline.BackgroundColor3 = base
     ui.Status.TextColor3 = statusColor
 end
@@ -17182,11 +17181,12 @@ function MittensLoading.buildCard(win: any, lib: any, gui: Instance, opts: any?)
         ZIndex = 90,
     }, gui)
 
-    local loadingGroup = win:_new("CanvasGroup", {
+    -- Plain transparent Frame, not a CanvasGroup: CanvasGroup rasterises at the
+    -- scaled resolution and smears text when the card pop-in/fit scale is active.
+    local loadingLayer = win:_new("Frame", {
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        GroupTransparency = 0,
         ZIndex = 91,
     }, loading)
 
@@ -17199,21 +17199,24 @@ function MittensLoading.buildCard(win: any, lib: any, gui: Instance, opts: any?)
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ZIndex = 91,
-    }, loadingGroup)
+    }, loadingLayer)
     local stageScale = win:_new("UIScale", { Scale = 1 }, stage)
 
+    -- Drop shadow matches the main window shell: 6px drop, radius 12, .72 alpha.
     local loadShadow = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, 6),
         Size = UDim2.fromScale(1, 1),
         BackgroundColor3 = theme.Shadow,
-        BackgroundTransparency = 0.55,
+        BackgroundTransparency = 0.72,
         BorderSizePixel = 0,
         ZIndex = 91,
     }, stage)
-    win:_corner(loadShadow, R_PANEL)
+    win:_corner(loadShadow, R_WINDOW)
     win:_bind(loadShadow, "BackgroundColor3", "Shadow")
 
+    -- Card shell mirrors the main panel: radius 12, 45deg BackgroundAlt ->
+    -- Background gradient, WindowTransparency, and the same 1px theme stroke.
     local loadCard = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
@@ -17222,34 +17225,18 @@ function MittensLoading.buildCard(win: any, lib: any, gui: Instance, opts: any?)
         BorderSizePixel = 0,
         ZIndex = 92,
     }, stage)
-    win:_corner(loadCard, R_PANEL)
-    win:_stroke(loadCard, 1)
+    win:_corner(loadCard, R_WINDOW)
+    local loadCardStroke = win:_stroke(loadCard, 1.5)
+    win:_bind(loadCard, "BackgroundTransparency", "WindowTransparency")
     local loadCardScale = win:_new("UIScale", { Scale = 1 }, loadCard)
     local cardGradient = win:_new("UIGradient", {
-        Rotation = 90,
+        Rotation = 45,
         Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, theme.Elevated),
-            ColorSequenceKeypoint.new(1, theme.Surface),
+            ColorSequenceKeypoint.new(0, theme.BackgroundAlt or theme.Background),
+            ColorSequenceKeypoint.new(0.55, theme.Background),
+            ColorSequenceKeypoint.new(1, theme.Background),
         }),
     }, loadCard)
-
-    -- Soft accent halo behind the logo tile; transparency-only gradient.
-    local loadGlow = win:_new("Frame", {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0, 64),
-        Size = UDim2.fromOffset(140, 140),
-        BackgroundColor3 = theme.Accent,
-        BorderSizePixel = 0,
-        ZIndex = 92,
-    }, loadCard)
-    win:_new("UICorner", { CornerRadius = UDim.new(1, 0) }, loadGlow)
-    win:_new("UIGradient", {
-        Rotation = 90,
-        Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.84),
-            NumberSequenceKeypoint.new(1, 1),
-        }),
-    }, loadGlow)
 
     local loadIconBox = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -17260,7 +17247,7 @@ function MittensLoading.buildCard(win: any, lib: any, gui: Instance, opts: any?)
         ZIndex = 93,
     }, loadCard)
     win:_corner(loadIconBox, 16)
-    win:_stroke(loadIconBox, 1)
+    local loadTileStroke = win:_stroke(loadIconBox, 1)
     local tileGradient = win:_new("UIGradient", {
         Rotation = 45,
         Color = ColorSequence.new(theme.Accent, theme.AccentAlt),
@@ -17402,16 +17389,96 @@ function MittensLoading.buildCard(win: any, lib: any, gui: Instance, opts: any?)
     win:_bind(loadRetry, "BackgroundColor3", "Accent")
     win:_bind(loadRetry, "TextColor3", "OnAccent")
 
+    -- Fade driver: a parented NumberValue tweened 0 -> 1, applied by hand to
+    -- every surface so the card dissolves without a CanvasGroup raster pass.
+    local fadeDriver = win:_new("NumberValue", {
+        Value = 0,
+        Name = "LoadingFade",
+    }, loadCard)
+
+    local fadeBases: any = nil
+    local function captureFadeBases()
+        fadeBases = {
+            card = loadCard.BackgroundTransparency,
+            cardStroke = loadCardStroke.Transparency,
+            shadow = loadShadow.BackgroundTransparency,
+            tile = loadIconBox.BackgroundTransparency,
+            tileStroke = loadTileStroke.Transparency,
+            hairline = hairline.BackgroundTransparency,
+            title = loadTitle.TextTransparency,
+            status = loadSub.TextTransparency,
+            caption = loadCaption.TextTransparency,
+            track = loadTrack.BackgroundTransparency,
+            fill = loadFill.BackgroundTransparency,
+            percent = loadPercent.TextTransparency,
+            retryBg = loadRetry.BackgroundTransparency,
+            retryText = loadRetry.TextTransparency,
+        }
+        if typeof(loadLogo) == "Instance" then
+            if loadLogo:IsA("TextLabel") then
+                fadeBases.logo = loadLogo.TextTransparency
+            elseif loadLogo:IsA("ImageLabel") then
+                fadeBases.logo = loadLogo.ImageTransparency
+            end
+        end
+    end
+    local function applyFade(alpha: number)
+        alpha = math.clamp(alpha, 0, 1)
+        if not fadeBases then
+            captureFadeBases()
+        end
+        local function lerp(base: number): number
+            return math.clamp(base + (1 - base) * alpha, 0, 1)
+        end
+        local b = fadeBases
+        loadCard.BackgroundTransparency = lerp(b.card)
+        loadCardStroke.Transparency = lerp(b.cardStroke)
+        loadShadow.BackgroundTransparency = lerp(b.shadow)
+        loadIconBox.BackgroundTransparency = lerp(b.tile)
+        loadTileStroke.Transparency = lerp(b.tileStroke)
+        hairline.BackgroundTransparency = lerp(b.hairline)
+        loadTitle.TextTransparency = lerp(b.title)
+        loadSub.TextTransparency = lerp(b.status)
+        loadCaption.TextTransparency = lerp(b.caption)
+        loadTrack.BackgroundTransparency = lerp(b.track)
+        loadFill.BackgroundTransparency = lerp(b.fill)
+        loadPercent.TextTransparency = lerp(b.percent)
+        loadRetry.BackgroundTransparency = lerp(b.retryBg)
+        loadRetry.TextTransparency = lerp(b.retryText)
+        if b.logo ~= nil and typeof(loadLogo) == "Instance" then
+            if loadLogo:IsA("TextLabel") then
+                loadLogo.TextTransparency = lerp(b.logo)
+            elseif loadLogo:IsA("ImageLabel") then
+                loadLogo.ImageTransparency = lerp(b.logo)
+            end
+        end
+    end
+    local function restoreFade()
+        if fadeBases ~= nil then
+            applyFade(0)
+            fadeBases = nil
+        end
+    end
+    fadeDriver:GetPropertyChangedSignal("Value"):Connect(function()
+        applyFade(fadeDriver.Value)
+    end)
+
     local ui: any = {
         Frame = loading,
-        Group = loadingGroup,
+        Layer = loadingLayer,
         Stage = stage,
         StageScale = stageScale,
         Shadow = loadShadow,
         Card = loadCard,
+        CardStroke = loadCardStroke,
         CardScale = loadCardScale,
         CardGradient = cardGradient,
-        Glow = loadGlow,
+        FadeDriver = fadeDriver,
+        CaptureFade = function()
+            captureFadeBases()
+        end,
+        ApplyFade = applyFade,
+        RestoreFade = restoreFade,
         Tile = loadIconBox,
         TileGradient = tileGradient,
         Logo = loadLogo,
@@ -17451,14 +17518,28 @@ function MittensLoading.buildCard(win: any, lib: any, gui: Instance, opts: any?)
         end))
     end
 
-    win:_listen(function(t)
-        ui.CardGradient.Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, t.Elevated),
-            ColorSequenceKeypoint.new(1, t.Surface),
+    -- Same repaint contract as the main panel: 45deg BackgroundAlt -> Background
+    -- gradient (or flat Background when Gradient is off) plus tone palette.
+    local function paintCard()
+        local t = lib._theme
+        local gradientOn = t.Gradient ~= false
+        cardGradient.Enabled = gradientOn
+        cardGradient.Rotation = tonumber(t.GradientRotation) or 45
+        loadCard.BackgroundColor3 = gradientOn and Color3.new(1, 1, 1) or t.Background
+        cardGradient.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, t.BackgroundAlt or t.Background),
+            ColorSequenceKeypoint.new(0.55, t.Background),
+            ColorSequenceKeypoint.new(1, t.Background),
         })
+        local light = (t.Background.R * 0.299 + t.Background.G * 0.587 + t.Background.B * 0.114) > 0.6
+        loadShadow.BackgroundTransparency = light and 0.86 or 0.72
+        -- One step stronger than the window chrome so the compact card reads as
+        -- a bordered panel, not a floating blob, on bright game backdrops.
+        loadCardStroke.Transparency = math.clamp((tonumber(t.StrokeTransparency) or 0.55) - 0.25, 0.15, 1)
         MittensLoading.applyTone(ui, t)
-    end)
-    MittensLoading.applyTone(ui, theme)
+    end
+    win:_listen(paintCard)
+    paintCard()
 
     return ui
 end
@@ -17655,6 +17736,9 @@ function LoadingController:_cancelFade()
             tween:Cancel()
         end)
     end
+    if self.ui and self.ui.RestoreFade then
+        self.ui.RestoreFade()
+    end
 end
 
 function LoadingController:_cancelProgressTween()
@@ -17696,7 +17780,7 @@ function LoadingController:_presentCard()
     self:_cancelFade()
     local wasVisible = ui.Frame.Visible == true
     if not wasVisible then
-        ui.Group.GroupTransparency = 0
+        ui.RestoreFade()
         ui.CardScale.Scale = 0.94
         ui.Fill.Size = UDim2.new(0, 0, 1, 0)
         ui.Fill.Position = UDim2.new(0, 0, 0, 0)
@@ -17983,10 +18067,12 @@ function LoadingController:_finish(token: number)
     end
     self.finishing = token
     local ui = self.ui
+    ui.CaptureFade()
+    ui.FadeDriver.Value = 0
     local fade = TweenService:Create(
-        ui.Group,
+        ui.FadeDriver,
         TweenInfo.new(LOADING_TIMING.Fade, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-        { GroupTransparency = 1 }
+        { Value = 1 }
     )
     if self.win._maid then
         self.win._maid:Add(fade)
@@ -18002,7 +18088,8 @@ function LoadingController:_finish(token: number)
         end
         self.finishing = nil
         ui.Frame.Visible = false
-        ui.Group.GroupTransparency = 0
+        ui.RestoreFade()
+        ui.FadeDriver.Value = 0
         self.completed = true
         self.barMode = "hidden"
         self.progress = nil
@@ -18138,7 +18225,7 @@ function LoadingController:Fail(message: any, options: any?)
     local title = type(options.Title) == "string" and options.Title ~= "" and options.Title or LOADING_TEXT.ErrorTitle
     local ui = self.ui
     ui.Frame.Visible = true
-    ui.Group.GroupTransparency = 0
+    ui.RestoreFade()
     ui.CardScale.Scale = 1
     self:_setTone("error")
     self:_setTexts(title, self.error)
