@@ -6472,11 +6472,70 @@ end
 -- Tab construction — sidebar entry, sub-tab strip, page holder
 --==================================================================================
 
+-- Sidebar tabs created without an explicit icon (for example Rayfield-style
+-- CreateTab("Pets")) get a readable default instead of the generic circle.
+local TAB_ICON_FALLBACKS: { [string]: string } = {
+    main = "home",
+    home = "home",
+    dashboard = "home",
+    shops = "circle-dollar-sign",
+    shop = "circle-dollar-sign",
+    store = "circle-dollar-sign",
+    pets = "cat",
+    pet = "cat",
+    eggs = "egg",
+    egg = "egg",
+    automation = "bot",
+    auto = "bot",
+    farm = "bot",
+    loadouts = "save",
+    loadout = "save",
+    plants = "leaf",
+    plant = "leaf",
+    garden = "leaf",
+    inventory = "box",
+    items = "box",
+    event = "gift",
+    events = "gift",
+    trader = "handshake",
+    trade = "handshake",
+    trading = "handshake",
+    shaders = "sparkles",
+    shader = "sparkles",
+    visuals = "sparkles",
+    misc = "code",
+    miscellaneous = "code",
+    other = "code",
+    settings = "settings",
+    config = "settings",
+    favorites = "star",
+}
+
+local function resolveTabIcon(name: string, icon: any?): any
+    if type(icon) == "string" and icon ~= "" then
+        return icon
+    end
+    if icon ~= nil and type(icon) ~= "string" then
+        return icon
+    end
+    local key = tostring(name or ""):lower():match("^%s*(.-)%s*$") or ""
+    if TAB_ICON_FALLBACKS[key] then
+        return TAB_ICON_FALLBACKS[key]
+    end
+    for token, mapped in pairs(TAB_ICON_FALLBACKS) do
+        if #token >= 4 and key:find(token, 1, true) then
+            return mapped
+        end
+    end
+    return "circle"
+end
+
 createTab = function(win: any, name: string, icon: any, opts: any?): any
     opts = opts or {}
     local lib = Library
     local theme = lib._theme
     local isUser = opts.UserTab ~= false
+    local resolvedIcon = resolveTabIcon(name, icon)
 
     local page = win:_new("Frame", {
         Name = "Tab_" .. slugify(name),
@@ -6531,7 +6590,7 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
     local tab: any = setmetatable({
         ID = uniqueName(slugify(name), win._ids),
         Name = name,
-        Icon = icon,
+        Icon = resolvedIcon,
         _win = win,
         _isUserTab = isUser,
         _page = page,
@@ -6565,7 +6624,7 @@ createTab = function(win: any, name: string, icon: any, opts: any?): any
     tab._section = win._currentSection
 
     local iconSize = 15
-    local iconObj, iconIsText = createIcon(win, btn, icon or "circle", iconSize, {
+    local iconObj, iconIsText = createIcon(win, btn, resolvedIcon, iconSize, {
         Position = UDim2.fromOffset(12, 7.5),
         AnchorPoint = Vector2.new(0, 0),
         ZIndex = 5,
