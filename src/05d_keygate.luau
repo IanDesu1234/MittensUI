@@ -3,39 +3,39 @@
             return
         end
         win._sequence = "loading"
-        loading.Visible = true
-        loading.BackgroundTransparency = 0
         loadingGroup.GroupTransparency = 0
+        loadCardScale.Scale = 0.96
         loadFill.Size = UDim2.new(0, 0, 1, 0)
+        loading.Visible = true
 
         task.defer(function()
             if win.Destroyed then
                 return
             end
+            local popIn = TweenService:Create(
+                loadCardScale,
+                TweenInfo.new(MOTION.Show, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Scale = 1 }
+            )
             local barTween = TweenService:Create(
                 loadFill,
                 TweenInfo.new(1.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
                 { Size = UDim2.new(1, 0, 1, 0) }
             )
+            winMaid:Add(popIn)
             winMaid:Add(barTween)
+            popIn:Play()
             barTween:Play()
             task.delay(1.45, function()
                 if win.Destroyed then
                     return
                 end
-                local fadeBg = TweenService:Create(
-                    loading,
-                    TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                    { BackgroundTransparency = 1 }
-                )
                 local fadeGroup = TweenService:Create(
                     loadingGroup,
                     TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
                     { GroupTransparency = 1 }
                 )
-                winMaid:Add(fadeBg)
                 winMaid:Add(fadeGroup)
-                fadeBg:Play()
                 fadeGroup:Play()
                 task.delay(0.36, function()
                     if win.Destroyed then
@@ -60,12 +60,13 @@
 
     local keySettings: KeySettings = type(options.KeySettings) == "table" and options.KeySettings or {}
 
-    local function buildKeyOverlay(): Frame
-        local overlay = win:_new("Frame", {
+    local function buildKeyOverlay(): CanvasGroup
+        -- Transparent input blocker only; the visible UI is the centred card.
+        local overlay = win:_new("CanvasGroup", {
             Size = UDim2.fromScale(1, 1),
-            BackgroundColor3 = Color3.new(0, 0, 0),
-            BackgroundTransparency = 0.45,
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
+            GroupTransparency = 0,
             Active = true,
             ZIndex = 200,
         }, gui)
@@ -76,11 +77,11 @@
             Position = UDim2.new(0.5, 0, 0.5, 5),
             Size = UDim2.fromOffset(380, 304),
             BackgroundColor3 = theme.Shadow,
-            BackgroundTransparency = 0.6,
+            BackgroundTransparency = 0.55,
             BorderSizePixel = 0,
             ZIndex = 200,
         }, overlay)
-        win:_corner(cardShadow, R_SHEET)
+        win:_corner(cardShadow, R_PANEL)
         win:_bind(cardShadow, "BackgroundColor3", "Shadow")
 
         local card = win:_new("Frame", {
@@ -389,13 +390,28 @@
                 finishKeyStage()
             else
                 local overlay = buildKeyOverlay()
+                local submitting = false
+
+                local function focusKeyBox()
+                    if win._keyBox and win._keyBox.Parent then
+                        pcall(function()
+                            win._keyBox:CaptureFocus()
+                        end)
+                    end
+                end
 
                 local function submit()
+                    if submitting then
+                        return
+                    end
                     local entered = tostring(win._keyBox.Text or ""):match("^%s*(.-)%s*$") or ""
                     if entered == "" then
                         win._keySetFeedback("Enter a key first.", true)
+                        focusKeyBox()
                         return
                     end
+                    submitting = true
+                    win._keySetFeedback("Checking key...", false)
                     if not next(validKeys) and remoteConfigured and not fetchedRemote then
                         pcall(fetchSiteKeys)
                     end
@@ -408,8 +424,9 @@
                             local fade = TweenService:Create(
                                 overlay,
                                 TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                                { BackgroundTransparency = 1 }
+                                { GroupTransparency = 1 }
                             )
+                            winMaid:Add(fade)
                             fade:Play()
                         end
                         task.delay(0.22, function()
@@ -420,11 +437,13 @@
                             finishKeyStage()
                         end)
                     else
+                        submitting = false
                         if remoteConfigured and not fetchedRemote then
                             win._keySetFeedback("Could not fetch remote keys — check your connection.", true)
                         else
                             win._keySetFeedback("Invalid key — try again.", true)
                         end
+                        focusKeyBox()
                     end
                 end
 

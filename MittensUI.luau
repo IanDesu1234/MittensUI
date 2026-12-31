@@ -17322,63 +17322,65 @@ function Library:CreateWindow(options: WindowOptions?)
     local startX = math.max(0, math.floor((viewport.X - startW) / 2))
     local startY = math.max(0, math.floor((viewport.Y - startH) / 2))
 
+    -- Loading is a compact centred card, not a fullscreen sheet.
     local loading = win:_new("Frame", {
         Size = UDim2.fromScale(1, 1),
-        BackgroundColor3 = theme.Background,
-        BackgroundTransparency = 0,
+        BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Visible = false,
-        Active = true,
-        ZIndex = 100,
+        Active = false,
+        ZIndex = 90,
     }, gui)
     win._loadingFrame = loading
-    win:_bind(loading, "BackgroundColor3", "Background")
 
     local loadingGroup = win:_new("CanvasGroup", {
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         GroupTransparency = 0,
-        ZIndex = 101,
+        ZIndex = 91,
     }, loading)
+
+    local loadShadow = win:_new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 5),
+        Size = UDim2.fromOffset(340, 208),
+        BackgroundColor3 = theme.Shadow,
+        BackgroundTransparency = 0.55,
+        BorderSizePixel = 0,
+        ZIndex = 91,
+    }, loadingGroup)
+    win:_corner(loadShadow, R_PANEL)
+    win:_bind(loadShadow, "BackgroundColor3", "Shadow")
 
     local loadCard = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(360, 240),
+        Size = UDim2.fromOffset(340, 208),
         BackgroundColor3 = theme.Elevated,
         BorderSizePixel = 0,
-        ZIndex = 102,
+        ZIndex = 92,
     }, loadingGroup)
-    win:_corner(loadCard, R_SHEET)
+    win:_corner(loadCard, R_PANEL)
     win:_stroke(loadCard, 1)
     win:_bind(loadCard, "BackgroundColor3", "Elevated")
-    local loadShadow = win:_new("Frame", {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0.5, 5),
-        Size = UDim2.fromOffset(360, 240),
-        BackgroundColor3 = theme.Shadow,
-        BackgroundTransparency = 0.6,
-        BorderSizePixel = 0,
-        ZIndex = 101,
-    }, loadingGroup)
-    win:_corner(loadShadow, R_SHEET)
-    win:_bind(loadShadow, "BackgroundColor3", "Shadow")
+    local loadCardScale = win:_new("UIScale", { Scale = 1 }, loadCard)
+
     local loadIconBox = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0, 24),
-        Size = UDim2.fromOffset(60, 60),
+        Position = UDim2.new(0.5, 0, 0, 40),
+        Size = UDim2.fromOffset(56, 56),
         BackgroundColor3 = theme.Interactive,
         BorderSizePixel = 0,
-        ZIndex = 103,
+        ZIndex = 93,
     }, loadCard)
     win:_corner(loadIconBox, R_SHEET)
     win:_stroke(loadIconBox)
     win:_bind(loadIconBox, "BackgroundColor3", "Interactive")
-    local loadLogo, loadLogoIsText, loadLogoTintKey = createIcon(lib, loadIconBox, icon or "zap", 28, {
+    local loadLogo, loadLogoIsText, loadLogoTintKey = createIcon(lib, loadIconBox, icon or "zap", 26, {
         Position = UDim2.fromScale(0.5, 0.5),
         AnchorPoint = Vector2.new(0.5, 0.5),
-        ZIndex = 104,
+        ZIndex = 94,
     })
     if loadLogoIsText then
         win:_bind(loadLogo, "TextColor3", "Accent")
@@ -17387,42 +17389,42 @@ function Library:CreateWindow(options: WindowOptions?)
     end
 
     local loadTitle = win:_new("TextLabel", {
-        Position = UDim2.new(0, 0, 0, 86),
-        Size = UDim2.new(1, 0, 0, 26),
+        Position = UDim2.new(0, 20, 0, 78),
+        Size = UDim2.new(1, -40, 0, 22),
         BackgroundTransparency = 1,
         Text = loadingTitle,
         FontFace = FONT_BOLD,
-        TextSize = 21,
+        TextSize = 16,
         TextColor3 = theme.Text,
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 103,
+        ZIndex = 93,
     }, loadCard)
     win:_bind(loadTitle, "TextColor3", "Text")
 
     local loadSub = win:_new("TextLabel", {
-        Position = UDim2.new(0, 0, 0, 114),
-        Size = UDim2.new(1, 0, 0, 18),
+        Position = UDim2.new(0, 20, 0, 102),
+        Size = UDim2.new(1, -40, 0, 16),
         BackgroundTransparency = 1,
         Text = loadingSubtitle,
         FontFace = FONT,
-        TextSize = 13,
+        TextSize = 12,
         TextColor3 = theme.SubText,
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 103,
+        ZIndex = 93,
     }, loadCard)
     win:_bind(loadSub, "TextColor3", "SubText")
 
     local loadTrack = win:_new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 1, -18),
+        Position = UDim2.new(0.5, 0, 1, -22),
         Size = UDim2.fromOffset(160, 4),
         BackgroundColor3 = theme.Interactive,
         BorderSizePixel = 0,
-        ZIndex = 103,
+        ZIndex = 93,
     }, loadCard)
     win:_corner(loadTrack, 2)
     win:_bind(loadTrack, "BackgroundColor3", "Interactive")
@@ -17431,7 +17433,7 @@ function Library:CreateWindow(options: WindowOptions?)
         Size = UDim2.new(0, 0, 1, 0),
         BackgroundColor3 = theme.Accent,
         BorderSizePixel = 0,
-        ZIndex = 104,
+        ZIndex = 94,
     }, loadTrack)
     win:_corner(loadFill, 2)
     win:_bind(loadFill, "BackgroundColor3", "Accent")
@@ -18959,39 +18961,39 @@ function Library:CreateWindow(options: WindowOptions?)
             return
         end
         win._sequence = "loading"
-        loading.Visible = true
-        loading.BackgroundTransparency = 0
         loadingGroup.GroupTransparency = 0
+        loadCardScale.Scale = 0.96
         loadFill.Size = UDim2.new(0, 0, 1, 0)
+        loading.Visible = true
 
         task.defer(function()
             if win.Destroyed then
                 return
             end
+            local popIn = TweenService:Create(
+                loadCardScale,
+                TweenInfo.new(MOTION.Show, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Scale = 1 }
+            )
             local barTween = TweenService:Create(
                 loadFill,
                 TweenInfo.new(1.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
                 { Size = UDim2.new(1, 0, 1, 0) }
             )
+            winMaid:Add(popIn)
             winMaid:Add(barTween)
+            popIn:Play()
             barTween:Play()
             task.delay(1.45, function()
                 if win.Destroyed then
                     return
                 end
-                local fadeBg = TweenService:Create(
-                    loading,
-                    TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                    { BackgroundTransparency = 1 }
-                )
                 local fadeGroup = TweenService:Create(
                     loadingGroup,
                     TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
                     { GroupTransparency = 1 }
                 )
-                winMaid:Add(fadeBg)
                 winMaid:Add(fadeGroup)
-                fadeBg:Play()
                 fadeGroup:Play()
                 task.delay(0.36, function()
                     if win.Destroyed then
@@ -19016,12 +19018,13 @@ function Library:CreateWindow(options: WindowOptions?)
 
     local keySettings: KeySettings = type(options.KeySettings) == "table" and options.KeySettings or {}
 
-    local function buildKeyOverlay(): Frame
-        local overlay = win:_new("Frame", {
+    local function buildKeyOverlay(): CanvasGroup
+        -- Transparent input blocker only; the visible UI is the centred card.
+        local overlay = win:_new("CanvasGroup", {
             Size = UDim2.fromScale(1, 1),
-            BackgroundColor3 = Color3.new(0, 0, 0),
-            BackgroundTransparency = 0.45,
+            BackgroundTransparency = 1,
             BorderSizePixel = 0,
+            GroupTransparency = 0,
             Active = true,
             ZIndex = 200,
         }, gui)
@@ -19032,11 +19035,11 @@ function Library:CreateWindow(options: WindowOptions?)
             Position = UDim2.new(0.5, 0, 0.5, 5),
             Size = UDim2.fromOffset(380, 304),
             BackgroundColor3 = theme.Shadow,
-            BackgroundTransparency = 0.6,
+            BackgroundTransparency = 0.55,
             BorderSizePixel = 0,
             ZIndex = 200,
         }, overlay)
-        win:_corner(cardShadow, R_SHEET)
+        win:_corner(cardShadow, R_PANEL)
         win:_bind(cardShadow, "BackgroundColor3", "Shadow")
 
         local card = win:_new("Frame", {
@@ -19345,13 +19348,28 @@ function Library:CreateWindow(options: WindowOptions?)
                 finishKeyStage()
             else
                 local overlay = buildKeyOverlay()
+                local submitting = false
+
+                local function focusKeyBox()
+                    if win._keyBox and win._keyBox.Parent then
+                        pcall(function()
+                            win._keyBox:CaptureFocus()
+                        end)
+                    end
+                end
 
                 local function submit()
+                    if submitting then
+                        return
+                    end
                     local entered = tostring(win._keyBox.Text or ""):match("^%s*(.-)%s*$") or ""
                     if entered == "" then
                         win._keySetFeedback("Enter a key first.", true)
+                        focusKeyBox()
                         return
                     end
+                    submitting = true
+                    win._keySetFeedback("Checking key...", false)
                     if not next(validKeys) and remoteConfigured and not fetchedRemote then
                         pcall(fetchSiteKeys)
                     end
@@ -19364,8 +19382,9 @@ function Library:CreateWindow(options: WindowOptions?)
                             local fade = TweenService:Create(
                                 overlay,
                                 TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-                                { BackgroundTransparency = 1 }
+                                { GroupTransparency = 1 }
                             )
+                            winMaid:Add(fade)
                             fade:Play()
                         end
                         task.delay(0.22, function()
@@ -19376,11 +19395,13 @@ function Library:CreateWindow(options: WindowOptions?)
                             finishKeyStage()
                         end)
                     else
+                        submitting = false
                         if remoteConfigured and not fetchedRemote then
                             win._keySetFeedback("Could not fetch remote keys — check your connection.", true)
                         else
                             win._keySetFeedback("Invalid key — try again.", true)
                         end
+                        focusKeyBox()
                     end
                 end
 
