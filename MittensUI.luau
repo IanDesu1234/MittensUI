@@ -19268,12 +19268,19 @@ function Library:CreateWindow(options: WindowOptions?)
             if trimmed and trimmed ~= "" then
                 validKeys[trimmed] = true
             end
+        elseif type(raw) == "table" then
+            for _, candidate in pairs(raw) do
+                if type(candidate) == "string" or type(candidate) == "number" then
+                    local trimmed = tostring(candidate):match("^%s*(.-)%s*$")
+                    if trimmed and trimmed ~= "" then
+                        validKeys[trimmed] = true
+                    end
+                end
+            end
         end
     end
-    if type(keySettings.Key) == "table" then
-        for _, candidate in ipairs(keySettings.Key) do
-            addKey(candidate)
-        end
+    if keySettings.Key ~= nil then
+        addKey(keySettings.Key)
     end
     local httpSettings = keySettings.HttpGet
     local remoteUrl = type(httpSettings) == "table" and type(httpSettings.Url) == "string" and httpSettings.Url or ""
