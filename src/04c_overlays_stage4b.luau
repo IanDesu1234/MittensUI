@@ -592,7 +592,7 @@ function Window:_showCardContextMenu(card: any, position: any?)
         },
         {
             Name = card._floating and "Dock Panel" or "Pop Out Panel",
-            Icon = "package",
+            Icon = "external-link",
             Disabled = not card._isUserTab,
             Callback = function()
                 if card._floating then
@@ -600,6 +600,28 @@ function Window:_showCardContextMenu(card: any, position: any?)
                 else
                     card:PopOut()
                 end
+            end,
+        },
+        {
+            Name = card._floating
+                and ((card._panel and card._panel:IsMaximized()) and "Restore Panel" or "Maximize Panel")
+                or (card._maximized and "Restore Card" or "Maximize Card"),
+            Icon = ((card._floating and card._panel and card._panel:IsMaximized()) or (not card._floating and card._maximized))
+                and "restore" or "maximize",
+            Callback = function()
+                if card._floating and card._panel and not card._panel._destroyed then
+                    card._panel:ToggleMaximized()
+                else
+                    card:ToggleMaximized()
+                end
+            end,
+        },
+        {
+            Name = "Tile Floating Modules",
+            Icon = "layout-grid",
+            Disabled = next(self._panels) == nil,
+            Callback = function()
+                self:ArrangeFloatingPanels("grid")
             end,
         },
         "-",

@@ -259,6 +259,7 @@ local function sanitizeSnapshot(raw: any): any?
                     X = finiteNumber(pos.X, -20000, 20000) or 0,
                     Y = finiteNumber(pos.Y, -20000, 20000) or 0,
                     W = finiteNumber(pos.W, FLOAT_MIN_WIDTH, FLOAT_MAX_WIDTH) or FLOAT_WIDTH,
+                    M = pos.M == true,
                 }
                 count += 1
             end
@@ -280,6 +281,11 @@ local function sanitizeSnapshot(raw: any): any?
             end
         end
         out.Collapsed = collapsed
+        known += 1
+    end
+
+    if type(raw.Maximized) == "table" then
+        out.Maximized = sanitizeIdList(raw.Maximized)
         known += 1
     end
 
@@ -609,6 +615,7 @@ function Library:_takeSnapshot(win: any): any
         Favorites = {},
         Floating = {},
         Collapsed = {},
+        Maximized = {},
         Subtabs = {},
     }
     local flagSource = self.Flags
@@ -639,6 +646,9 @@ function Library:_takeSnapshot(win: any): any
         end
         if type(win._snapshotCollapsed) == "function" then
             snapshot.Collapsed = win:_snapshotCollapsed()
+        end
+        if type(win._snapshotMaximized) == "function" then
+            snapshot.Maximized = win:_snapshotMaximized()
         end
         if type(win._snapshotSubtabs) == "function" then
             snapshot.Subtabs = win:_snapshotSubtabs()

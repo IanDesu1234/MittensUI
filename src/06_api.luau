@@ -939,6 +939,54 @@ function Window:GetFloatingPanels(): { [string]: any }
     return out
 end
 
+-- Tiles every open floating module into the viewport: "grid" (default) splits
+-- the screen into an even grid, "cascade" stacks them with a small offset.
+function Window:ArrangeFloatingPanels(mode: string?): number
+    if self.Destroyed then
+        return 0
+    end
+    local panels = {}
+    for _, panel in pairs(self._panels) do
+        if panel and not panel._destroyed and panel._panel then
+            panels[#panels + 1] = panel
+        end
+    end
+    if #panels == 0 then
+        return 0
+    end
+    table.sort(panels, function(a, b)
+        return tostring(a._card.ID) < tostring(b._card.ID)
+    end)
+    local vp = panelViewport(self)
+    if mode == "cascade" then
+        local step = 26
+        for i, panel in ipairs(panels) do
+            panel:SetMaximized(false, false)
+            panel:SetSize(math.min(FLOAT_WIDTH, vp.X - FLOAT_EDGE * 2), nil, false)
+            local x = math.clamp(FLOAT_EDGE + (i - 1) * step, 0, math.max(0, vp.X - panel:GetWidth()))
+            local y = math.clamp(FLOAT_EDGE + (i - 1) * step, 0, math.max(0, vp.Y - 60))
+            panel:SetPosition(x, y, false)
+        end
+        return #panels
+    end
+    local cols = math.max(1, math.ceil(math.sqrt(#panels)))
+    local rows = math.max(1, math.ceil(#panels / cols))
+    local gap = 10
+    local margin = FLOAT_MAX_MARGIN
+    local usableW = math.max(120, vp.X - margin * 2 - gap * (cols - 1))
+    local usableH = math.max(FLOAT_MIN_HEIGHT, vp.Y - margin * 2 - gap * (rows - 1))
+    local cellW = math.max(FLOAT_MIN_WIDTH, usableW / cols)
+    local cellH = math.max(FLOAT_MIN_HEIGHT, usableH / rows)
+    for i, panel in ipairs(panels) do
+        panel:SetMaximized(false, false)
+        local col = (i - 1) % cols
+        local row = math.floor((i - 1) / cols)
+        panel:SetSize(cellW, cellH, false)
+        panel:SetPosition(margin + col * (cellW + gap), margin + row * (cellH + gap), false)
+    end
+    return #panels
+end
+
 function Window:_snapshotLayout(): { [string]: any }
     local out = {}
     for subId, sub in pairs(self._subsById) do
@@ -978,8 +1026,19 @@ function Window:_snapshotFloating(): { [string]: any }
                     X = tonumber(pos.X) or 0,
                     Y = tonumber(pos.Y) or 0,
                     W = tonumber(pos.W) or (panel and panel._width) or FLOAT_WIDTH,
+                    M = panel and panel:IsMaximized() == true or false,
                 }
             end
+        end
+    end
+    return out
+end
+
+function Window:_snapshotMaximized(): { string }
+    local out = {}
+    for _, card in ipairs(self._cards) do
+        if not card._destroyed and card:IsMaximized() then
+            out[#out + 1] = card.ID
         end
     end
     return out
@@ -1064,6 +1123,21 @@ function Window:_applySnapshotLayout(snapshot: any)
         end
     end
 
+    -- Maximized module cards
+    if type(snapshot.Maximized) == "table" then
+        local wantMax = {}
+        for _, id in ipairs(snapshot.Maximized) do
+            if type(id) == "string" then
+                wantMax[id] = true
+            end
+        end
+        for _, card in ipairs(self._cards) do
+            if not card._destroyed then
+                card:SetMaximized(wantMax[card.ID] == true, true)
+            end
+        end
+    end
+
     -- Floating panels (spawn, move, dock)
     if type(snapshot.Floating) == "table" then
         for _, card in ipairs(self._cards) do
@@ -1074,12 +1148,16 @@ function Window:_applySnapshotLayout(snapshot: any)
                     local y = tonumber(pos.Y) or 0
                     local w = tonumber(pos.W)
                     if card._floating and card._panel and not card._panel._destroyed then
+                        card._panel:SetMaximized(false, false)
                         if w then
                             card._panel:SetWidth(w, false)
                         end
                         card._panel:SetPosition(x, y, false)
                     else
                         card:SetFloating(true, { X = x, Y = y, W = w })
+                    end
+                    if card._panel and not card._panel._destroyed and pos.M == true then
+                        card._panel:SetMaximized(true, false)
                     end
                 elseif card._floating then
                     card:SetFloating(false)

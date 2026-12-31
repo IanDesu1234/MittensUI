@@ -7,7 +7,7 @@ A dark-slate, modular UI library for Roblox (Luau) with a Rayfield-compatible AP
 ## Features
 
 ### Layout and navigation
-- **Module cards** — every tab page is a responsive masonry grid of self-contained cards with a draggable header, collapse arrow, favorite star, and pop-out button.
+- **Module cards** — every tab page is a responsive masonry grid of self-contained cards with a draggable header, collapse arrow, favorite star, maximize toggle, and pop-out button. Maximizing a card expands it across the full grid width while other cards keep flowing beneath it; any number of cards can be maximized at once.
 - **Two-column grid** — two columns by default (no third column), dropping to one column below 300 px page width, with live card-height measurement and one automatic re-pack on measured heights.
 - **Drag and drop** — drag a card by its header to reorder within a column or move it between columns, with a hairline drop indicator and tweened snap.
 - **Sub-tabs** — `Tab:CreateSubTab(name, icon)` adds a horizontally scrolling pill strip under the tab title with its own card grid; pills support icons, pointer drag-to-scroll, and a tweened active state.
@@ -17,7 +17,7 @@ A dark-slate, modular UI library for Roblox (Luau) with a Rayfield-compatible AP
 
 ### Controls and overlays
 - **Elements** — button, toggle, slider, range slider, dropdown, input, keybind, color picker, checkbox, segmented, button row, group, image, code, label, paragraph, stat, progress bar, console, divider, and section.
-- **Floating panels** — pop a card out into a compact draggable HUD panel that stays visible when the main window is hidden or minimized; resize grip (220–560 px), edge/sibling snapping with tween, Z-layer focus, viewport re-clamp, dock-back button, and persisted size/position.
+- **Floating panels** — pop a card out into a compact draggable HUD panel that stays visible when the main window is hidden or minimized; resize grip (220–560 px), edge/sibling snapping with tween, Z-layer focus, viewport re-clamp, maximize/restore to a full-viewport scrolled panel, grid/cascade tiling via `Window:ArrangeFloatingPanels`, dock-back button, and persisted size/position/maximized state.
 - **Overlay systems** — shared z-layered overlay root for tooltips, context menus (right-click card headers / touch long-press), modal dialogs and confirms, loading overlays, a fuzzy command palette (`Ctrl+K`), a toggleable keybind overlay, and an optional watermark with FPS/time.
 - **Loading modal** — compact 420×280 centred card (never a fullscreen sheet) with gradient logo tile, accent hairline, state title/status/caption, and a progress track that switches between an indeterminate sweep and real determinate progress. States: `INITIALIZING` → `LOADING` → `READY` → reveal, plus `ERROR` with retry. `KeySystem` gates run before the card; when omitted, `LoadingTitle` / `LoadingSubtitle` fall back to the standard state copy. See [Loading screen and future access verification](#loading-screen-and-future-access-verification).
 - **Notifications v2** — typed toasts (`info` / `success` / `warning` / `error`) with type-tinted accent layers: gradient wash, fading top accent hairline, tinted hover border, 30×30 icon chip, gradient progress bar, and hover-washed close tile. Supports custom icons/images, determinate or indeterminate progress, update-by-`Id`, a 5-toast active cap with queueing, hover-paused timers, and a 50-entry history.
@@ -25,7 +25,7 @@ A dark-slate, modular UI library for Roblox (Luau) with a Rayfield-compatible AP
 
 ### Themes, config, and lifecycle
 - **Live Theme Editor v2 + 11 built-in themes** — `Default` (Sapphire), `Slate`, `Light`, `Amethyst`, `Ember`, `Emerald`, `Crimson`, `Nord`, `Mocha`, `Sunset`, and `Cream`. Includes a theme-preset dropdown, accent/background/surface/border/text pickers, transparency and corner-radius sliders, per-channel reset, JSON export/import, and saveable presets. Updates apply live to every card, border, and floating panel.
-- **Config Manager** — schema-3 `Config.json` with named profiles storing flags, favorites, card layout/order, theme, floating panel positions, collapsed cards, active views, and toggle keybind. Debounced auto-save, atomic writes, corrupt-file backup, v1/v2 migration, and JSON export/import.
+- **Config Manager** — schema-3 `Config.json` with named profiles storing flags, favorites, card layout/order, theme, floating panel positions/maximized state, collapsed cards, maximized cards, active views, and toggle keybind.
 - **Clean teardown** — `Library:Destroy()` disconnects listeners, destroys floating panels, closes overlays, and cancels tweens via a per-window Maid. Every element owns a scoped Maid, so destroying a `SubTab`, `Tab`, or element releases its own connections, tweens, tooltips, and theme/flag registry entries without touching siblings.
 - **Multi-window and responsiveness** — each window owns its flag state (`Window:GetFlag/SetFlag/GetFlags`; `Library.Flags` mirrors the first live window), fits the viewport with resize grips and a 320×280 minimum, collapses the sidebar to a 56 px rail below 680 px window width, and drops the card grid to one column below 300 px page width. Transient animations are tracked per `(target, channel)` so rapid interactions never stack tweens or grow the window Maid.
 
@@ -81,14 +81,14 @@ Tab:CreateToggle({ Name = "Auto Run", Flag = "auto_run", CurrentValue = false })
 | Surface | Methods |
 |---|---|
 | `Library` | `CreateWindow`, `Notify`, `GetNotificationHistory`, `ClearNotificationHistory`, `DismissAllNotifications`, `ChangeTheme`, `GetTheme` (returns theme name string), `GetThemeOverrides`, `SetAssetFolder`, `SaveConfiguration`, `LoadConfiguration`, `Destroy(full?)`, `Reset`, `SetThemeOverrides`, `ResetTheme`, `ResetThemeChannel`, `GetThemeState`, `ApplyThemeState`, `ExportTheme`, `ImportTheme`, `SaveThemePreset`, `ApplyThemePreset`, `DeleteThemePreset`, `ListThemePresets`, `GetActiveProfile`, `SetAutoloadProfile`, `GetAutoloadProfile`, `SaveProfile`, `LoadProfile`, `DeleteProfile`, `RenameProfile`, `ListProfiles`, `ExportProfile`, `ImportProfile` |
-| `Window` | `CreateTab`, `CreateTabSection`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `FocusSearch`, `Resize`, `SetSize`, `GetSize`, `SetPosition`, `GetPosition`, `GetFlag`, `SetFlag`, `GetFlags`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor`, `SetLoadingStatus`, `SetLoadingProgress`, `GetLoadingState`, `GetAccessState`, `CompleteLoading`, `FailLoading`, `RetryLoading` |
+| `Window` | `CreateTab`, `CreateTabSection`, `SelectTab`, `SelectFavorites`, `SelectSettings`, `SetSearch`, `FocusSearch`, `Resize`, `SetSize`, `GetSize`, `SetPosition`, `GetPosition`, `GetFlag`, `SetFlag`, `GetFlags`, `Show`, `Hide`, `Minimize`, `Restore`, `Toggle`, `ChangeTheme`, `Notify`, `Destroy`, `Config` (ConfigManager), `ThemeEditor`, `ArrangeFloatingPanels(mode?)`, `GetFloatingPanels`, `SetLoadingStatus`, `SetLoadingProgress`, `GetLoadingState`, `GetAccessState`, `CompleteLoading`, `FailLoading`, `RetryLoading` |
 | `Window` options | `Name` (default `"Rayfield"`), `Icon` (default `"zap"`), `LoadingTitle`, `LoadingSubtitle` (optional overrides; omitted = standard state copy), `AccessConfig = { Enabled = false, Provider = nil }`, `Subtitle`, `Tags`/`Tag`, `ToggleKeybind` (default `RightShift`), `SecureMode`, `Theme`, `ConfigurationSaving = { Enabled, FolderName (default "RayfieldConfigs"), FileName (default "Config.json") }`, `KeySystem`, `KeySettings = { Key, Title, Subtitle, Note, SaveKey, FileName, GrabKeyFromSite, HttpGet }`, `Discord = { Enabled, Invite, RememberJoins }`, `SettingsTab = false` (hides the built-in Settings tab), `SidebarFilter = true` (always shows the tab filter on non-compact sidebars), `SearchShortcut = false` (disables `Ctrl+F`) |
 | `TabSection` | `Show`, `Hide`, `Destroy` (`Name`, `Hidden`) |
 | `Window` overlays | `SetTooltip`, `ShowContextMenu`, `CloseContextMenu`, `Dialog`, `Confirm`, `LoadingOverlay`, `RegisterCommand`, `UnregisterCommand`, `OpenCommandPalette`, `CloseCommandPalette`, `ToggleCommandPalette`, `IsCommandPaletteOpen`, `SetKeybindOverlay`, `ToggleKeybindOverlay`, `RefreshKeybindOverlay`, `SetWatermark` |
 | `Tab` | `CreateSubTab`, `CreateCard`, `SetDefaultSubTabTitle`, `SelectSubTab(target, silent?)` (SubTab handle, name, or 1-based index), `Destroy`, plus every element builder |
-| `SubTab` / `ModuleCard` | Every element builder; `SubTab:Destroy`; `ModuleCard:SetTitle`, `SetCollapsed`, `ToggleCollapsed`, `SetFavorite`, `SetSourceCaption`, `IsFavorite`, `IsCollapsed`, `IsFloating`, `PopOut`, `Dock`, `Destroy` |
+| `SubTab` / `ModuleCard` | Every element builder; `SubTab:Destroy`; `ModuleCard:SetTitle`, `SetCollapsed`, `ToggleCollapsed`, `SetFavorite`, `SetSourceCaption`, `IsFavorite`, `IsCollapsed`, `IsFloating`, `IsMaximized`, `SetMaximized`, `ToggleMaximized`, `Maximize`, `Restore`, `PopOut`, `Dock`, `Destroy` |
 | Elements | `GetValue`, `SetValue`, `SetVisible`, `SetDisabled`, `SetDescription`, `OnChanged`, `Destroy` where the element holds a value/state; `Code:GetCode`; interaction callbacks never fire on destroyed elements |
-| `Window:GetFloatingPanels()` → `FloatingPanel` | `GetWidth`, `SetWidth(w, animate?)`, `GetPosition`, `SetPosition(x, y, animate?)`, `GetSize`, `Snap(animate?)`, `ClampToViewport(animate?)`, `Focus`, `Destroy` |
+| `Window:GetFloatingPanels()` → `FloatingPanel` | `GetWidth`, `SetWidth(w, animate?)`, `SetSize(width?, height?, animate?)`, `GetPosition`, `SetPosition(x, y, animate?)`, `GetSize`, `IsMaximized`, `SetMaximized(state, animate?)`, `ToggleMaximized`, `Snap(animate?)`, `ClampToViewport(animate?)`, `Focus`, `Destroy` |
 | `Window.Config` | `Save`, `Load`, `Delete`, `Rename`, `List`, `GetActive`, `GetAutoload`, `SetAutoload`, `Refresh`, `Export`, `Import` |
 | `Window.ThemeEditor` | `Get` (current editor state: colors, radius, transparency), `SetColor`, `SetRadius`, `SetTransparency`, `ResetChannel`, `Export`, `Import`, `SavePreset`, `ApplyPreset`, `DeletePreset`, `ListPresets`, `Reset` |
 
@@ -175,8 +175,8 @@ Access states are presentation only — a visual state is not security enforceme
 MittensUI.luau   built single-file library (ship this)
 Example.luau     full API tour
 src/             source fragments (source of truth)
-Assets/          optional icon/plate pack
+Assets/          optional icon/plate pack + assets.json manifest
 ```
 
-The single-file `MittensUI.luau` is generated from the ordered `src/` fragments; edit those and re-bundle rather than hand-editing the generated file.
+The single-file `MittensUI.luau` is generated from the ordered `src/` fragments; edit those and re-bundle rather than hand-editing the generated file. Icons resolve through `Assets/assets.json` when present, and an embedded base64 PNG pack hydrates missing icon files through `writefile` + `getcustomasset` on first use, so sidebar and header icons render even when the executor workspace has no `Assets/` folder. Rayfield/Lucide icon aliases are canonicalized before lookup.
 

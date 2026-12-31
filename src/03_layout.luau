@@ -303,35 +303,76 @@ function ColumnLayout:Relayout(animate: boolean, dragged: any?)
     self._relayoutQueued = false
     local count, colW = self:_metrics()
     local top = COL_PAD_TOP
-    local maxBottom = top
     local cardW = math.max(1, colW - COL_PAD_LEFT - COL_PAD_RIGHT)
-
+    local fullW = math.max(1, colW * count + CARD_GAP * (count - 1) - COL_PAD_LEFT - COL_PAD_RIGHT)
+    local ys: { [number]: number } = {}
+    local idx: { [number]: number } = {}
     for ci = 1, count do
-        local y = top
-        local x = self:_colX(ci, colW) + COL_PAD_LEFT
-        for _, card in ipairs(self.cols[ci]) do
-            if card._floating then
-                local ph = card._placeholder
-                if ph then
-                    ph.Visible = true
-                    self:_place(ph, UDim2.fromOffset(x, y), UDim2.fromOffset(cardW, CARD_PLACEHOLDER_HEIGHT), animate)
+        ys[ci] = top
+        idx[ci] = 1
+    end
+    local maxY = top
+    while true do
+        local pickCi: number? = nil
+        local pickY = math.huge
+        for ci = 1, count do
+            local list = self.cols[ci]
+            if idx[ci] <= #list then
+                local cy = ys[ci]
+                if cy < pickY then
+                    pickY = cy
+                    pickCi = ci
                 end
-                y += CARD_PLACEHOLDER_HEIGHT + CARD_GAP
-            elseif card._viewLayout == self and not card._destroyed then
-                if card._placeholder then
-                    card._placeholder.Visible = false
-                end
-                local h = card:_layoutHeight()
-                self:_place(card.frame, UDim2.fromOffset(x, y), UDim2.fromOffset(cardW, h), animate)
-                y += h + CARD_GAP
             end
         end
-        if y > maxBottom then
-            maxBottom = y
+        if not pickCi then
+            break
+        end
+        local ci = pickCi
+        local card = self.cols[ci][idx[ci]]
+        idx[ci] += 1
+        if card._floating then
+            local ph = card._placeholder
+            if ph then
+                ph.Visible = true
+                self:_place(ph, UDim2.fromOffset(self:_colX(ci, colW) + COL_PAD_LEFT, ys[ci]), UDim2.fromOffset(cardW, CARD_PLACEHOLDER_HEIGHT), animate)
+            end
+            ys[ci] += CARD_PLACEHOLDER_HEIGHT + CARD_GAP
+            if ys[ci] > maxY then
+                maxY = ys[ci]
+            end
+        elseif card._viewLayout == self and not card._destroyed then
+            if card._placeholder then
+                card._placeholder.Visible = false
+            end
+            local h = card:_layoutHeight()
+            if card._maximized then
+                -- Full-width module: span both columns at the lowest current
+                -- column edge, then push every column below it.
+                local spanY = top
+                for j = 1, count do
+                    if ys[j] > spanY then
+                        spanY = ys[j]
+                    end
+                end
+                self:_place(card.frame, UDim2.fromOffset(COL_PAD_LEFT, spanY), UDim2.fromOffset(fullW, h), animate)
+                local nextY = spanY + h + CARD_GAP
+                for j = 1, count do
+                    ys[j] = nextY
+                end
+                if nextY > maxY then
+                    maxY = nextY
+                end
+            else
+                self:_place(card.frame, UDim2.fromOffset(self:_colX(ci, colW) + COL_PAD_LEFT, ys[ci]), UDim2.fromOffset(cardW, h), animate)
+                ys[ci] += h + CARD_GAP
+                if ys[ci] > maxY then
+                    maxY = ys[ci]
+                end
+            end
         end
     end
-
-    local canvasH = math.max(maxBottom - CARD_GAP + COL_PAD_BOTTOM, self.scroll.AbsoluteSize.Y)
+    local canvasH = math.max(maxY - CARD_GAP + COL_PAD_BOTTOM, self.scroll.AbsoluteSize.Y)
     self.scroll.CanvasSize = UDim2.new(0, 0, 0, canvasH)
 end
 
@@ -575,6 +616,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         _collapsible = opts.Collapsible ~= false,
         _favorite = false,
         _floating = false,
+        _maximized = false,
         _adoptedBy = nil,
         _destroyed = false,
         _bodyHeight = 0,
@@ -663,7 +705,8 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
     local hasCollapse = card._collapsible
     local hasStar = card._isUserTab and opts.Favorite ~= false
     local hasPop = card._isUserTab
-    local rightCount = (hasCollapse and 1 or 0) + (hasStar and 1 or 0) + (hasPop and 1 or 0)
+    local hasMax = opts.Maximizable ~= false
+    local rightCount = (hasCollapse and 1 or 0) + (hasStar and 1 or 0) + (hasPop and 1 or 0) + (hasMax and 1 or 0)
     local rightWidth = 0
     if hasCollapse then
         rightWidth += 16
@@ -672,6 +715,9 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         rightWidth += 14
     end
     if hasPop then
+        rightWidth += 14
+    end
+    if hasMax then
         rightWidth += 14
     end
     if rightCount > 1 then
@@ -900,7 +946,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
             paintOne(card._collapseObj, card._collapseIsText)
             paintOne(card._footerCollapseObj, card._footerCollapseIsText)
         end
-        local collapseBtn, collapseObj, collapseIsText = makeHeaderButton("chevron-up", 16, 16, 3, function()
+        local collapseBtn, collapseObj, collapseIsText = makeHeaderButton("chevron-up", 16, 16, 4, function()
             card:SetCollapsed(not card._collapsed)
         end)
         card._collapseBtn, card._collapseObj, card._collapseIsText = collapseBtn, collapseObj, collapseIsText
@@ -938,6 +984,43 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
         paintStar()
     end
 
+    -- Maximize (inline full-width span) ---------------------------------------------
+    if hasMax then
+        local maxHovered = false
+        local function paintMax()
+            if not card._maxObj then
+                return
+            end
+            local t = Library._theme
+            local on = card._maximized
+            local shown = card._hovered or on
+            if card._maxIsText then
+                card._maxObj.Text = on and "-" or "+"
+            else
+                local asset = Library:_asset(on and "restore" or "maximize")
+                if asset then
+                    card._maxObj.Image = asset
+                end
+            end
+            paintIcon(card._maxObj, card._maxIsText, on and t.Accent or (maxHovered and t.Text or t.TextMuted))
+            setIconAlpha(card._maxObj, card._maxIsText, shown and 0 or 1)
+        end
+        local maxBtn, maxObj, maxIsText = makeHeaderButton("maximize", 14, 14, 2, function()
+            card:ToggleMaximized()
+        end)
+        card._maxBtn, card._maxObj, card._maxIsText = maxBtn, maxObj, maxIsText
+        card._paintMax = paintMax
+        maxBtn.MouseEnter:Connect(function()
+            maxHovered = true
+            paintMax()
+        end)
+        maxBtn.MouseLeave:Connect(function()
+            maxHovered = false
+            paintMax()
+        end)
+        paintMax()
+    end
+
     -- Pop-out ----------------------------------------------------------------------
     if hasPop then
         local popHovered = false
@@ -950,7 +1033,7 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
             paintIcon(card._popObj, card._popIsText, popHovered and t.Text or t.TextMuted)
             setIconAlpha(card._popObj, card._popIsText, shown and 0 or 1)
         end
-        local popBtn, popObj, popIsText = makeHeaderButton("package", 14, 14, 2, function()
+        local popBtn, popObj, popIsText = makeHeaderButton("external-link", 14, 14, 3, function()
             if card._floating then
                 card:SetFloating(false)
             else
@@ -1109,6 +1192,9 @@ function ModuleCard.new(win: any, sub: any, title: string, opts: any?)
             paintTitle()
             if card._paintCollapse then
                 card._paintCollapse()
+            end
+            if card._paintMax then
+                card._paintMax()
             end
             refreshReveal()
         end
@@ -1620,6 +1706,42 @@ function ModuleCard:SetFloating(state: boolean, storedPos: any?): ()
             win:_rebuildFavorites()
         end
     end
+end
+
+function ModuleCard:IsMaximized(): boolean
+    return self._maximized == true
+end
+
+function ModuleCard:SetMaximized(state: boolean, silent: boolean?): ()
+    if self._destroyed then
+        return
+    end
+    state = state == true
+    if self._maximized == state then
+        return
+    end
+    self._maximized = state
+    if self._paintMax then
+        self._paintMax()
+    end
+    if not self._floating and self._layout then
+        self._layout:Relayout(true)
+    end
+    if not silent then
+        self._win:_notifyChanged()
+    end
+end
+
+function ModuleCard:ToggleMaximized(): ()
+    self:SetMaximized(not self._maximized)
+end
+
+function ModuleCard:Maximize(): ()
+    self:SetMaximized(true)
+end
+
+function ModuleCard:Restore(): ()
+    self:SetMaximized(false)
 end
 
 function ModuleCard:PopOut(): ()
@@ -2464,6 +2586,7 @@ end
 -- 34px header strip. Width comes from FLOAT_WIDTH in the shared constants.
 local FLOAT_DEFAULT_HEIGHT = 320
 local FLOAT_MIN_HEIGHT = 120
+local FLOAT_MAX_MARGIN = 10
 local EASE_FLOAT = TweenInfo.new(MOTION.Float, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 function FloatingPanel.new(win: any, card: any, storedPos: any?)
@@ -2527,7 +2650,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
 
     local titleLabel = win:_new("TextLabel", {
         Position = UDim2.fromOffset(34, 0),
-        Size = UDim2.new(1, -94, 0, FLOAT_HEADER_HEIGHT),
+        Size = UDim2.new(1, -118, 0, FLOAT_HEADER_HEIGHT),
         BackgroundTransparency = 1,
         Text = card.Title,
         FontFace = FONT_BOLD,
@@ -2560,6 +2683,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     }, actions)
 
     local self: any
+    local maxObjRef: any = nil
     local function makeActionButton(iconKey: string, order: number, onClick: any): (TextButton, Instance, boolean)
         local btn = win:_new("TextButton", {
             Size = UDim2.fromOffset(22, 22),
@@ -2584,7 +2708,11 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         end)
         btn.MouseLeave:Connect(function()
             btn.BackgroundTransparency = 1
-            paintIcon(obj, isText, Library._theme.TextDim or Library._theme.SubText)
+            if obj == maxObjRef and self and self._maximized then
+                paintIcon(obj, isText, themeColor("Accent"))
+            else
+                paintIcon(obj, isText, Library._theme.TextDim or Library._theme.SubText)
+            end
         end)
         btn.MouseButton1Click:Connect(function()
             if not panel.Parent then
@@ -2603,7 +2731,11 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
             card:SetCollapsed(not card._collapsed)
         end)
     end
-    local dockBtn, dockIcon, dockIsText = makeActionButton("home", 2, function()
+    local maxBtn, maxObj, maxIsText = makeActionButton("maximize", 2, function()
+        self:ToggleMaximized()
+    end)
+    maxObjRef = maxObj
+    local dockBtn, dockIcon, dockIsText = makeActionButton("home", 3, function()
         win._floatingPos[card.ID] = { X = panel.Position.X.Offset, Y = panel.Position.Y.Offset, W = self._width }
         card:SetFloating(false)
     end)
@@ -2657,14 +2789,20 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     end
 
     -- Body: starts at y35, padding 10 top / 12 right / 12 bottom / 12 left, gap 9.
-    local body = win:_new("Frame", {
+    local body = win:_new("ScrollingFrame", {
         Name = "Body",
         Position = UDim2.fromOffset(0, FLOAT_HEADER_HEIGHT + 1),
         Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = theme.Accent,
+        ScrollBarImageTransparency = 0.35,
+        VerticalScrollBarInset = Enum.ScrollBarInset.None,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ClipsDescendants = false,
+        ClipsDescendants = true,
         ZIndex = z + 1,
     }, panel)
     win:_new("UIPadding", {
@@ -2691,6 +2829,12 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         _iconIsText = headerIconIsText,
         _actions = actions,
         _dockBtn = dockBtn,
+        _maxBtn = maxBtn,
+        _maxObj = maxObj,
+        _maxIsText = maxIsText,
+        _maximized = false,
+        _restore = nil,
+        _fixedHeight = nil,
         _collapseBtn = collapseBtn,
         _collapseObj = collapseObj,
         _collapseIsText = collapseIsText,
@@ -2724,10 +2868,30 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     end
     self._paintCollapseBtn()
 
+    function self._paintMaxBtn()
+        if not maxObj then
+            return
+        end
+        local on = self._maximized == true
+        if maxIsText then
+            maxObj.Text = on and "-" or "+"
+        else
+            local asset = Library:_asset(on and "restore" or "maximize")
+            if asset then
+                maxObj.Image = asset
+            end
+        end
+        paintIcon(maxObj, maxIsText, on and themeColor("Accent") or (Library._theme.TextDim or Library._theme.SubText))
+    end
+    self._paintMaxBtn()
+
     Library:_listenTheme(panelMaid, function(t)
         paintIcon(headerIcon, headerIconIsText, t.Accent)
         if collapseObj then
             paintIcon(collapseObj, collapseIsText, t.TextDim or t.SubText)
+        end
+        if maxObj then
+            paintIcon(maxObj, maxIsText, self._maximized and t.Accent or (t.TextDim or t.SubText))
         end
     end)
 
@@ -2739,7 +2903,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
         px, py = win._floatingPos[card.ID].X, win._floatingPos[card.ID].Y
     else
         local count = 0
-        for _ in pairs(win._floatingPos) do
+        for _ in pairs(win._panels) do
             count += 1
         end
         px = math.max(FLOAT_EDGE, viewport.X - initW - 24 - (count % 5) * 18)
@@ -2807,6 +2971,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
             if math.abs(nw - self._width) > 0.25 or math.abs(nh - (self._height or 0)) > 0.25 then
                 self._width = nw
                 self._height = nh
+                self._fixedHeight = nh
                 self:_syncSize(false)
             end
         end
@@ -2846,7 +3011,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     end
 
     self._maid:Add(header.InputBegan:Connect(function(input)
-        if self._destroyed then
+        if self._destroyed or self._maximized then
             return
         end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -2864,7 +3029,7 @@ function FloatingPanel.new(win: any, card: any, storedPos: any?)
     end))
 
     self._maid:Add(grip.InputBegan:Connect(function(input)
-        if self._destroyed then
+        if self._destroyed or self._maximized then
             return
         end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -2927,6 +3092,14 @@ function FloatingPanel:_setZ(z: number): ()
         self._collapseObj.ZIndex = z + 4
     end
     self._dockBtn.ZIndex = z + 3
+    if self._maxBtn then
+        self._maxBtn.ZIndex = z + 3
+        for _, child in ipairs(self._maxBtn:GetChildren()) do
+            if child:IsA("GuiObject") then
+                child.ZIndex = z + 4
+            end
+        end
+    end
     self._body.ZIndex = z + 1
     for _, child in ipairs(self._dockBtn:GetChildren()) do
         if child:IsA("GuiObject") then
@@ -3026,7 +3199,7 @@ function FloatingPanel:_snapTarget(x: number, y: number): (number, number)
 end
 
 function FloatingPanel:_storePos(): ()
-    if self._destroyed or not self._panel then
+    if self._destroyed or not self._panel or self._maximized then
         return
     end
     self._win._floatingPos[self._card.ID] = {
@@ -3043,31 +3216,52 @@ function FloatingPanel:_syncSize(animate: boolean): number
     local card = self._card
     local bodyH = card._collapsed and 0 or math.max(card._bodyHeight, (card._body and card._body.AbsoluteSize.Y) or 0)
     card.frame.Size = UDim2.new(1, 0, 0, bodyH)
+    local panel = self._panel
+    local viewport = panelViewport(self._win)
+    local maximized = self._maximized == true
     local targetH
     if card._collapsed then
         targetH = FLOAT_HEADER_HEIGHT
+    elseif maximized then
+        local m = FLOAT_MAX_MARGIN
+        self._width = math.max(120, viewport.X - m * 2)
+        targetH = math.max(FLOAT_MIN_HEIGHT, viewport.Y - m * 2)
     else
         local contentH = FLOAT_HEADER_HEIGHT + 1 + FLOAT_PAD + bodyH + 12
-        local floorH = math.max(FLOAT_MIN_HEIGHT, self._height or FLOAT_DEFAULT_HEIGHT)
-        targetH = math.max(contentH, floorH)
+        if self._fixedHeight then
+            targetH = math.max(FLOAT_MIN_HEIGHT, self._fixedHeight)
+        else
+            local floorH = math.max(FLOAT_MIN_HEIGHT, self._height or FLOAT_DEFAULT_HEIGHT)
+            targetH = math.max(contentH, floorH)
+        end
     end
-    local panel = self._panel
-    local viewport = panelViewport(self._win)
     local w = math.min(self._width, math.max(120, viewport.X))
     local target = UDim2.fromOffset(w, targetH)
-    local x = panel.Position.X.Offset
-    local y = panel.Position.Y.Offset
-    local maxX = math.max(0, viewport.X - w)
-    if x > maxX then
-        x = maxX
+    if maximized then
+        local m = FLOAT_MAX_MARGIN
+        panel.Position = UDim2.fromOffset(math.min(m, math.max(0, (viewport.X - w) / 2)), m)
+    else
+        local x = panel.Position.X.Offset
+        local y = panel.Position.Y.Offset
+        local maxX = math.max(0, viewport.X - w)
+        if x > maxX then
+            x = maxX
+        end
+        local maxY = math.max(0, viewport.Y - math.min(targetH, viewport.Y))
+        if y > maxY then
+            y = maxY
+        end
+        if x ~= panel.Position.X.Offset or y ~= panel.Position.Y.Offset then
+            panel.Position = UDim2.fromOffset(x, y)
+            self:_storePos()
+        end
     end
-    local maxY = math.max(0, viewport.Y - math.min(targetH, viewport.Y))
-    if y > maxY then
-        y = maxY
+    if self._body then
+        local bodyHeight = math.max(0, targetH - FLOAT_HEADER_HEIGHT - 1)
+        self._body.Size = UDim2.new(1, 0, 0, bodyHeight)
     end
-    if x ~= panel.Position.X.Offset or y ~= panel.Position.Y.Offset then
-        panel.Position = UDim2.fromOffset(x, y)
-        self:_storePos()
+    if self._grip then
+        self._grip.Visible = not maximized
     end
     if animate then
         if self._sizeTween then
@@ -3093,6 +3287,9 @@ function FloatingPanel:SetWidth(width: number, animate: boolean?): number
     if self._destroyed or not self._panel then
         return 0
     end
+    if self._maximized then
+        return self._width
+    end
     local viewport = panelViewport(self._win)
     local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X - FLOAT_EDGE * 2))
     local minW = math.min(FLOAT_MIN_WIDTH, maxW)
@@ -3107,6 +3304,98 @@ function FloatingPanel:SetWidth(width: number, animate: boolean?): number
     self:_syncSize(animate == true)
     self:_storePos()
     return w
+end
+
+function FloatingPanel:SetSize(width: number?, height: number?, animate: boolean?): Vector2
+    if self._destroyed or not self._panel then
+        return Vector2.zero
+    end
+    if self._maximized then
+        self:SetMaximized(false, false)
+    end
+    local viewport = panelViewport(self._win)
+    local maxW = math.max(120, math.min(FLOAT_MAX_WIDTH, viewport.X - FLOAT_EDGE * 2))
+    local minW = math.min(FLOAT_MIN_WIDTH, maxW)
+    local w = math.clamp(tonumber(width) or self._width, minW, maxW)
+    self._width = w
+    if height ~= nil then
+        local maxH = math.max(FLOAT_MIN_HEIGHT, viewport.Y)
+        self._fixedHeight = math.clamp(tonumber(height) or FLOAT_DEFAULT_HEIGHT, FLOAT_MIN_HEIGHT, maxH)
+        self._height = self._fixedHeight
+    else
+        self._fixedHeight = nil
+    end
+    local panel = self._panel
+    local x = math.clamp(panel.Position.X.Offset, 0, math.max(0, viewport.X - w))
+    panel.Position = UDim2.fromOffset(x, panel.Position.Y.Offset)
+    self:_syncSize(animate == true)
+    self:_storePos()
+    return Vector2.new(self._width, panel.AbsoluteSize.Y)
+end
+
+function FloatingPanel:IsMaximized(): boolean
+    return self._maximized == true
+end
+
+function FloatingPanel:SetMaximized(state: boolean, animate: boolean?): ()
+    if self._destroyed or not self._panel then
+        return
+    end
+    state = state == true
+    if self._maximized == state then
+        return
+    end
+    local win = self._win
+    local panel = self._panel
+    if state then
+        if self._card and self._card._collapsed then
+            self._card:SetCollapsed(false)
+        end
+        self._restore = {
+            X = panel.Position.X.Offset,
+            Y = panel.Position.Y.Offset,
+            W = self._width,
+            H = panel.AbsoluteSize.Y > 0 and panel.AbsoluteSize.Y or (self._height or FLOAT_DEFAULT_HEIGHT),
+            Fixed = self._fixedHeight,
+        }
+        self._maximized = true
+        if self._posTween then
+            pcall(function() self._posTween:Cancel() end)
+            self._posTween = nil
+        end
+        self._paintMaxBtn()
+        self:_syncSize(animate == true)
+    else
+        local r = self._restore or {
+            X = panel.Position.X.Offset,
+            Y = panel.Position.Y.Offset,
+            W = FLOAT_WIDTH,
+            H = FLOAT_DEFAULT_HEIGHT,
+            Fixed = nil,
+        }
+        self._maximized = false
+        self._restore = nil
+        local viewport = panelViewport(win)
+        local maxW = math.max(120, viewport.X)
+        self._width = math.clamp(tonumber(r.W) or FLOAT_WIDTH, math.min(FLOAT_MIN_WIDTH, maxW), math.max(FLOAT_MIN_WIDTH, math.min(FLOAT_MAX_WIDTH, maxW)))
+        self._height = tonumber(r.H) or FLOAT_DEFAULT_HEIGHT
+        self._fixedHeight = r.Fixed
+        local x = math.clamp(tonumber(r.X) or 0, 0, math.max(0, viewport.X - self._width))
+        local y = math.clamp(tonumber(r.Y) or 0, 0, math.max(0, viewport.Y - 40))
+        if self._posTween then
+            pcall(function() self._posTween:Cancel() end)
+            self._posTween = nil
+        end
+        panel.Position = UDim2.fromOffset(x, y)
+        win._floatingPos[self._card.ID] = { X = x, Y = y, W = self._width }
+        self._paintMaxBtn()
+        self:_syncSize(animate == true)
+    end
+    win:_notifyChanged()
+end
+
+function FloatingPanel:ToggleMaximized(): ()
+    self:SetMaximized(not self._maximized)
 end
 
 function FloatingPanel:GetPosition(): Vector2
@@ -3126,6 +3415,9 @@ end
 function FloatingPanel:SetPosition(x: number?, y: number?, animate: boolean?): Vector2
     if self._destroyed or not self._panel then
         return Vector2.zero
+    end
+    if self._maximized then
+        return self:GetPosition()
     end
     local panel = self._panel
     local viewport = panelViewport(self._win)
@@ -3161,6 +3453,10 @@ end
 
 function FloatingPanel:ClampToViewport(animate: boolean?): ()
     if self._destroyed or not self._panel then
+        return
+    end
+    if self._maximized then
+        self:_syncSize(animate == true)
         return
     end
     local viewport = panelViewport(self._win)

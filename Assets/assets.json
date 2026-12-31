@@ -697,6 +697,104 @@
       "h": 64,
       "slice": null,
       "tintable": true
+    },
+    "cat": {
+      "file": "icons/cat.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "bot": {
+      "file": "icons/bot.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "leaf": {
+      "file": "icons/leaf.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "handshake": {
+      "file": "icons/handshake.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "egg": {
+      "file": "icons/egg.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "circle-dollar-sign": {
+      "file": "icons/circle-dollar-sign.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "paw-print": {
+      "file": "icons/paw-print.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "maximize": {
+      "file": "icons/maximize.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "restore": {
+      "file": "icons/restore.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "external-link": {
+      "file": "icons/external-link.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "keyboard": {
+      "file": "icons/keyboard.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "layout-grid": {
+      "file": "icons/layout-grid.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "pin": {
+      "file": "icons/pin.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
+    },
+    "picture-in-picture": {
+      "file": "icons/picture-in-picture.png",
+      "w": 64,
+      "h": 64,
+      "slice": null,
+      "tintable": true
     }
   }
 }
